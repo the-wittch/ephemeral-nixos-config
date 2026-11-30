@@ -2,6 +2,18 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 3.0.0 are on the [releases page](https://github.com/the-wittch/ephemeral-nixos-config/releases).
 
+## 6.0.0
+
+### Breaking
+
+- The handheld desktop is taken out of releases while it's reworked, with everything that came with it in 5.3.0 to 5.6.0: Game Mode, unlocking the disk with the controller, the `handheld` and `steamRemotePlay` settings, Decky Loader and Proton-GE in the app list, and the 5.6.0 changes to snapshots, backups and `ephemeral update`. A machine with `"desktop": "handheld"` won't build on 6.0.0. Set `desktop` to `plasma`, `gnome` or `niri` first, or keep `v5.6.0` in `flake.nix` until the handheld desktop is back. `handheld` and `steamRemotePlay` left in settings.json only give a warning.
+
+### Changed
+
+- Backups leave out `~/.local/share/Steam` and `~/Games` whole again, saves included, as before 5.6.0. Copy the saves you care about somewhere backed up, or use Steam Cloud.
+- `ephemeral update` switches straight away on every machine and doesn't take a snapshot of `/persist` first. The snapshots it took on 5.6.0 aren't cleaned up any more and stay until they're deleted: `sudo snapper -c persist list` shows them as "before ephemeral update", and `sudo snapper -c persist delete <number>` removes one.
+- Game folders that 5.6.0 moved into subvolumes of their own stay as they are, still outside the snapshots.
+
 ## 5.6.0
 
 ### Fixed

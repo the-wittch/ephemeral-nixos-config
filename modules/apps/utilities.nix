@@ -52,10 +52,7 @@
       category = "Utilities";
       description = "KDE's app store for Flathub apps";
       package = "kdePackages.discover";
-      desktops = [
-        "plasma"
-        "handheld"
-      ];
+      desktops = [ "plasma" ];
       default = true;
     };
     partitionmanager = {
@@ -63,10 +60,7 @@
       category = "Utilities";
       description = "KDE's disk and partition editor";
       package = "kdePackages.partitionmanager";
-      desktops = [
-        "plasma"
-        "handheld"
-      ];
+      desktops = [ "plasma" ];
       default = true;
     };
     syncthingtray = {

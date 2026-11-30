@@ -60,7 +60,7 @@ in
   perSystem =
     { pkgs, ... }:
     {
-      checks = lib.genAttrs' [ "plasma" "niri" "umbriel" "handheld" ] (
+      checks = lib.genAttrs' [ "plasma" "niri" "umbriel" ] (
         desktop: lib.nameValuePair "desktop-boot-${desktop}" (test pkgs desktop)
       );
     };
