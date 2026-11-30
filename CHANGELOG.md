@@ -2,6 +2,18 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 3.0.0 are on the [releases page](https://github.com/the-wittch/ephemeral-nixos-config/releases).
 
+## 6.0.0
+
+### Breaking
+
+- The handheld desktop is taken out of releases while it's reworked, with everything that came with it in 5.3.0 to 5.6.0: Game Mode, unlocking the disk with the controller, the `handheld` and `steamRemotePlay` settings, Decky Loader and Proton-GE in the app list, and the 5.6.0 changes to snapshots, backups and `ephemeral update`. A machine with `"desktop": "handheld"` won't build on 6.0.0. Set `desktop` to `plasma`, `gnome` or `niri` first, or keep `v5.6.0` in `flake.nix` until the handheld desktop is back. `handheld` and `steamRemotePlay` left in settings.json only give a warning.
+
+### Changed
+
+- Backups leave out `~/.local/share/Steam` and `~/Games` whole again, saves included, as before 5.6.0. Copy the saves you care about somewhere backed up, or use Steam Cloud.
+- `ephemeral update` switches straight away on every machine and doesn't take a snapshot of `/persist` first. The snapshots it took on 5.6.0 aren't cleaned up any more and stay until they're deleted: `sudo snapper -c persist list` shows them as "before ephemeral update", and `sudo snapper -c persist delete <number>` removes one.
+- Game folders that 5.6.0 moved into subvolumes of their own stay as they are, still outside the snapshots.
+
 ## 5.6.0
 
 ### Fixed
@@ -12,7 +24,7 @@ Breaking changes are listed first in each release, with what to do about them. R
 ### Changed
 
 - Backups leave out the games installed in `~/Games` by Heroic and Lutris, keeping only the saves in their prefixes. They were backed up whole.
-- [Handheld](docs/handheld.md#game-mode-and-the-desktop): `ephemeral update` builds the new system and uses it from the next restart, rather than switching under a running game. `ephemeral update --now` switches straight away.
+- [Handheld](https://github.com/the-wittch/ephemeral-nixos-config/blob/v5.6.0/docs/handheld.md#game-mode-and-the-desktop): `ephemeral update` builds the new system and uses it from the next restart, rather than switching under a running game. `ephemeral update --now` switches straight away.
 - Handheld: Decky Loader isn't ticked by default any more. It runs as root, its plugins can too, and it opens Steam's debugging port to every program on the machine, which is a choice to make rather than a default. A handheld that has it keeps it.
 - `ephemeral update` takes a snapshot of `/persist` before it changes anything, on the full profile. The last five are kept.
 
@@ -28,7 +40,7 @@ Breaking changes are listed first in each release, with what to do about them. R
 
 ### Changed
 
-- [Handheld](docs/handheld.md): the controller's View and Menu buttons are called that, rather than Select and Start, and installing says how to type the passphrase with installer 3.14.1: Y to start, Menu to finish.
+- [Handheld](https://github.com/the-wittch/ephemeral-nixos-config/blob/v5.6.0/docs/handheld.md): the controller's View and Menu buttons are called that, rather than Select and Start, and installing says how to type the passphrase with installer 3.14.1: Y to start, Menu to finish.
 
 ## 5.5.0
 
@@ -39,7 +51,7 @@ Breaking changes are listed first in each release, with what to do about them. R
 
 ### Added
 
-- Handheld: the Apps screen offers Decky Loader, and Heroic, Lutris and Prism Launcher show up in Game Mode as non-Steam games. Heroic, Lutris and Decky Loader are ticked by default on a handheld, through a new `defaultOn` in the app catalog: an app ticked by default on the desktops it names only. Lutris also brings Battle.net, the EA app, Ubisoft Connect and the Rockstar Games Launcher, installed by Lutris the first time. See [Handheld](docs/handheld.md#launchers-and-decky).
+- Handheld: the Apps screen offers Decky Loader, and Heroic, Lutris and Prism Launcher show up in Game Mode as non-Steam games. Heroic, Lutris and Decky Loader are ticked by default on a handheld, through a new `defaultOn` in the app catalog: an app ticked by default on the desktops it names only. Lutris also brings Battle.net, the EA app, Ubisoft Connect and the Rockstar Games Launcher, installed by Lutris the first time. See [Handheld](https://github.com/the-wittch/ephemeral-nixos-config/blob/v5.6.0/docs/handheld.md#launchers-and-decky).
 - Handheld: the Ally's stick lights start as a rainbow.
 - Handheld: Discover and Partition Manager on the desktop, as on Plasma.
 - `handheld-input` is a package the installer uses, so a Deck or an Ally can be installed with its controller.
@@ -62,7 +74,7 @@ Breaking changes are listed first in each release, with what to do about them. R
 
 ### Added
 
-- A handheld desktop, in beta: `"desktop": "handheld"` starts a Steam Deck or ROG Ally in Steam's Game Mode, with Plasma as desktop mode, and the disk passphrase can be pressed on the controller at boot. Wired Xbox and PlayStation pads work at the prompt too. See [Handheld](docs/handheld.md).
+- A handheld desktop, in beta: `"desktop": "handheld"` starts a Steam Deck or ROG Ally in Steam's Game Mode, with Plasma as desktop mode, and the disk passphrase can be pressed on the controller at boot. Wired Xbox and PlayStation pads work at the prompt too. See [Handheld](https://github.com/the-wittch/ephemeral-nixos-config/blob/v5.6.0/docs/handheld.md).
 
 ### Changed
 

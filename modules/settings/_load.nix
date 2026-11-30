@@ -45,10 +45,18 @@ let
     chezmoiRepo = "chezmoi was dropped in v3.0.0";
     chezmoiRev = "chezmoi was dropped in v3.0.0";
     useFlakePassCli = "pass-cli always comes from nixpkgs now";
+    handheld = "the handheld desktop was taken out in v6.0.0";
+    steamRemotePlay = "it came with the handheld work, taken out in v6.0.0";
   };
   stale = lib.filter (key: merged ? ${key}) (lib.attrNames removed);
   merged' =
-    if (merged.controldResolver or "") != "" then
+    if (merged.desktop or "") == "handheld" then
+      throw ''
+        The handheld desktop was taken out in v6.0.0 while it's reworked.
+        Set desktop to plasma, gnome or niri in settings.json, or stay on v5.6.0 by keeping that
+        tag in flake.nix.
+      ''
+    else if (merged.controldResolver or "") != "" then
       throw ''
         Don't put controldResolver in settings.
         Write the Control D id to /persist/etc/controld-resolver and set useControlD = true.
