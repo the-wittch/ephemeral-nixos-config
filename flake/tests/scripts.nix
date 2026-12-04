@@ -19,6 +19,7 @@
               util-linux
             ];
             SCRIPTS = ../../scripts;
+            PASS_LOGGED_IN = ../../modules/_pass-logged-in.sh;
             # what packages.nix puts in front of every command
             PRELUDE = pkgs.writeText "prelude.sh" (import ../../modules/packages/_prelude.nix { inherit lib; });
           }
