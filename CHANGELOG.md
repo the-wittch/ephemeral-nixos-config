@@ -2,6 +2,12 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 3.0.0 are on the [releases page](https://github.com/the-wittch/ephemeral-nixos-config/releases).
 
+## 6.1.0
+
+### Changed
+
+- NixOS 26.11: nixpkgs follows the stable `nixos-26.11` channel instead of `nixos-unstable`, and Home Manager and Stylix their `release-26.11` branches. Nothing in your own modules has to change, and no app goes back a version: Firefox and Thunderbird are on 161, Plasma 6.8.4 and GNOME 51.1. From now on the weekly releases bring security fixes and backports rather than new versions, and the config moves to each new NixOS release a few weeks after it's out. To stay on unstable, give your machine its own nixpkgs, as the [README](README.md#rebuild-and-update) shows.
+
 ## 6.0.0
 
 ### Breaking

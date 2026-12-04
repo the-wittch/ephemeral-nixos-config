@@ -109,7 +109,7 @@ While the folder still belongs to root, the first command needs `sudo` in front.
 
 Read [`CHANGELOG.md`](CHANGELOG.md) before a new major version; it lists what you have to change. Settings that were removed still load with a warning that says what to do.
 
-A machine gets new packages, security fixes included, only with a new release here. A patch release comes out every Monday with the newest nixpkgs, once it passes the boot tests. The other inputs, such as Home Manager and Stylix, are updated once a month after I've read what changed upstream. This repo tracks `nixos-unstable` and moves to the stable 26.11 channel once that's released. For fixes sooner, give your machine its own nixpkgs, which replaces this repo's:
+A machine gets new packages, security fixes included, only with a new release here. A patch release comes out every Monday with the newest nixpkgs, once it passes the boot tests. The other inputs, such as Home Manager and Stylix, are updated once a month after I've read what changed upstream. This repo tracks the stable NixOS release, now `nixos-26.11`, with Home Manager and Stylix on their matching `release-26.11` branches, and moves to the next one a few weeks after it comes out in May or November. Between those, the weekly releases only carry fixes and backports. For newer apps sooner, give your machine its own nixpkgs, which replaces this repo's:
 
 ```nix
 inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
