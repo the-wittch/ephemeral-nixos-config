@@ -28,6 +28,27 @@ in
               default = null;
               description = "Flathub id, installed for the user.";
             };
+            fromFlatpak = mkOption {
+              type = types.nullOr (
+                types.submodule {
+                  options = {
+                    id = mkOption {
+                      type = types.str;
+                      description = "The Flathub id it used to be installed as.";
+                    };
+                    paths = mkOption {
+                      type = types.listOf (types.strMatching "(config|data)/[^/]+|\\.[^/]+");
+                      description = ''
+                        What to copy from ~/.var/app/<id> at the first login after the move:
+                        config/x to ~/.config/x, data/x to ~/.local/share/x, .x to ~/.x.
+                      '';
+                    };
+                  };
+                }
+              );
+              default = null;
+              description = "Where its data was when it was a Flatpak, for an app that's native now.";
+            };
             unfree = mkOption {
               type = types.listOf types.str;
               default = [ ];

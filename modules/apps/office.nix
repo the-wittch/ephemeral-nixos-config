@@ -23,7 +23,14 @@
       label = "NewsFlash";
       category = "Office";
       description = "RSS reader";
-      flatpak = "io.gitlab.news_flash.NewsFlash";
+      package = "newsflash";
+      fromFlatpak = {
+        id = "io.gitlab.news_flash.NewsFlash";
+        paths = [
+          "config/news-flash"
+          "data/news-flash"
+        ];
+      };
     };
   };
 }

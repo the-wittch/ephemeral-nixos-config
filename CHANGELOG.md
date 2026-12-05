@@ -2,7 +2,16 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 3.0.0 are on the [releases page](https://github.com/the-wittch/ephemeral-nixos-config/releases).
 
-## 6.1.1
+## 6.2.0
+
+### Changed
+
+- The apps that were Flatpaks in [the app list](docs/features.md#apps) are Nix packages now: Thunderbird, Pika Backup, Vorta, Remmina, Gear Lever, Lutris, Heroic, Prism Launcher, NewsFlash, Inkscape and Krita. They're built with the system, updated with it and rolled back with it, and they no longer depend on Flathub being reachable at login. Flatseal stays a Flatpak, as nixpkgs doesn't have it. At the first login after the update, each app's settings and data are copied from `~/.var/app` to where the native app looks, Thunderbird's profile included; the Flatpak is removed if `ephemeral apps` installed it, and its copy stays in `~/.var/app` until you delete it. A few things don't come across:
+  - Passwords a Flatpak kept in its own keyring, such as Pika Backup's repository passphrase and Remmina's saved logins. The app asks for each once.
+  - Vorta's settings: nixpkgs has Vorta 0.11.6, older than Flathub's 0.12, so they're left where they are rather than opened by an older version. To bring them anyway: `cp -a ~/.var/app/com.borgbase.Vorta/data/Vorta ~/.local/share/`.
+  - Gear Lever's few settings. Its AppImages are in `~/AppImages` either way.
+- Games from Lutris and Heroic run without the Flatpak's sandbox now, with the same access to your files as any other app.
+- A Flatpak of one of these apps that you installed yourself, rather than through `ephemeral apps`, is left as it is. Pick the app in `ephemeral apps` to get the native one and have its data copied, then remove the Flatpak with `flatpak uninstall --user <id>`.
 
 ### Fixed
 

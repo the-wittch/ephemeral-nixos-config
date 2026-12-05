@@ -805,6 +805,45 @@ if ! logged_in 99 && [[ $(<"$COUNT") == 4 ]]; then
   pass "the agent is skipped when pass-cli stays logged out, after asking 4 times"
 else fail "logged out, the check asked $(<"$COUNT") times and didn't refuse"; fi
 
+# apps that were Flatpaks: their data copied once to where the native app looks
+fh=$work/fhome
+mkdir -p "$fh/.var/app/org.example.Notes/config/notes" "$fh/.var/app/org.example.Notes/data/notes" \
+  "$fh/.var/app/org.mozilla.thunderbird/.thunderbird/abc.default-release" "$fh/.config/notes"
+echo old >"$fh/.var/app/org.example.Notes/config/notes/a.conf"
+echo flatpak >"$fh/.var/app/org.example.Notes/config/notes/b.conf"
+echo kept >"$fh/.config/notes/b.conf"
+echo db >"$fh/.var/app/org.example.Notes/data/notes/notes.db"
+echo flatpak >"$fh/.var/app/org.example.Notes/config/notesrc"
+mkdir -p "$fh/.config" && echo native >"$fh/.config/notesrc"
+tbird=$fh/.var/app/org.mozilla.thunderbird/.thunderbird
+printf '[General]\nStartWithLastProfile=1\nVersion=2\n\n[Profile1]\nName=old\nIsRelative=1\nPath=old.default\nDefault=1\n\n[Profile0]\nName=default-release\nIsRelative=1\nPath=abc.default-release\n\n[InstallBD520B11F73A6B64]\nDefault=abc.default-release\nLocked=1\n' >"$tbird/profiles.ini"
+printf '[BD520B11F73A6B64]\nDefault=abc.default-release\nLocked=1\n' >"$tbird/installs.ini"
+printf '%s\n' "org.example.Notes config/notes" "org.example.Notes data/notes" "org.example.Notes config/notesrc" \
+  "org.example.Notes config/missing" "org.mozilla.thunderbird .thunderbird" >"$work/moves"
+from_flatpak() { HOME=$fh XDG_STATE_HOME=$fh/.local/state XDG_CONFIG_HOME='' XDG_DATA_HOME='' bash "$FROM_FLATPAK" "$work/moves" >"$work/out" 2>&1; }
+if from_flatpak && [[ $(<"$fh/.local/share/notes/notes.db") == db ]]; then
+  pass "from Flatpak: a folder the native app hasn't got is copied over"
+else fail "from Flatpak: the data folder wasn't copied: $(head -c 300 "$work/out")"; fi
+if [[ $(<"$fh/.config/notes/a.conf") == old && $(<"$fh/.config/notes/b.conf") == kept ]]; then
+  pass "from Flatpak: into a folder that's there, only what's missing is added"
+else fail "from Flatpak: merging into ~/.config/notes went wrong"; fi
+if [[ $(<"$fh/.config/notesrc") == native ]] && grep -q 'left .*config/notesrc' "$work/out"; then
+  pass "from Flatpak: a file that's there is left as it is, and it says so"
+else fail "from Flatpak: ~/.config/notesrc was overwritten or not reported"; fi
+ini=$fh/.thunderbird/profiles.ini
+if ! grep -q '^\[Install' "$ini" && [[ ! -e $fh/.thunderbird/installs.ini ]] &&
+  [[ $(awk '/^\[/{s=$0} /^Default=1/{print s}' "$ini") == "[Profile0]" ]] &&
+  [[ -d $fh/.thunderbird/abc.default-release ]]; then
+  pass "from Flatpak: Thunderbird's profile is the default, no longer tied to the Flatpak's install"
+else fail "from Flatpak: Thunderbird's profiles.ini came out as: $(tr '\n' ' ' <"$ini")"; fi
+if [[ -e $tbird/installs.ini && -d $fh/.var/app/org.example.Notes/config/notes ]]; then
+  pass "from Flatpak: the Flatpak's own copy is left in ~/.var/app"
+else fail "from Flatpak: something in ~/.var/app was changed"; fi
+rm -rf "$fh/.local/share/notes"
+if from_flatpak && [[ ! -e $fh/.local/share/notes ]]; then
+  pass "from Flatpak: an app's data is copied once, not again at every login"
+else fail "from Flatpak: the second run copied again: $(head -c 300 "$work/out")"; fi
+
 if ((failures)); then
   echo "$failures failed" >&2
   exit 1

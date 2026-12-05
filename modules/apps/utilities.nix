@@ -94,25 +94,40 @@
       label = "Gear Lever";
       category = "Utilities";
       description = "manage AppImages";
-      flatpak = "it.mijorus.gearlever";
+      package = "gearlever";
     };
     vorta = {
       label = "Vorta";
       category = "Utilities";
       description = "Borg backups";
-      flatpak = "com.borgbase.Vorta";
+      package = "vorta";
     };
     pikabackup = {
       label = "Pika Backup";
       category = "Utilities";
       description = "simple Borg backups";
-      flatpak = "org.gnome.World.PikaBackup";
+      package = "pika-backup";
+      fromFlatpak = {
+        id = "org.gnome.World.PikaBackup";
+        paths = [
+          "config/pika-backup"
+          "config/borg"
+        ];
+      };
     };
     remmina = {
       label = "Remmina";
       category = "Utilities";
       description = "remote desktop client";
-      flatpak = "org.remmina.Remmina";
+      package = "remmina";
+      fromFlatpak = {
+        id = "org.remmina.Remmina";
+        paths = [
+          "config/remmina"
+          "data/remmina"
+          "config/freerdp"
+        ];
+      };
     };
     rustdesk = {
       label = "RustDesk";
