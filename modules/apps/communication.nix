@@ -32,7 +32,11 @@
       label = "Thunderbird";
       category = "Communication";
       description = "email and calendar";
-      flatpak = "org.mozilla.thunderbird";
+      package = "thunderbird";
+      fromFlatpak = {
+        id = "org.mozilla.thunderbird";
+        paths = [ ".thunderbird" ];
+      };
     };
     slack = {
       label = "Slack";

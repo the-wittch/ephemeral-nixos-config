@@ -182,7 +182,8 @@ The installer offers the same list. Your picks are saved to `apps.json` next to 
 
 - Nix packages are installed system-wide, and unfree ones are added to the allowlist for you.
 - Apps that need more (Docker, Wireshark, GameMode, LocalSend) get their settings, groups and `/persist` folders.
-- Flathub apps are installed for your user at login, from the same pinned Flathub file as the system remote. Unpicking one removes it, but only if it was installed this way; Flatpaks you installed yourself are left alone.
+- Flathub apps are installed for your user at login, from the same pinned Flathub file as the system remote. Unpicking one removes it, but only if it was installed this way; Flatpaks you installed yourself are left alone. Flatseal is the only Flatpak in the list; the rest are Nix packages.
+- An app that was a Flatpak in the list before 6.2.0 (Thunderbird, Pika Backup, Remmina, Lutris, Heroic, Prism Launcher, NewsFlash, Inkscape and Krita) has its settings and data copied from `~/.var/app` to where the native app looks, once, at the first login after the move. Nothing that's already there is overwritten, and the Flatpak's copy stays in `~/.var/app` until you delete it. Passwords a Flatpak kept in its own keyring don't come across, so the app asks for them once.
 
 Some apps are ticked from the start: Firefox, VLC, 7-Zip, Syncthing Tray, htop, ripgrep, dig and the WireGuard tools, plus GNOME Tweaks and Extension Manager on GNOME, or Discover and Partition Manager on Plasma. They're installed unless you untick them. Apps for one desktop are only offered, and only installed, on that desktop. A machine with no desktop is offered only the terminal apps, and of the ones ticked from the start it gets htop, ripgrep, dig and the WireGuard tools.
 
@@ -266,7 +267,7 @@ ephemeral update
 
 With `"usePassSshAgent": true`, a user service starts `pass-cli ssh-agent` when you log in and serves the SSH keys in `passSshVault`, so the private keys never have to sit in `~/.ssh`. New keys added to the vault show up within 30 seconds. OpenSnitch gets a rule that lets `pass-cli` reach `proton.me`.
 
-It replaces the desktop's own SSH agent (GNOME's gcr), so every app uses it, Flatpaks with SSH access like Pika Backup and Vorta included. While you're logged out of `pass-cli` the service skips itself and there's no agent; `ssh` then only has the key files in `~/.ssh`. After `pass-cli login`, start it without logging out:
+It replaces the desktop's own SSH agent (GNOME's gcr), so every app uses it, Flatpaks with SSH access included. While you're logged out of `pass-cli` the service skips itself and there's no agent; `ssh` then only has the key files in `~/.ssh`. After `pass-cli login`, start it without logging out:
 
 ```bash
 systemctl --user start proton-pass-ssh-agent

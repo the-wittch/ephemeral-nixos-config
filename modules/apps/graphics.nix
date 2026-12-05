@@ -10,13 +10,25 @@
       label = "Inkscape";
       category = "Graphics";
       description = "vector graphics";
-      flatpak = "org.inkscape.Inkscape";
+      package = "inkscape";
+      fromFlatpak = {
+        id = "org.inkscape.Inkscape";
+        paths = [ "config/inkscape" ];
+      };
     };
     krita = {
       label = "Krita";
       category = "Graphics";
       description = "digital painting";
-      flatpak = "org.kde.krita";
+      package = "krita";
+      fromFlatpak = {
+        id = "org.kde.krita";
+        paths = [
+          "config/kritarc"
+          "config/kritadisplayrc"
+          "data/krita"
+        ];
+      };
     };
     blender = {
       label = "Blender";

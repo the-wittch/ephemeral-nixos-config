@@ -19,19 +19,34 @@
       label = "Lutris";
       category = "Gaming";
       description = "game launcher for many stores and emulators";
-      flatpak = "net.lutris.Lutris";
+      package = "lutris";
+      fromFlatpak = {
+        id = "net.lutris.Lutris";
+        paths = [
+          "config/lutris"
+          "data/lutris"
+        ];
+      };
     };
     heroic = {
       label = "Heroic";
       category = "Gaming";
       description = "Epic and GOG and Amazon games";
-      flatpak = "com.heroicgameslauncher.hgl";
+      package = "heroic";
+      fromFlatpak = {
+        id = "com.heroicgameslauncher.hgl";
+        paths = [ "config/heroic" ];
+      };
     };
     prismlauncher = {
       label = "Prism Launcher";
       category = "Gaming";
       description = "Minecraft launcher";
-      flatpak = "org.prismlauncher.PrismLauncher";
+      package = "prismlauncher";
+      fromFlatpak = {
+        id = "org.prismlauncher.PrismLauncher";
+        paths = [ "data/PrismLauncher" ];
+      };
     };
     gamemode = {
       label = "GameMode";

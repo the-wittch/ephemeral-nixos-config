@@ -19,6 +19,12 @@ in
       withFlathub = config.ephemeral.settings.desktop != "none";
       flatpak = config.services.flatpak.package;
       updates = withFlathub && config.ephemeral.settings.flatpakUpdates;
+      fromFlatpak = lib.concatMap (
+        app:
+        lib.optionals (app.fromFlatpak != null) (
+          map (p: "${app.fromFlatpak.id} ${p}") app.fromFlatpak.paths
+        )
+      ) apps;
     in
     {
       warnings = map (id: "apps.json: ${id} isn't in the app catalog, so it's skipped") unknown;
@@ -54,6 +60,23 @@ in
           fi
           printf '%s\n' "''${wanted[@]}" >"$state/flatpaks"
         '';
+      };
+
+      # apps that were Flatpaks: their settings and data move once to where the native app looks,
+      # before the desktop starts, so the app opens with them
+      systemd.user.services.ephemeral-from-flatpak = lib.mkIf (fromFlatpak != [ ]) {
+        description = "Copy the data of apps that were Flatpaks to where they look now";
+        wantedBy = [ "default.target" ];
+        before = [ "graphical-session-pre.target" ];
+        unitConfig.ConditionUser = "!@system";
+        path = [
+          pkgs.coreutils
+          pkgs.gawk
+        ];
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = "${pkgs.bash}/bin/bash ${./_from-flatpak.sh} ${pkgs.writeText "from-flatpak" (lib.concatLines fromFlatpak)}";
+        };
       };
 
       # nothing else updates them on niri and Umbriel, or on GNOME and Plasma when their software
