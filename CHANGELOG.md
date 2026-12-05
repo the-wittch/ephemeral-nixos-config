@@ -2,6 +2,12 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 3.0.0 are on the [releases page](https://github.com/the-wittch/ephemeral-nixos-config/releases).
 
+## 6.1.1
+
+### Fixed
+
+- The Proton Pass SSH agent comes back after `ephemeral update`. While the update restarts the keyring, `pass-cli` can't read its session for a few seconds, and the agent took that for logged out and stayed off, so SSH and signed commits failed with "Couldn't get agent socket" until the next login. It now asks again for up to half a minute first. Logged out, it's still skipped rather than failed.
+
 ## 6.1.0
 
 ### Changed

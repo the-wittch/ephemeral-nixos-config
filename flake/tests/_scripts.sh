@@ -785,6 +785,26 @@ done
 rm "$fakes/findmnt" "$fakes/cryptsetup" "$fakes/gum"
 unset CATALOG
 
+# the SSH agent's logged-in check, against a pass-cli that reads as logged out until its
+# FAKE_PASS_OK-th call
+printf '#!%s\nn=$(($(cat "$COUNT") + 1)); echo $n >"$COUNT"; echo "alice@example.com"; ((n >= FAKE_PASS_OK))\n' \
+  "$(command -v bash)" >"$work/pass-cli"
+chmod +x "$work/pass-cli"
+export COUNT=$work/pass-count
+logged_in() {
+  echo 0 >"$COUNT"
+  FAKE_PASS_OK=$1 PASS_LOGIN_TRIES=4 PASS_LOGIN_DELAY=0 bash "$PASS_LOGGED_IN" "$work/pass-cli" >"$work/out" 2>&1
+}
+if logged_in 1 && [[ $(<"$COUNT") == 1 && ! -s $work/out ]]; then
+  pass "the agent starts at once when pass-cli is logged in, printing nothing"
+else fail "logged in, the check asked $(<"$COUNT") times and printed: $(head -c 200 "$work/out")"; fi
+if logged_in 3 && [[ $(<"$COUNT") == 3 ]]; then
+  pass "the agent still starts when pass-cli reads as logged out for a moment, as during a switch"
+else fail "pass-cli back on its third call, the check asked $(<"$COUNT") times and didn't pass"; fi
+if ! logged_in 99 && [[ $(<"$COUNT") == 4 ]]; then
+  pass "the agent is skipped when pass-cli stays logged out, after asking 4 times"
+else fail "logged out, the check asked $(<"$COUNT") times and didn't refuse"; fi
+
 if ((failures)); then
   echo "$failures failed" >&2
   exit 1

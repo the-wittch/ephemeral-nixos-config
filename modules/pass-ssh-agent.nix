@@ -70,8 +70,7 @@ in
           StartLimitBurst = 3;
         };
         Service = {
-          # logged out of pass-cli: skip instead of failing. info prints the account email
-          ExecCondition = "${pkgs.runtimeShell} -c '${passCli} info >/dev/null 2>&1'";
+          ExecCondition = "${pkgs.runtimeShell} ${./_pass-logged-in.sh} ${passCli}";
           ExecStart = "${passCli} ssh-agent start --vault-name ${vault} --socket-path %t/${socket}";
           # the agent leaves its socket behind on exit; systemd removes this directory instead
           RuntimeDirectory = dir;
