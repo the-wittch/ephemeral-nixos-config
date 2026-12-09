@@ -2,6 +2,12 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 3.0.0 are on the [releases page](https://github.com/the-wittch/ephemeral-nixos-config/releases).
 
+## 6.5.1
+
+### Fixed
+
+- On niri and Umbriel, VS Code, Brave, Chromium and Obsidian keep their passwords and sign-ins in the login keyring, as they do on GNOME. They only look for it on desktops they know by name, so VS Code asked to use "weaker encryption" and Brave fell back to it without asking. If you said yes in VS Code, remove `"password-store": "basic"` from `~/.vscode/argv.json` and sign in again once. Signal and Element aren't covered yet: their packages can't be given the setting without rebuilding them from source.
+
 ## 6.5.0
 
 ### Fixed

@@ -37,6 +37,17 @@ in
       services.gnome.gnome-keyring.enable = true;
       # the greeter logs in through greetd
       security.pam.services.greetd.enableGnomeKeyring = true;
+      # Chromium and Electron only look for the keyring on desktops they know by name, and niri and
+      # Umbriel aren't among them: VS Code asks to store secrets with a key anyone can read, and
+      # Brave does it without asking. Only packages that take the flag without a rebuild from source.
+      nixpkgs.overlays = [
+        (
+          _: prev:
+          lib.genAttrs [ "vscode" "brave" "brave-origin" "chromium" "obsidian" ] (
+            name: prev.${name}.override { commandLineArgs = "--password-store=gnome-libsecret"; }
+          )
+        )
+      ];
 
       # the screen reader, which GNOME and Plasma turn on themselves; niri starts it with Super+Alt+S
       services.orca.enable = true;
