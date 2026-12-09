@@ -12,13 +12,33 @@ let
         cp ${package.src}/resources/default-config.kdl $out
       '';
 
+      dissolve = builtins.readFile ./dissolve/core.glsl + builtins.readFile ./dissolve/niri.glsl;
+
       # binds in a later file replace the same keys before it; Super+Alt+L started swaylock, which
-      # isn't installed
+      # isn't installed. An animation's whole subsection is replaced too, so an empty
+      # window-open {} in local.kdl brings back niri's own.
       niriConfig = pkgs.writeText "niri-config.kdl" ''
         include "${defaults}"
 
         binds {
             Super+Alt+L hotkey-overlay-title="Lock the Screen" { spawn "noctalia" "msg" "session" "lock"; }
+        }
+
+        animations {
+            window-open {
+                duration-ms 220
+                curve "ease-out-cubic"
+                custom-shader r"
+        ${dissolve}
+                "
+            }
+            window-close {
+                duration-ms 200
+                curve "ease-out-quad"
+                custom-shader r"
+        ${dissolve}
+                "
+            }
         }
 
         include optional=true "~/.config/niri/local.kdl"

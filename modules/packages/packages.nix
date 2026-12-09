@@ -195,7 +195,7 @@ in
           ];
         };
         ephemeral-apps = {
-          description = "pick apps by category or search for them, then rebuild";
+          description = "pick apps by category or search for them, then rebuild; list, add, remove and apply for scripts";
           words = [ "apps" ];
           deps = [
             gum

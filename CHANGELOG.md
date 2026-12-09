@@ -2,6 +2,23 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 3.0.0 are on the [releases page](https://github.com/the-wittch/ephemeral-nixos-config/releases).
 
+## 6.3.0
+
+### Changed
+
+- Umbriel is the first desktop in the menus of the installer and `ephemeral setup`, so it's the one picked unless you choose another. Existing machines keep the desktop in their `settings.json`.
+- On the full system, the niri and Umbriel login screen has Ephemeral's colours, wallpaper, font and cursor. It no longer offers other colour schemes.
+- On niri and Umbriel, windows open and close the way the boot splash's snowflake does: a closing window breaks into small squares that shrink and fade, and an opening one gathers out of them. [Appearance](docs/appearance.md#niri-and-umbriel) shows how to have the compositor's own animations back.
+- On the full system, the button that opens Noctalia's control centre is the wallpaper's snowflake, slightly glitched, in the bar's colour.
+
+### Fixed
+
+- On Umbriel, `~/.config/umbriel/local.toml` now wins over Ephemeral's own settings, such as its keybinds, as the comment in the config always said. Umbriel applies the file that includes others after them, so before, Ephemeral's settings overrode the same keys in `local.toml`.
+
+### Added
+
+- `ephemeral apps list`, `add`, `remove` and `apply` do what the picker does without its menus: list what's installed and what's waiting for a rebuild, pick or untick an app by name (one with a warning needs `--yes`), and rebuild. `ephemeral apps list --json` and `ephemeral-doctor lost --json` print the same for scripts. See [Apps](docs/features.md#apps) and [Keeping things across reboots](docs/persistence.md#for-scripts).
+
 ## 6.2.0
 
 ### Changed

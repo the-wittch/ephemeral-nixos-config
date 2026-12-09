@@ -13,7 +13,7 @@ With nothing: check this machine, and say how to fix whatever isn't right.
 
   persistence       what survives a reboot and what's backed up; --help for more
   kept              the folders and files kept across reboots
-  lost              files written on / since this boot, which the next reboot removes
+  lost [--json]     files written on / since this boot, which the next reboot removes
   audit             the same as persistence --audit
   --fix-root-reset  make / reset at every boot again, when the check says it doesn't
 USAGE
@@ -34,6 +34,19 @@ bad() {
 percent_used() { df --output=pcent "$1" | tail -n 1 | tr -dc 0-9; }
 
 boot_time() { awk '/^btime/ { print $2 }' /proc/stat; }
+
+# files written on / since boot that the config doesn't keep, one per line
+lost() {
+  local root=${EPHEMERAL_ROOT:-}
+  [[ $EUID -eq 0 || ${1:-} == quiet ]] || echo "Run it with sudo to see files only root can read." >&2
+  # kept files are mounted onto / one by one, so -xdev doesn't leave them out by itself
+  find "$root/" -xdev -type f -newermt "@$(boot_time)" -not -path "$root/tmp/*" 2>/dev/null |
+    awk -v root="$root" -v list="$(cat "$root/etc/ephemeral/kept" 2>/dev/null)" '
+      BEGIN { n = split(list, kept, "\n") }
+      { p = substr($0, length(root) + 1)
+        for (i = 1; i <= n; i++) if (p == kept[i] || (kept[i] ~ /\/$/ && index(p, kept[i]) == 1)) next
+        print p }' || true
+}
 
 # the attributes and a list header, but not one entry; or no variable at all
 dbx_empty() {
@@ -285,11 +298,15 @@ case ${1:-} in
     exit 0
     ;;
   lost)
-    [[ $EUID -eq 0 ]] || echo "Run it with sudo to see files only root can read." >&2
-    # kept files are mounted onto / one by one, so -xdev doesn't leave them out by itself
-    find / -xdev -type f -newermt "@$(boot_time)" -not -path '/tmp/*' 2>/dev/null |
-      awk -v list="$(cat /etc/ephemeral/kept 2>/dev/null)" 'BEGIN { n = split(list, kept, "\n") }
-        { for (i = 1; i <= n; i++) if ($0 == kept[i] || (kept[i] ~ /\/$/ && index($0, kept[i]) == 1)) next; print }' || true
+    shift
+    case ${1:-} in
+      "") lost ;;
+      --json)
+        lost quiet | jq -Rn --argjson complete "$((EUID == 0))" --arg since "$(date -Is -d "@$(boot_time)")" \
+          '{version: 1, since: $since, complete: ($complete == 1), paths: [inputs]}'
+        ;;
+      *) usage_error ;;
+    esac
     exit 0
     ;;
   --fix-root-reset)

@@ -718,6 +718,61 @@ if ! lib "apps_check '$work/bad-apps.json'" && grep -q 'has to be a list' "$work
   pass "lib: apps_check stops on an apps.json that isn't a list"
 else fail "lib: apps_check"; fi
 
+# ephemeral-apps without its screens, as the Noctalia plugin uses it: on GNOME, Firefox unticked
+# but still installed until a rebuild, Steam picked but not built yet, and KeePassXC with a warning
+apps=$(tool ephemeral-apps)
+rm -rf "$work/af" "$work/aroot" && mkdir -p "$work/af" "$work/aroot/etc/ephemeral"
+: >"$work/af/flake.nix"
+printf '{"desktop": "gnome"}\n' >"$work/af/settings.json"
+printf '["-firefox", "steam"]\n' >"$work/af/apps.json"
+printf '["firefox", "tweaks", "htop"]\n' >"$work/aroot/etc/ephemeral/apps.json"
+jq '.keepassxc.warn = "it keeps a database of passwords"' "$work/catalog.json" >"$work/catalog-warn.json"
+apps_cli() { CATALOG=$work/catalog-warn.json FLAKE_DIR=$work/af EPHEMERAL_ROOT=$work/aroot bash "$apps" "$@" >"$work/out" 2>&1 </dev/null; }
+if apps_cli list --json && jq -e '[.apps[] | {id, picked, installed}] == [
+    {id: "firefox", picked: false, installed: true}, {id: "tweaks", picked: true, installed: true},
+    {id: "htop", picked: true, installed: true}, {id: "keepassxc", picked: false, installed: false},
+    {id: "steam", picked: true, installed: false}]' "$work/out" >/dev/null &&
+  jq -e '.apps[] | select(.id == "keepassxc") | .warn == "it keeps a database of passwords"' "$work/out" >/dev/null; then
+  pass "apps list --json: what's offered here, picked in apps.json, and built into this system"
+else fail "apps list --json: $(head -c 400 "$work/out")"; fi
+if apps_cli list && grep -qx 'to add    steam  Steam · Gaming' "$work/out" && grep -qx 'to remove firefox  Firefox · Browsers' "$work/out" &&
+  grep -qx 'installed htop  htop · Terminal' "$work/out"; then
+  pass "apps list: says what's waiting for a rebuild"
+else fail "apps list: $(head -c 400 "$work/out")"; fi
+if ! apps_cli add keepassxc && grep -q 'it keeps a database of passwords' "$work/out" &&
+  [[ $(jq -c . "$work/af/apps.json") == '["-firefox","steam"]' ]]; then
+  pass "apps add shows an app's warning and saves nothing without --yes"
+else fail "apps add with a warning: $(head -c 300 "$work/out")"; fi
+if apps_cli add --yes keepassxc && apps_cli remove htop &&
+  [[ $(jq -c . "$work/af/apps.json") == '["-firefox","-htop","keepassxc","steam","tweaks"]' ]]; then
+  pass "apps add --yes and remove save apps.json, with -<name> for an unticked default"
+else fail "apps add and remove: $(jq -c . "$work/af/apps.json") $(head -c 300 "$work/out")"; fi
+code=0
+apps_cli add discover || code=$?
+if ((code == 1)) && grep -q "isn't in the app list here" "$work/out" && ! grep -q discover "$work/af/apps.json"; then
+  pass "apps add refuses an app that isn't offered on this desktop"
+else fail "apps add of another desktop's app exited $code: $(head -c 300 "$work/out")"; fi
+if apps_cli add steam && grep -q 'picked already' "$work/out" &&
+  [[ $(jq -c . "$work/af/apps.json") == '["-firefox","-htop","keepassxc","steam","tweaks"]' ]]; then
+  pass "apps add of an app that's picked already changes nothing"
+else fail "apps add again: $(head -c 300 "$work/out")"; fi
+code=0
+apps_cli remove --yes steam || code=$?
+if ((code == 2)) && grep -q steam "$work/af/apps.json"; then
+  pass "apps remove has no --yes"
+else fail "apps remove --yes exited $code"; fi
+
+# lost --json: a file written in /etc since boot, one in a kept folder, and one in /tmp
+rm -rf "$work/lroot" && mkdir -p "$work/lroot/etc/ephemeral" "$work/lroot/var/lib/kept" "$work/lroot/tmp"
+printf '/etc/ephemeral/\n/var/lib/kept/\n' >"$work/lroot/etc/ephemeral/kept"
+: >"$work/lroot/etc/new.conf"
+: >"$work/lroot/var/lib/kept/db"
+: >"$work/lroot/tmp/scratch"
+if EPHEMERAL_ROOT=$work/lroot bash "$doctor" lost --json >"$work/out" 2>&1 &&
+  jq -e '.version == 1 and .paths == ["/etc/new.conf"] and (.complete | type == "boolean") and (.since | length > 0)' "$work/out" >/dev/null; then
+  pass "doctor lost --json: what's written outside the kept folders and /tmp since boot"
+else fail "doctor lost --json: $(head -c 300 "$work/out")"; fi
+
 fake findmnt 'case "$2 $FAKE_FSTYPE" in FSTYPE*) echo "$FAKE_FSTYPE" ;; SOURCE*) echo "$FAKE_SOURCE" ;; esac'
 fake cryptsetup 'echo "  device:  /dev/fake-luks"'
 if ! FAKE_FSTYPE=tmpfs FAKE_SOURCE=tmpfs lib "check_offline_destination '$work'" && grep -q 'in memory' "$work/out"; then
