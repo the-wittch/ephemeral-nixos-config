@@ -110,3 +110,72 @@ refuse_secret_files() {
 Move them out, for example to /persist/etc/<name> owned by root with mode 600, then run this again.
 To rebuild with them anyway: EPHEMERAL_ALLOW_SECRET_FILES=1"
 }
+
+# The display manager a built system starts: gdm, greetd, plasmalogin or sddm, none without one,
+# or unknown. GDM's unit runs a start script, so the files its ExecStart lines name are read too;
+# -I skips the binaries.
+# shellcheck disable=SC2329 # not every command calls it
+display_manager() {
+  local unit=$1/etc/systemd/system/display-manager.service dm
+  local -a files=()
+  if [[ ! -e $unit ]]; then
+    echo none
+    return 0
+  fi
+  mapfile -t files < <(sed -n 's/^ExecStart[A-Za-z]*=[-@+!:]*\([^ ]*\).*/\1/p' "$unit")
+  for dm in gdm greetd plasmalogin sddm; do
+    if grep -IqE "/bin/$dm( |\$)" "$unit" "${files[@]}" 2>/dev/null; then
+      echo "$dm"
+      return 0
+    fi
+  done
+  echo unknown
+}
+
+# <from> <to>: whether moving between two built systems needs a reboot. Switching to another
+# display manager live leaves the running one going without its user and state, and the screen
+# goes blank. Another desktop counts too, and so does a system it can't tell.
+# shellcheck disable=SC2329 # not every command calls it
+needs_reboot() {
+  local from to a b
+  from=$(display_manager "$1")
+  to=$(display_manager "$2")
+  [[ $from != "$to" || $from == unknown ]] && return 0
+  a=$(cat "$1/etc/ephemeral/desktop" 2>/dev/null) || a=
+  b=$(cat "$2/etc/ephemeral/desktop" 2>/dev/null) || b=
+  [[ -n $a && -n $b && $a != "$b" ]]
+}
+
+# <flake ref> [nh options]: build the machine flake, then switch to it, or make it the system for
+# the next boot when switching live would blank the screen
+# shellcheck disable=SC2329 # not every command calls it
+rebuild_system() {
+  local ref=$1 work
+  shift
+  work=$(mktemp -d)
+  nh os build "$ref" --hostname nixos -o "$work/system" "$@"
+  if needs_reboot "${EPHEMERAL_ROOT:-}/run/current-system" "$work/system"; then
+    rm -rf "$work"
+    echo "This one changes the desktop, so it starts at the next boot rather than now."
+    nh os boot "$ref" --hostname nixos "$@"
+    echo "Reboot to start it."
+  else
+    rm -rf "$work"
+    nh os switch "$ref" --hostname nixos "$@"
+  fi
+}
+
+# the newest system generation older than the running one's, by number
+# shellcheck disable=SC2329 # not every command calls it
+previous_generation() {
+  local profiles=${EPHEMERAL_ROOT:-}/nix/var/nix/profiles link n current best=0
+  current=$(readlink "$profiles/system") || return 1
+  current=${current#system-}
+  current=${current%-link}
+  for link in "$profiles"/system-*-link; do
+    n=${link##*/system-}
+    n=${n%-link}
+    if ((n < current && n > best)); then best=$n; fi
+  done
+  ((best > 0)) && echo "$best"
+}

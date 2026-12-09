@@ -16,7 +16,17 @@ fake() {
   chmod +x "$fakes/$1"
 }
 fake curl '[[ -z ${FAKE_OFFLINE:-} ]] || exit 7; printf "{\"tag_name\": \"%s\"}\n" "$FAKE_LATEST"'
-fake nh 'echo "nh $*" >>"$CALLS"'
+# nh os build -o: with FAKE_NEW_DM set, the built system starts that display manager ("none" for
+# no unit), and with FAKE_NEW_DESKTOP it records that desktop
+fake nh 'echo "nh $*" >>"$CALLS"
+if [[ "$1 $2" == "os build" && -n ${FAKE_NEW_DM:-} ]]; then
+  args=("$@")
+  for ((i = 0; i < ${#args[@]}; i++)); do [[ ${args[i]} == -o ]] && out=${args[i + 1]}; done
+  mkdir -p "$out/etc/systemd/system" "$out/etc/ephemeral"
+  [[ $FAKE_NEW_DM == none ]] || printf "ExecStart=/nix/store/x-%s/bin/%s --config x\n" "$FAKE_NEW_DM" "$FAKE_NEW_DM" >"$out/etc/systemd/system/display-manager.service"
+  [[ -z ${FAKE_NEW_DESKTOP:-} ]] || echo "$FAKE_NEW_DESKTOP" >"$out/etc/ephemeral/desktop"
+fi
+exit 0'
 fake nix 'echo "nix $*" >>"$CALLS"'
 fake chpasswd 'echo "chpasswd $(cat)" >>"$CALLS"'
 # runs the command as the test user, with /persist moved under $ROOT and install's owner dropped
@@ -144,6 +154,74 @@ if ! FAKE_LATEST=v4.0.0 on_tty '' bash "$update" && ! grep -q '^nh' "$calls" && 
   pass "update: a token in a git remote URL stops the rebuild"
 else fail "update: a git remote with a token in it was rebuilt into the store"; fi
 
+# a built system that starts $2 (gdm through a start script, as NixOS has it) for desktop $3
+system_at() {
+  local s=$1
+  mkdir -p "$s/etc/systemd/system" "$s/etc/ephemeral" "$s/bin"
+  case $2 in
+    gdm)
+      printf '#!/bin/sh\nexec /nix/store/x-gdm-51/bin/gdm\n' >"$s/bin/display-manager-start"
+      printf 'ExecStart=%s/bin/display-manager-start \n' "$s" >"$s/etc/systemd/system/display-manager.service"
+      ;;
+    none) ;;
+    *) printf 'ExecStart=/nix/store/x-%s/bin/%s --config x\n' "$2" "$2" >"$s/etc/systemd/system/display-manager.service" ;;
+  esac
+  [[ -z ${3:-} ]] || echo "$3" >"$s/etc/ephemeral/desktop"
+}
+dms=$work/dms
+rm -rf "$dms"
+system_at "$dms/gdm" gdm gnome
+system_at "$dms/greetd" greetd
+system_at "$dms/none" none
+system_at "$dms/other" lemurs
+if bash -c "set -euo pipefail; $(cat "$PRELUDE"); [[ \$(display_manager '$dms/gdm') == gdm && \$(display_manager '$dms/greetd') == greetd && \$(display_manager '$dms/none') == none && \$(display_manager '$dms/other') == unknown ]]" >"$work/out" 2>&1 </dev/null; then
+  pass "lib: display_manager reads gdm through its start script, greetd, none and an unknown one"
+else fail "lib: display_manager: $(cat "$work/out")"; fi
+
+# update from GNOME: to Umbriel's greetd it boots, to GNOME again it switches live
+rm -rf "$work/live" && system_at "$work/live/run/current-system" gdm gnome
+flake_at v4.0.0
+if FAKE_OFFLINE=1 FAKE_NEW_DM=greetd FAKE_NEW_DESKTOP=umbriel EPHEMERAL_ROOT=$work/live on_tty '' bash "$update" &&
+  grep -q '^nh os build' "$calls" && grep -q '^nh os boot' "$calls" && ! grep -q '^nh os switch' "$calls" &&
+  grep -q 'Reboot to start it' "$work/out"; then
+  pass "update: a change of display manager is built for the next boot, not switched to live"
+else fail "update to another display manager: $(cat "$calls") $(tail -c 300 "$work/out")"; fi
+flake_at v4.0.0
+if FAKE_OFFLINE=1 FAKE_NEW_DM=gdm FAKE_NEW_DESKTOP=gnome EPHEMERAL_ROOT=$work/live on_tty '' bash "$update" &&
+  grep -q '^nh os switch' "$calls" && ! grep -q '^nh os boot' "$calls"; then
+  pass "update: the same desktop switches live"
+else fail "update with the same desktop: $(cat "$calls")"; fi
+# niri to Umbriel: both greetd, but the desktop changes
+rm -rf "$work/live" && system_at "$work/live/run/current-system" greetd niri
+flake_at v4.0.0
+if FAKE_OFFLINE=1 FAKE_NEW_DM=greetd FAKE_NEW_DESKTOP=umbriel EPHEMERAL_ROOT=$work/live on_tty '' bash "$update" &&
+  grep -q '^nh os boot' "$calls" && ! grep -q '^nh os switch' "$calls"; then
+  pass "update: another desktop on the same display manager is built for the next boot too"
+else fail "update from niri to Umbriel: $(cat "$calls")"; fi
+
+# --previous across a change of desktop: system 1 had GNOME, 2 (running) has Umbriel
+fake nix-env 'echo "nix-env $*" >>"$CALLS"'
+prev() {
+  rm -rf "$work/gens" && mkdir -p "$work/gens/nix/var/nix/profiles" "$work/gens/run"
+  system_at "$work/gens/sys1" "$1" "$2"
+  system_at "$work/gens/sys2" greetd umbriel
+  printf '#!%s\necho "switch-to-configuration $*" >>"$CALLS"\n' "$(command -v bash)" >"$work/gens/sys1/bin/switch-to-configuration"
+  chmod +x "$work/gens/sys1/bin/switch-to-configuration"
+  ln -s "$work/gens/sys1" "$work/gens/nix/var/nix/profiles/system-1-link"
+  ln -s "$work/gens/sys2" "$work/gens/nix/var/nix/profiles/system-2-link"
+  ln -s system-2-link "$work/gens/nix/var/nix/profiles/system"
+  ln -s "$work/gens/sys2" "$work/gens/run/current-system"
+  : >"$calls"
+  EPHEMERAL_ROOT=$work/gens bash "$update" --previous >"$work/out" 2>&1
+}
+if prev gdm gnome && grep -q 'nix-env --profile /nix/var/nix/profiles/system --switch-generation 1' "$calls" &&
+  grep -q 'switch-to-configuration boot' "$calls" && ! grep -q '^nh os rollback' "$calls"; then
+  pass "update --previous to another desktop makes it the system for the next boot"
+else fail "update --previous across desktops: $(cat "$calls") $(tail -c 300 "$work/out")"; fi
+if prev greetd umbriel && grep -q '^nh os rollback' "$calls" && ! grep -q 'switch-to-configuration' "$calls"; then
+  pass "update --previous to the same desktop rolls back live"
+else fail "update --previous on the same desktop: $(cat "$calls")"; fi
+
 flake_at v4.0.0
 printf -- '-----BEGIN OPENSSH %s-----\n' 'PRIVATE KEY' >"$work/flake/notes.txt"
 printf 'token = "ghp_%s"\n' "$(printf 'a%.0s' {1..36})" >"$work/flake/module.nix"
@@ -165,10 +243,10 @@ if grep -q '^nh os build path:' "$calls" && ! grep -q 'nh os switch' "$calls"; t
 else fail "update --check"; fi
 
 flake_at v4.0.0
-bash "$update" --previous >"$work/out" 2>&1 || true
-if grep -qx 'nh os rollback' "$calls" && ! grep -q 'nh os switch' "$calls"; then
-  pass "update --previous rolls back and builds nothing"
-else fail "update --previous"; fi
+rm -rf "$work/nogens" && mkdir -p "$work/nogens/nix/var/nix/profiles" && ln -s system-1-link "$work/nogens/nix/var/nix/profiles/system"
+if ! EPHEMERAL_ROOT=$work/nogens bash "$update" --previous >"$work/out" 2>&1 && [[ ! -s $calls ]] && grep -q "no earlier system" "$work/out"; then
+  pass "update --previous with no earlier system says so and changes nothing"
+else fail "update --previous without an earlier system: $(cat "$calls") $(cat "$work/out")"; fi
 
 flake_at v4.0.0
 mkdir -p "$work/installed" && : >"$work/installed/flake.nix"

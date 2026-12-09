@@ -2,6 +2,12 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 3.0.0 are on the [releases page](https://github.com/the-wittch/ephemeral-nixos-config/releases).
 
+## 6.5.0
+
+### Fixed
+
+- Changing the desktop, say from GNOME to Umbriel, no longer blanks the screen. `ephemeral update` switched to the new system live, which took away the running login screen's user and files while it kept going, so it crashed and the screen went blank; a reboot then came up on the old system. It now builds first, and when the login screen or the desktop changes, it makes the new system the one for the next boot and asks you to reboot. `ephemeral setup` rebuilds the same way, and `ephemeral update --previous` does too when the system it goes back to has another desktop. Each system now records its desktop in `/etc/ephemeral/desktop` for this.
+
 ## 6.4.0
 
 ### Changed

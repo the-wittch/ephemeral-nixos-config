@@ -47,8 +47,17 @@ case $mode in
     exit 0
     ;;
   previous)
-    nh os rollback
-    echo "Back on the system from before the last rebuild, config $(cat /etc/ephemeral/release 2>/dev/null || echo "from before v4.1.0")."
+    n=$(previous_generation) || die "there's no earlier system to go back to"
+    target=${EPHEMERAL_ROOT:-}/nix/var/nix/profiles/system-$n-link
+    if needs_reboot "${EPHEMERAL_ROOT:-}/run/current-system" "$target"; then
+      # nh os rollback switches live, which would blank the screen across a change of desktop
+      sudo nix-env --profile /nix/var/nix/profiles/system --switch-generation "$n"
+      sudo "$target/bin/switch-to-configuration" boot
+      echo "System $n has another desktop, so it starts at the next boot. Reboot to go back to it."
+    else
+      nh os rollback
+      echo "Back on the system from before the last rebuild, config $(cat /etc/ephemeral/release 2>/dev/null || echo "from before v4.1.0")."
+    fi
     echo "The next ephemeral-update builds /persist/etc/nixos again; fix what broke there first."
     exit 0
     ;;
@@ -56,7 +65,7 @@ case $mode in
     [[ -f $installed/flake.nix ]] || die "there's no copy of the installed system in $installed; it's kept by installs from v3.0.0 on"
     FLAKE_DIR=$installed make_initrd_ssh_key
     echo "Rebuilding the system as it was installed. Your files and $flake stay as they are."
-    nh os switch "path:$installed" --hostname nixos "$@"
+    rebuild_system "path:$installed" "$@"
     echo "To go back to your own config: ephemeral-update"
     exit 0
     ;;
@@ -121,7 +130,7 @@ if is_newer "$latest" "$pinned"; then
 fi
 
 make_initrd_ssh_key
-nh os switch "path:${flake}" --hostname nixos "$@"
+rebuild_system "path:${flake}" "$@"
 trap - ERR
 echo "If something's wrong now: ephemeral-update --previous, or pick the previous entry in the boot menu."
 

@@ -10,11 +10,15 @@ let
   ];
 in
 {
-  flake.modules.nixos.base = {
-    # ephemeral-update --list reads it from each generation
-    environment.etc."ephemeral/release".text = "v${version}\n";
-    # the boot menu's line for each entry then has the release in place of nixpkgs' version and
-    # commit, which nixos-version still shows
-    system.nixos.label = version;
-  };
+  flake.modules.nixos.base =
+    { config, ... }:
+    {
+      # ephemeral-update --list reads it from each generation
+      environment.etc."ephemeral/release".text = "v${version}\n";
+      # ephemeral-update reboots rather than switching live when it changes (needs_reboot)
+      environment.etc."ephemeral/desktop".text = "${config.ephemeral.settings.desktop}\n";
+      # the boot menu's line for each entry then has the release in place of nixpkgs' version and
+      # commit, which nixos-version still shows
+      system.nixos.label = version;
+    };
 }
