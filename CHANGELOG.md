@@ -2,6 +2,12 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 3.0.0 are on the [releases page](https://github.com/the-wittch/ephemeral-nixos-config/releases).
 
+## 6.4.0
+
+### Changed
+
+- niri and Umbriel use [Luciole](https://github.com/noctalia-dev/luciole), Noctalia's file manager, instead of Nautilus. It opens folders and is the Open and Save dialog for apps that ask the desktop for one, and on the full system it takes its colours from the shell. GNOME's image viewer, PDF reader, text editor and archive manager stay, for the files you open from it. NixOS 26.11 doesn't have Luciole yet, so for now it's built on each niri and Umbriel machine when the system updates, which takes 10 minutes or more; a later release takes it prebuilt once NixOS's cache has it.
+
 ## 6.3.0
 
 ### Changed

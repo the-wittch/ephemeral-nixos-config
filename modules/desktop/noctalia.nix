@@ -13,6 +13,7 @@ in
     }:
     let
       greeter = config.services.greetd.settings.default_session.user;
+      luciole = pkgs.callPackage ./_luciole.nix { };
     in
     {
       imports = [ nixos.graphical ];
@@ -40,14 +41,17 @@ in
       # the screen reader, which GNOME and Plasma turn on themselves; niri starts it with Super+Alt+S
       services.orca.enable = true;
 
-      # gvfs gives Nautilus the trash, network shares and phones
+      # gvfs gives Luciole the trash, network shares and phones
       services.gvfs.enable = true;
 
-      # the apps GNOME comes with, so files in Nautilus open in something
+      # Luciole is the Open and Save dialog too; the desktop's own portals keep the rest
+      xdg.portal.extraPortals = [ luciole ];
+
+      # the apps GNOME comes with, so files in Luciole open in something
       environment.systemPackages = with pkgs; [
+        luciole
         brightnessctl
         playerctl
-        nautilus
         loupe
         papers
         gnome-text-editor
@@ -68,7 +72,7 @@ in
           "application/x-7z-compressed"
         ] (_: "org.gnome.FileRoller.desktop")
         // {
-          "inode/directory" = "org.gnome.Nautilus.desktop";
+          "inode/directory" = "dev.noctalia.luciole.desktop";
           "application/pdf" = "org.gnome.Papers.desktop";
           "text/plain" = "org.gnome.TextEditor.desktop";
         };
@@ -124,6 +128,11 @@ in
           theme = {
             mode = "dark";
             shell_mode = "dark";
+            # Luciole's colours.toml, written from the shell's palette and again whenever it changes
+            templates = {
+              enable_builtin_templates = true;
+              builtin_ids = [ "luciole" ];
+            };
           };
           widget.control-center = {
             custom_image = "${snowflake}";
