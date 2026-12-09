@@ -46,6 +46,11 @@ let
     in
     {
       programs.niri.enable = true;
+      # niri's own choice is GNOME's dialog, which needs Nautilus; Umbriel's portal prefers Luciole itself
+      xdg.portal.config.niri."org.freedesktop.impl.portal.FileChooser" = [
+        "luciole"
+        "gtk"
+      ];
       environment.systemPackages = with pkgs; [
         xwayland-satellite
         fuzzel

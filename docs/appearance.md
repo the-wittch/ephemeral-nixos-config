@@ -8,7 +8,7 @@ Each file in `modules/dotfiles/` sets up one program in Home Manager: zsh with a
 
 ## Theme
 
-Stylix applies the [Catppuccin Mocha](https://catppuccin.com) palette to GTK and Qt apps, GNOME Shell, Noctalia on niri and Umbriel and its login screen, the console and the dotfiles above. Plasma takes its colours from the wallpaper instead (see [Plasma](#plasma)). Fonts are Noto Sans and Noto Serif, with JetBrains Mono for code. The cursor is Catppuccin Mocha Dark.
+Stylix applies the [Catppuccin Mocha](https://catppuccin.com) palette to GTK and Qt apps, GNOME Shell, Noctalia on niri and Umbriel with its login screen and the Luciole file manager, the console and the dotfiles above. Plasma takes its colours from the wallpaper instead (see [Plasma](#plasma)). Fonts are Noto Sans and Noto Serif, with JetBrains Mono for code. The cursor is Catppuccin Mocha Dark.
 
 To use another [base16 scheme](https://github.com/tinted-theming/schemes):
 
@@ -43,6 +43,8 @@ Settings plasma-manager doesn't set stay yours to change in System Settings.
 ## niri and Umbriel
 
 Windows open and close the way the boot splash's snowflake does: a closing window turns into small squares, which shrink and fade in a random order within a fifth of a second, and an opening one gathers out of them. Both compositors run the same shader, from `modules/desktop/dissolve/`.
+
+The file manager is [Luciole](https://github.com/noctalia-dev/luciole), Noctalia's own, rather than Nautilus. It opens folders and is the Open and Save dialog for apps that ask the desktop for one. On the full system it takes its colours from the shell. GNOME's image viewer, PDF reader, text editor and archive manager are there for the files you open from it.
 
 To have the compositor's own animations back, put this in `~/.config/niri/local.kdl`:
 
