@@ -16,12 +16,27 @@ let
         mkdir -p "''${marker%/*}" && touch "$marker"
       '';
 
-      umbrielConfig = pkgs.writeText "umbriel-config.toml" ''
-        [include]
-        files = ["${package}/share/umbriel/config.toml"]
+      dissolve = pkgs.writeText "ephemeral-dissolve.glsl" (
+        builtins.readFile ./dissolve/core.glsl + builtins.readFile ./dissolve/umbriel.glsl
+      );
 
-        [include.optional]
-        files = ["~/.config/umbriel/local.toml"]
+      # The file that includes others is applied after them, so ours is an include too, ahead of
+      # local.toml in the same list; that keeps local.toml last. It's always there, so optional
+      # only for the order. effect = "" in local.toml brings back Umbriel's own animations.
+      ephemeralConfig = pkgs.writeText "umbriel-ephemeral.toml" ''
+        [effects.preset."ephemeral-dissolve"]
+        kind = "animation"
+        shader = "${dissolve}"
+
+        [animation.windows_in]
+        effect = "ephemeral-dissolve"
+        duration_ms = 220
+        curve = "easeout"
+
+        [animation.windows_out]
+        effect = "ephemeral-dissolve"
+        duration_ms = 200
+        curve = "easeout"
 
         [general]
         show_cheatsheet = false
@@ -37,12 +52,20 @@ let
         # the lock key niri has; Mod+L stays focus right
         "Mod+Alt+L" = { action = "spawn noctalia msg session lock", repeat = false }
       '';
+
+      umbrielConfig = pkgs.writeText "umbriel-config.toml" ''
+        [include]
+        files = ["${package}/share/umbriel/config.toml"]
+
+        [include.optional]
+        files = ["${ephemeralConfig}", "~/.config/umbriel/local.toml"]
+      '';
     in
     {
       programs.umbriel.enable = true;
 
-      # Umbriel's own defaults first; tables merge, so only these keys change.
-      # ~/.config/umbriel/local.toml is for your own changes.
+      # Umbriel's own defaults, then Ephemeral's, then ~/.config/umbriel/local.toml for your own
+      # changes; tables merge, so each file only changes the keys it sets.
       environment.etc."xdg/umbriel/config.toml".source =
         pkgs.runCommand "umbriel-config.toml" { nativeBuildInputs = [ package ]; }
           ''

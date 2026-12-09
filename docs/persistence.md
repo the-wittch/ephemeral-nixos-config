@@ -102,6 +102,8 @@ None of these change anything. Adding a path to what's kept is up to you, as bel
 
 A field that can't be known is null, never left out. File contents are never read, and the host name isn't in it.
 
+`ephemeral-doctor lost --json` lists the files written on `/` since boot that aren't kept, outside `/tmp`: `version` (1), `since` (the boot time), `complete` (false without sudo, when folders only root can read were skipped) and `paths`. It walks the whole root file system, so it takes a few seconds.
+
 ### What it can't tell
 
 - What's on another disk or a network share, or in firmware storage.

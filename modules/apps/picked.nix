@@ -29,6 +29,12 @@ in
     {
       warnings = map (id: "apps.json: ${id} isn't in the app catalog, so it's skipped") unknown;
 
+      # what this generation was built with, so ephemeral-apps list can tell a pick that's waiting
+      # for a rebuild from one that's installed
+      environment.etc."ephemeral/apps.json".text = builtins.toJSON (
+        builtins.filter (id: catalog ? ${id}) picked
+      );
+
       environment.systemPackages = lib.concatMap (
         app: lib.optional (app.package != null) (lib.getAttrFromPath (lib.splitString "." app.package) pkgs)
       ) apps;

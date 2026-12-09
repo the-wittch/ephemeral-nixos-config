@@ -189,6 +189,17 @@ Some apps are ticked from the start: Firefox, VLC, 7-Zip, Syncthing Tray, htop, 
 
 A name in `apps.json` that's no longer in the catalog gives a warning, not a failed build.
 
+The same can be done without the menus, by the app's name as `ephemeral apps list` shows it:
+
+```bash
+ephemeral apps list            # what's installed, and what's waiting for a rebuild to be added or removed
+ephemeral apps add obsidian    # an app with a warning shows it, and needs --yes
+ephemeral apps remove vlc
+ephemeral apps apply           # rebuild, so the changes are installed
+```
+
+`ephemeral apps list --json` prints the list for scripts: each app's `id`, `label`, `category`, `description`, `unfree`, `flatpak`, `warn`, `default`, `picked` (in `apps.json`) and `installed` (in the system that's running now).
+
 The small install ignores `apps.json` and has a fixed set instead: Firefox, VLC, 7-Zip, vim, distrobox, htop, ripgrep, dig and the WireGuard tools, with GNOME Tweaks on GNOME or Discover and Partition Manager on Plasma.
 
 Your machine flake can add its own apps to the picker. `label` and `description` can't contain commas:

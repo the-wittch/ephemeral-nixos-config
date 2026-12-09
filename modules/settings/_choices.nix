@@ -5,6 +5,12 @@
 {
   desktop = [
     {
+      value = "umbriel";
+      label = "Umbriel";
+      description = "a new compositor, with the Noctalia shell";
+      tag = "may change";
+    }
+    {
       value = "plasma";
       label = "Plasma";
       description = "KDE Plasma 6, tiling with Krohnkite, colours from the wallpaper";
@@ -18,12 +24,6 @@
       value = "niri";
       label = "niri";
       description = "scrolling tiles, with the Noctalia shell";
-    }
-    {
-      value = "umbriel";
-      label = "Umbriel";
-      description = "a new compositor, with the Noctalia shell";
-      tag = "may change";
     }
     {
       value = "none";

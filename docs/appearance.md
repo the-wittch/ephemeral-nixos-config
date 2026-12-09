@@ -8,7 +8,7 @@ Each file in `modules/dotfiles/` sets up one program in Home Manager: zsh with a
 
 ## Theme
 
-Stylix applies the [Catppuccin Mocha](https://catppuccin.com) palette to GTK and Qt apps, GNOME Shell, Noctalia on niri and Umbriel, the console and the dotfiles above. Plasma takes its colours from the wallpaper instead (see [Plasma](#plasma)). Fonts are Noto Sans and Noto Serif, with JetBrains Mono for code. The cursor is Catppuccin Mocha Dark.
+Stylix applies the [Catppuccin Mocha](https://catppuccin.com) palette to GTK and Qt apps, GNOME Shell, Noctalia on niri and Umbriel and its login screen, the console and the dotfiles above. Plasma takes its colours from the wallpaper instead (see [Plasma](#plasma)). Fonts are Noto Sans and Noto Serif, with JetBrains Mono for code. The cursor is Catppuccin Mocha Dark.
 
 To use another [base16 scheme](https://github.com/tinted-theming/schemes):
 
@@ -39,6 +39,33 @@ On the full system, Plasma is set up with [plasma-manager](https://github.com/ni
 - The colours come from the desktop wallpaper. [matugen](https://github.com/InioX/matugen) makes a dark colour scheme from it at login and again whenever you pick a new wallpaper. Fonts and the cursor are the same as everywhere else.
 
 Settings plasma-manager doesn't set stay yours to change in System Settings.
+
+## niri and Umbriel
+
+Windows open and close the way the boot splash's snowflake does: a closing window turns into small squares, which shrink and fade in a random order within a fifth of a second, and an opening one gathers out of them. Both compositors run the same shader, from `modules/desktop/dissolve/`.
+
+To have the compositor's own animations back, put this in `~/.config/niri/local.kdl`:
+
+```kdl
+animations {
+    window-open {}
+    window-close {}
+}
+```
+
+or this in `~/.config/umbriel/local.toml`:
+
+```toml
+[animation.windows_in]
+effect = ""
+
+[animation.windows_out]
+effect = ""
+```
+
+Both files are read after Ephemeral's settings, so anything in them wins.
+
+On the full system, the button at the corner of Noctalia's bar that opens its control centre is the wallpaper's snowflake, with a couple of bands knocked sideways and a few pixels breaking off, in the bar's own colour.
 
 ## Boot splash
 

@@ -6,7 +6,12 @@ in
   flake.modules.nixos.full.imports = [ nixos.stylix ];
 
   flake.modules.nixos.stylix =
-    { config, pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     {
       imports = [
         inputs.stylix.nixosModules.stylix
@@ -77,6 +82,44 @@ in
         # a browser policy: "managed by your organization"
         targets.chromium.enable = false;
       };
+
+      # Stylix has no target for Noctalia's greeter; these are the colours its Noctalia target
+      # gives the shell. Without the scheme picker, the login screen can't be switched off them.
+      services.displayManager.noctalia-greeter =
+        lib.mkIf config.services.displayManager.noctalia-greeter.enable
+          {
+            cursorTheme = {
+              inherit (config.stylix.cursor) package name;
+            };
+            settings.cursor.size = config.stylix.cursor.size;
+            settings.appearance = with config.lib.stylix.colors.withHashtag; {
+              scheme = "Synced";
+              scheme_selector_position = "hidden";
+              font_family = config.stylix.fonts.sansSerif.name;
+              wallpaper = {
+                path = "${config.stylix.image}";
+                fill_mode = "crop";
+              };
+              palette = {
+                primary = base0D;
+                on_primary = base00;
+                secondary = base0E;
+                on_secondary = base00;
+                tertiary = base0C;
+                on_tertiary = base00;
+                error = base08;
+                on_error = base00;
+                surface = base00;
+                on_surface = base05;
+                surface_variant = base01;
+                on_surface_variant = base04;
+                outline = base03;
+                shadow = base00;
+                hover = base0C;
+                on_hover = base00;
+              };
+            };
+          };
     };
 
   flake.modules.homeManager.stylix.stylix.targets = {

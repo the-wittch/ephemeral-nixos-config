@@ -86,26 +86,61 @@ in
     home-manager.sharedModules = [ hm.noctalia ];
   };
 
-  flake.modules.homeManager.noctalia = {
-    programs.noctalia = {
-      enable = true;
-      settings = {
-        theme = {
-          mode = "dark";
-          shell_mode = "dark";
-        };
-        shell.greeter_sync.auto_sync = false;
-        # Noctalia's idle lock is off by default; Plasma and GNOME lock after a few idle minutes
-        lockscreen = {
-          enabled = true;
-          lock_before_suspend = true;
-        };
-        idle.behavior.lock = {
-          enabled = true;
-          action = "lock";
-          timeout = 600;
+  flake.modules.homeManager.noctalia =
+    { pkgs, ... }:
+    let
+      # The wallpaper's snowflake for the bar, in white for Noctalia to tint in the bar's colour:
+      # two bands knocked sideways and a few pixels breaking off its right side, as on the
+      # wallpaper. They're big enough to still show at bar size, about 22 pixels across.
+      snowflake = pkgs.runCommand "ephemeral-snowflake.png" { nativeBuildInputs = [ pkgs.librsvg ]; } ''
+        {
+          echo '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="127.3 -1005.8 580 580">'
+          echo '<defs><g id="f">'
+          sed -n '/^<g transform="translate(1920 900)/,/^<\/g><\/g>/{/^<path /p}' ${../../assets/wallpaper.svg} |
+            sed -E 's/ fill="[^"]*"/ fill="#fff"/; s/ (fill-opacity|opacity|filter|stroke|stroke-width|stroke-linejoin)="[^"]*"//g'
+          cat <<'EOF'
+        </g>
+        <clipPath id="rest"><path d="M 0 -1100 H 800 V -812 H 0 Z M 0 -778 H 800 V -626 H 0 Z M 0 -600 H 800 V -300 H 0 Z"/></clipPath>
+        <clipPath id="band1"><rect x="0" y="-812" width="800" height="34"/></clipPath>
+        <clipPath id="band2"><rect x="0" y="-626" width="800" height="26"/></clipPath>
+        </defs>
+        <use xlink:href="#f" clip-path="url(#rest)"/>
+        <g clip-path="url(#band1)"><use xlink:href="#f" transform="translate(34 0)"/></g>
+        <g clip-path="url(#band2)"><use xlink:href="#f" transform="translate(-30 0)"/></g>
+        <rect x="648" y="-738" width="34" height="34" fill="#fff" opacity="0.9"/>
+        <rect x="666" y="-682" width="24" height="24" fill="#fff" opacity="0.6"/>
+        <rect x="622" y="-790" width="20" height="20" fill="#fff" opacity="0.45"/>
+        </svg>
+        EOF
+        } >snowflake.svg
+        [ "$(grep -c 'transform="rotate(' snowflake.svg)" = 6 ] || { echo "the snowflake's six paths weren't found in wallpaper.svg" >&2; exit 1; }
+        rsvg-convert -w 128 -h 128 snowflake.svg -o $out
+      '';
+    in
+    {
+      programs.noctalia = {
+        enable = true;
+        settings = {
+          theme = {
+            mode = "dark";
+            shell_mode = "dark";
+          };
+          widget.control-center = {
+            custom_image = "${snowflake}";
+            custom_image_colorize = true;
+          };
+          shell.greeter_sync.auto_sync = false;
+          # Noctalia's idle lock is off by default; Plasma and GNOME lock after a few idle minutes
+          lockscreen = {
+            enabled = true;
+            lock_before_suspend = true;
+          };
+          idle.behavior.lock = {
+            enabled = true;
+            action = "lock";
+            timeout = 600;
+          };
         };
       };
     };
-  };
 }

@@ -4,25 +4,33 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-ephemeral-apps
-Pick apps by category, or search for them; a few are ticked from the start.
-The picks are saved to apps.json next to settings.json, and it offers to
-rebuild. Run it again to add or remove apps.
+ephemeral-apps [list [--json] | add [--yes] NAME... | remove NAME... | apply]
+
+With nothing: pick apps by category, or search for them; a few are ticked from
+the start. The picks are saved to apps.json next to settings.json, and it offers
+to rebuild. Run it again to add or remove apps.
+
+  list            every app offered on this desktop, and whether it's picked and
+                  installed; --json for scripts
+  add NAME...     pick these apps; one with a warning needs --yes
+  remove NAME...  untick these apps
+  apply           rebuild, so the picks in apps.json are installed or removed
 USAGE
 }
 
-case ${1:-} in
+cmd=${1:-}
+case $cmd in
   -h | --help)
     usage
     exit 0
     ;;
-  "") ;;
+  "" | list | add | remove | apply) shift || true ;;
   *) usage_error ;;
 esac
 
 [[ $EUID -ne 0 ]] || die "run ephemeral-apps as your user; Flatpaks are installed for you"
 [[ -n ${CATALOG:-} && -f $CATALOG ]] || die "no app catalog"
-require_tty
+[[ -n $cmd ]] || require_tty
 flake=$(require_flake)
 APPS="$flake/apps.json"
 
@@ -33,6 +41,111 @@ while IFS= read -r id; do
   picked[$id]=1
   before[$id]=1
 done < <(apps_picked "$CATALOG" "$APPS" "$desktop")
+
+save() {
+  local content
+  content=$(printf '%s\n' "${!picked[@]}" | apps_file "$CATALOG" "$desktop")
+  printf '%s\n' "$content" | write_flake_file "$APPS" 644
+}
+
+rebuild() {
+  ephemeral-update
+  systemctl --user start ephemeral-flatpaks.service || true
+}
+
+# the apps offered here, with what's picked in apps.json and what this generation was built with
+list_json() {
+  local installed=${EPHEMERAL_ROOT:-}/etc/ephemeral/apps.json
+  # shellcheck disable=SC2016 # jq's variables
+  apps_offered "$CATALOG" "$desktop" | jq -R . | jq -s \
+    --slurpfile c "$CATALOG" \
+    --argjson picked "$(printf '%s\n' "${!picked[@]}" | jq -R 'select(. != "")' | jq -s .)" \
+    --argjson installed "$(if [[ -f $installed ]]; then cat "$installed"; else echo null; fi)" '
+    { version: 1,
+      apps: map(. as $id | $c[0][$id] | {
+        id: $id, label, category, description,
+        unfree: ((.unfree // []) != []),
+        flatpak: (.flatpak != null),
+        warn,
+        default: (.default // false),
+        picked: ($picked | index($id) != null),
+        installed: (if $installed == null then null else ($installed | index($id) != null) end)
+      }) }'
+}
+
+offered_or_die() {
+  local id
+  for id in "$@"; do
+    apps_offered "$CATALOG" "$desktop" | grep -qxF -- "$id" ||
+      die "$id isn't in the app list here; ephemeral apps list shows what is"
+  done
+}
+
+case $cmd in
+  list)
+    case ${1:-} in
+      --json) list_json ;;
+      "")
+        list_json | jq -r '.apps[] |
+          (if .picked and .installed != false then "installed "
+           elif .picked then "to add    "
+           elif .installed then "to remove "
+           else "          " end)
+          + "\(.id)  \(.label) · \(.category)"'
+        ;;
+      *) usage_error ;;
+    esac
+    exit 0
+    ;;
+  add | remove)
+    yes=0
+    names=()
+    for a in "$@"; do
+      case $a in
+        --yes)
+          [[ $cmd == add ]] || usage_error
+          yes=1
+          ;;
+        -*) usage_error ;;
+        *) names+=("$a") ;;
+      esac
+    done
+    ((${#names[@]})) || usage_error
+    offered_or_die "${names[@]}"
+    changed=0
+    for id in "${names[@]}"; do
+      if [[ $cmd == add ]]; then
+        if [[ -n ${picked[$id]:-} ]]; then
+          echo "$id is picked already"
+          continue
+        fi
+        warn=$(jq -r --arg id "$id" '.[$id].warn // empty' "$CATALOG")
+        if [[ -n $warn ]] && ((! yes)); then
+          echo "$id: $warn" >&2
+          die "add it with --yes once you've read that"
+        fi
+        picked[$id]=1
+      else
+        if [[ -z ${picked[$id]:-} ]]; then
+          echo "$id isn't picked"
+          continue
+        fi
+        unset "picked[$id]"
+      fi
+      changed=1
+    done
+    ((changed)) || exit 0
+    save
+    echo "Saved $APPS. Install with: ephemeral apps apply"
+    exit 0
+    ;;
+  apply)
+    (($# == 0)) || usage_error
+    require_tty
+    rebuild
+    exit 0
+    ;;
+esac
 
 row() {
   jq -r --arg id "$1" '.[$id] |
@@ -158,13 +271,11 @@ done
 
 gum confirm "Save these changes?" || exit 0
 
-content=$(printf '%s\n' "${!picked[@]}" | apps_file "$CATALOG" "$desktop")
-printf '%s\n' "$content" | write_flake_file "$APPS" 644
+save
 gum style --foreground 2 "Saved $APPS"
 
 if gum confirm "Rebuild now?"; then
-  ephemeral-update
-  systemctl --user start ephemeral-flatpaks.service || true
+  rebuild
 else
   echo "Rebuild later with: ephemeral-update"
 fi
