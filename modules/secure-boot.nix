@@ -129,6 +129,9 @@
             echo "no Secure Boot keys in ${dir} yet; fwupd's EFI program is left unsigned" >&2
             exit 0
           fi
+          # tmpfiles copies the folder from the store, read-only; the sandbox has no capability to
+          # write past that, but root owns it, so it can make it writable
+          chmod u+w /run/fwupd-efi
           for efi in /run/fwupd-efi/*.efi; do
             ${pkgs.sbsigntool}/bin/sbsign --key "$key" --cert "$cert" --output "$efi.signed.tmp" "$efi"
             mv -f "$efi.signed.tmp" "$efi.signed"
