@@ -42,6 +42,11 @@ let
         show_cheatsheet = false
         autostart = ["${cheatsheetOnce}"]
 
+        # Umbriel opens windows at half the screen; full width is what people expect on a laptop,
+        # and Mod+R still cycles through the narrower presets
+        [layout.scrolling]
+        default_extent_fraction = 1.0
+
         [input.keyboard]
         layout = "${settings.keyboardLayout}"
         variant = "${settings.keyboardVariant}"

@@ -73,6 +73,13 @@ effect = ""
 
 Both files are read after Ephemeral's settings, so anything in them wins.
 
+On Umbriel, windows open at the screen's full width, with the bar and the gaps around them still showing; Mod+F makes one fullscreen and Mod+R cycles it through a third, a half and two thirds. To have them open at half the width, as Umbriel does by itself, put this in `~/.config/umbriel/local.toml`:
+
+```toml
+[layout.scrolling]
+default_extent_fraction = 0.5
+```
+
 On the full system, the button at the corner of Noctalia's bar that opens its control centre is the wallpaper's snowflake, with a couple of bands knocked sideways and a few pixels breaking off, in the bar's own colour.
 
 Next to it, a ghost opens the Ephemeral panel. It shows the release and desktop this machine runs, when the scheduled backup last finished, what it keeps across a reboot, what the next reboot wipes, with the `keep.nix` entry for keeping any of it ([Keeping things across reboots](persistence.md)), when the last snapshot was taken, with a box for bringing a file back from one ([Snapshots](features.md#snapshots)), and your apps, which you can add and remove there ([Apps](features.md#apps)). Its buttons run `ephemeral update`, `ephemeral doctor` and the other commands in a terminal. It reads all this when it opens, so it does nothing in the background. If you've rearranged the bar's right-hand side in Noctalia's settings, your arrangement wins and the ghost isn't in it; add it from the bar's widget list.
