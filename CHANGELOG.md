@@ -2,6 +2,12 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 3.0.0 are on the [releases page](https://github.com/the-wittch/ephemeral-nixos-config/releases).
 
+## 6.7.1
+
+### Changed
+
+- On Umbriel, windows open at the screen's full width, with the bar and gaps still showing, instead of half of it. Mod+R cycles through narrower widths, and [Appearance](docs/appearance.md#niri-and-umbriel) shows how to have half back.
+
 ## 6.7.0
 
 ### Added
