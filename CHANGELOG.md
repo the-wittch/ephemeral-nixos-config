@@ -2,6 +2,16 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 3.0.0 are on the [releases page](https://github.com/the-wittch/ephemeral-nixos-config/releases).
 
+## 6.6.0
+
+### Added
+
+- On the full system, niri and Umbriel have an Ephemeral panel, opened from the ghost next to the snowflake in Noctalia's bar. It shows the release and desktop the machine runs, what it keeps across a reboot, what the next reboot wipes, and your apps, and its buttons run `ephemeral update`, `ephemeral doctor` and the rest in a terminal. If you've rearranged the right-hand side of the bar in Noctalia's settings, the ghost isn't added there; [Appearance](docs/appearance.md#niri-and-umbriel) says how to add it.
+
+### Fixed
+
+- Print Screen takes screenshots on Umbriel: Print for an area, Shift+Print for the whole screen and Alt+Print for a window.
+
 ## 6.5.1
 
 ### Fixed

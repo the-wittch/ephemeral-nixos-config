@@ -1,0 +1,23 @@
+id = "ephemeral/ephemeral"
+name = "Ephemeral"
+version = "1.0.0"
+plugin_api = 42
+author = "ephemeral"
+license = "MIT"
+icon = "ghost-2"
+description = "What this Ephemeral Nix machine keeps across a reboot, what the next one wipes, and its apps."
+tags = ["system", "nixos"]
+dependencies = ["ephemeral"]
+
+[[widget]]
+id = "status"
+entry = "bar.luau"
+
+[[panel]]
+id = "panel"
+entry = "panel.luau"
+width = 480
+height = 600
+placement = "attached"
+position = "auto"
+open_near_click = true
