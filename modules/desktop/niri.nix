@@ -24,6 +24,12 @@ let
             Super+Alt+L hotkey-overlay-title="Lock the Screen" { spawn "noctalia" "msg" "session" "lock"; }
         }
 
+        // niri opens windows at half the screen; full width, as on Umbriel, and Mod+R still
+        // cycles through the narrower presets
+        layout {
+            default-column-width { proportion 1.0; }
+        }
+
         animations {
             window-open {
                 duration-ms 220

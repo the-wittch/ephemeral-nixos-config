@@ -38,6 +38,8 @@ sync -f "$dest"
 
 # for ephemeral-doctor, which can't see the stick
 printf '%s %s\n' "$(date +%F)" "$dest" | sudo install -D -m 644 /dev/stdin /persist/etc/ephemeral/luks-header-backup
+# and what its keys were, so ephemeral-doctor can tell when the disk's have changed since
+luks_keys_fingerprint "$tmp/header.img" | sudo install -D -m 644 /dev/stdin /persist/etc/ephemeral/luks-header-backup.keys
 
 echo "Wrote $dest ($(stat -c %s "$dest") bytes) from $luks"
 echo "sha256: $(sha256sum "$dest" | cut -d' ' -f1)"

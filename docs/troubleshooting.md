@@ -105,6 +105,12 @@ sudo resolvectl dnsovertls "$(ip -o route get 1.1.1.1 | awk '{ print $5 }')" no
 
 That only lasts until the network reconnects. If it still doesn't load, run `ephemeral setup`, pick the network's DNS, and switch back once you're through.
 
+**A work VPN connects, but its internal names don't resolve.** Its DNS server is being asked over TLS, which it doesn't speak. `nmcli connection modify <vpn> connection.dns-over-tls no` lets that connection use it in plain DNS; see [Other VPNs](features.md#other-vpns-and-proxies).
+
+**A program says io_uring isn't permitted, or fails where it worked on other distributions.** io_uring is limited to root here, and most programs quietly fall back to ordinary reads and writes. For one that doesn't, `boot.kernel.sysctl."kernel.io_uring_disabled" = lib.mkForce 0;` in a module of your own turns it back on for everyone.
+
+**The clock is wrong, or `chronyc sources` shows nothing reachable.** The clock is set over NTS, which uses TCP port 4460 as well as the usual NTP port, and some networks block it. The clock then runs on the hardware clock, which keeps good time for days, and is set again on the next network that allows NTS. `chronyc -N authdata` shows which NTS servers it reached.
+
 **An app can't connect.** Check OpenSnitch's rules first (see the note near the top of the [README](../README.md)).
 
 **Nothing can connect, and `systemctl status opensnitchd` shows it failed.** New connections out are refused at boot until OpenSnitch is filtering, and after it crashes until it's running again, so one that doesn't start or keeps crashing leaves you offline. `sudo systemctl restart opensnitchd` tries again; if it still fails, `sudo nft destroy table inet opensnitch-down` lets traffic through until the next reboot, and `ephemeral report` collects what's needed to report it.

@@ -9,7 +9,7 @@ Found a security problem? Report it privately, as described in [SECURITY.md](../
 - Root has no password. sudo is limited to the `wheel` group, and so is the Nix daemon.
 - The firewall is on and SSH is off. `"server": true` turns SSH on and opens port 22, for the keys in `sshKeys` only, and at boot lets those keys unlock the disk on port 2222 ([Servers](servers.md)). In a module of your own, `services.openssh.enable = true` turns SSH on with port 22 still closed, so open it in `networking.firewall.allowedTCPPorts` too. Its host key is kept in `/persist/etc/ssh`. On the full system, OpenSnitch blocks outgoing connections you haven't allowed. At boot, new outgoing connections are refused until its daemon is filtering, and the same happens if the daemon crashes, until it's back a few seconds later. Stopping it with `systemctl stop` lets everything through.
 - Wi-Fi uses a different MAC address on each network, and LLMNR is off.
-- Kernel hardening: no unprivileged BPF, restricted ptrace and kernel pointers, and a few rarely used network protocols blocked. The kernel image is protected too, which rules out kexec and hibernation.
+- Kernel hardening: no unprivileged BPF, io_uring for root only, restricted ptrace and kernel pointers, and a few rarely used network protocols blocked. The kernel image is protected too, which rules out kexec and hibernation.
 - The IOMMU limits each device to the memory it's given, which makes DMA attacks over Thunderbolt and USB4 much harder once the kernel is running. It doesn't cover the firmware and boot loader before that.
 - Unfree packages must be listed by name in `ephemeral.unfreePackages`.
 - On the full system, `nix-ld` lets prebuilt Linux programs run unpatched. Turn it off with `programs.nix-ld.enable = lib.mkForce false`.
@@ -27,9 +27,9 @@ Found a security problem? Report it privately, as described in [SECURITY.md](../
 
 There's no telemetry. Out of the box, the machine talks to:
 
-- the NixOS time servers (`*.nixos.pool.ntp.org`), to keep the clock right;
+- time servers, to keep the clock right: Cloudflare, Netnod and PTB over NTS, which proves the answer came from them, and the NixOS pool (`2.nixos.pool.ntp.org`), which only counts when it agrees with them;
 - the firmware update service (LVFS), on fwupd's own hourly timer, for the list of updates; nothing is installed without you;
-- GitHub, when `ephemeral update` or `ephemeral doctor` looks for a newer release, and GitHub and the NixOS binary cache when a rebuild fetches what it needs;
+- GitHub, when `ephemeral update` or `ephemeral doctor` looks for a newer release, and once a day on a desktop, to say when one is out (`systemctl --user mask ephemeral-update-notify.timer` stops that), and GitHub and the NixOS binary cache when a rebuild fetches what it needs;
 - Flathub, only to install the apps you picked from there, and once a week to update them when `flatpakUpdates` is on;
 - on niri and Umbriel, GitHub again, where Noctalia reads its list of plugins.
 
@@ -57,6 +57,8 @@ The keys are kept in `/persist/var/lib/sbctl`, encrypted with the rest of the di
 
 To turn it off, turn Secure Boot off in the firmware first, then set `"secureBoot": false` and rebuild. The other way round, the next Limine isn't signed and the firmware refuses it. If that happens, turn Secure Boot off in the firmware, and it starts again.
 
+Firmware updates from `fwupdmgr update` or the desktop's software centre keep working with it on. fwupd installs them through a small EFI program of its own, which is signed with this machine's key at every boot, so the firmware starts it. `ephemeral doctor` lists the updates waiting.
+
 Secure Boot doesn't help once something has root on the running system: it can read the keys and sign whatever it likes, and load kernel modules nobody signed. The keys are also in the hourly snapshots of `/persist` for up to four weeks, root-only like the rest of them, so after replacing keys that leaked, the old ones are still there until those expire.
 
 ## TPM unlock
@@ -71,7 +73,7 @@ The boot always asks for the PIN first, since the TPM needs it to try. A wrong P
 - when Secure Boot is off, or its keys or revocation list changed, which a firmware update can do. Whatever you type for the PIN, it then asks for the passphrase. Run `ephemeral setup` and pick the option that enrolls the PIN again;
 - after the TPM was cleared in the firmware settings, or with the disk in another machine, the same way.
 
-It doesn't help against someone who knows the PIN and has the laptop, nor against something with root on the running system. The PIN starts any system in the boot menu built with TPM unlock on, older ones included. `ephemeral doctor` says whether TPM unlock is set up, and, run with sudo, whether the disk has its TPM slot. LUKS header backups made before keep opening with the passphrase. To go back to the passphrase only, pick it in `ephemeral setup`, which removes the TPM slot.
+It doesn't help against someone who knows the PIN and has the laptop, nor against something with root on the running system. Someone who has the laptop twice could swap in a disk of their own that asks for the PIN the same way, then use it with the real disk; a PIN typed where the laptop was out of your sight is worth changing. The PIN starts any system in the boot menu built with TPM unlock on, older ones included. `ephemeral doctor` says whether TPM unlock is set up, and, run with sudo, whether the disk has its TPM slot. LUKS header backups made before keep opening with the passphrase. To go back to the passphrase only, pick it in `ephemeral setup`, which removes the TPM slot.
 
 ## Changing secrets
 

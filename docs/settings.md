@@ -14,6 +14,7 @@
 | `extras` | the extra shell tools listed in the [README](../README.md): atuin, fzf, bat, fastfetch and more |
 | `laptop` | thermald on Intel, battery reporting, screen rotation and light sensors |
 | `fingerprint` | fingerprint login and sudo |
+| `batteryChargeLimit` | stop charging the battery at this percentage, 50 to 100, where the firmware lets the kernel set it; `null` charges to 100% ([Laptops](features.md#laptops-and-fingerprint-login)) |
 | `secureBoot` | Secure Boot with keys made on this machine; it needs steps in the firmware, see [Secure Boot](security.md#secure-boot) |
 | `tpmUnlock` | unlock the disk with the TPM and a PIN, the passphrase as the fallback; needs `secureBoot`, and `ephemeral setup` sets it, see [TPM unlock](security.md#tpm-unlock) |
 | `encryptedDns` | `none` (the network's DNS, not encrypted), `cloudflare`, `quad9` or `adguard`: DNS over TLS to that provider. `custom` uses the servers in `customDns` |

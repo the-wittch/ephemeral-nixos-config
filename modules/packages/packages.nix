@@ -147,11 +147,12 @@ in
           ];
         };
         ephemeral-update = {
-          description = "rebuild after a change and get new releases; also --check, --previous, --list and --as-installed";
+          description = "rebuild after a change and get new releases; also --check, --previous, --list, --as-installed and --notify";
           words = [ "update" ];
           minimal = true;
           deps = [
             nh
+            libnotify
             openssh
             curl
             gawk
@@ -231,6 +232,7 @@ in
             cryptsetup
             gawk
             gnugrep
+            jq
             util-linux
           ];
         };

@@ -1,5 +1,5 @@
 --!nonstrict
--- The ghost in the bar. It only opens the panel: everything it shows is read when the
+-- The snowflake in the bar. It only opens the panel: everything it shows is read when the
 -- panel opens, so nothing runs in the background.
 
 local function firstLine(path)
@@ -12,7 +12,8 @@ end
 
 local release = firstLine("/etc/ephemeral/release")
 
-barWidget.setGlyph("ghost-2")
+-- made at build time from the wallpaper, in the bar's text colour
+barWidget.setImage("snowflake-bar.png")
 if release and release ~= "" then
   barWidget.setTooltip(noctalia.tr("bar.tooltip", { release = release }))
 else

@@ -86,6 +86,22 @@ if [[ $(pinned) == v4.0.0 ]] && ! grep -q 'flake update' "$calls" && grep -q '^n
   pass "update: no keeps the pin and still rebuilds"
 else fail "update: saying no"; fi
 
+fake notify-send 'echo "notify-send $*" >>"$CALLS"'
+flake_at v4.0.0
+rm -f "$HOME/.local/state/ephemeral/release-notified"
+FAKE_LATEST=v4.0.1 bash "$update" --notify
+first=$(grep -c '^notify-send.*Ephemeral v4.0.1 is out' "$calls" || true)
+FAKE_LATEST=v4.0.1 bash "$update" --notify
+FAKE_LATEST=v4.0.0 bash "$update" --notify
+FAKE_OFFLINE=1 bash "$update" --notify
+if [[ $first == 1 && $(grep -c '^notify-send' "$calls") == 1 && $(pinned) == v4.0.0 ]] && ! grep -q '^nh' "$calls"; then
+  pass "update --notify: says once that a newer release is out, nothing when it's the same or offline, and changes nothing"
+else fail "update --notify: $(cat "$calls")"; fi
+FAKE_LATEST=v4.0.2 bash "$update" --notify
+if grep -q '^notify-send.*Ephemeral v4.0.2 is out' "$calls"; then
+  pass "update --notify: the next release is announced again"
+else fail "update --notify: v4.0.2 wasn't announced"; fi
+
 for latest in v3.9.0 'v4.0.1; reboot' v4.0; do
   flake_at v4.0.0
   FAKE_LATEST=$latest on_tty 'y\n' bash "$update" || true
@@ -539,6 +555,22 @@ doctor_sb
 if grep -qF "no firmware updates waiting" "$work/out" && ! grep -qF "firmware updates are waiting" "$work/out"; then
   pass "doctor: no firmware updates is said so"
 else fail "doctor: no firmware updates"; fi
+echo 80 >"$sb/etc/ephemeral/battery-charge-limit"
+doctor_sb
+if grep -qF "doesn't let the kernel limit charging" "$work/out"; then
+  pass "doctor: a charge limit the firmware can't do is reported"
+else fail "doctor: missed a charge limit with no threshold to set"; fi
+mkdir -p "$sb/sys/class/power_supply/BAT0"
+echo 100 >"$sb/sys/class/power_supply/BAT0/charge_control_end_threshold"
+doctor_sb
+if grep -qF "but the battery stops at 100%" "$work/out"; then
+  pass "doctor: a charge limit the battery didn't take is reported"
+else fail "doctor: missed a threshold that doesn't match"; fi
+echo 80 >"$sb/sys/class/power_supply/BAT0/charge_control_end_threshold"
+doctor_sb
+if grep -qF "the battery stops charging at 80%" "$work/out"; then
+  pass "doctor: a charge limit that took is fine"
+else fail "doctor: a working charge limit"; fi
 rm "$fakes/fwupdmgr" "$fakes/systemctl"
 
 pubs=$(tool ssh-pubs-from-pass)

@@ -105,6 +105,37 @@
         fi
       '';
 
+      # fwupd installs BIOS updates through its own EFI program, which the firmware refuses with
+      # Secure Boot on unless it's signed with a key it trusts. NixOS copies the program to
+      # /run/fwupd-efi so a signed copy can go next to it; the key stays on /persist and nothing
+      # signed goes into the store. Without shim, fwupd starts the signed copy itself.
+      services.fwupd.uefiCapsuleSettings.DisableShimForSecureBoot = true;
+      systemd.services.fwupd-efi-sign = {
+        description = "Sign fwupd's EFI program with this machine's Secure Boot key";
+        wantedBy = [
+          "multi-user.target"
+          "fwupd.service"
+        ];
+        after = [ "systemd-tmpfiles-setup.service" ];
+        before = [ "fwupd.service" ];
+        serviceConfig = config.ephemeral.sandbox // {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ReadWritePaths = [ "/run/fwupd-efi" ];
+        };
+        script = ''
+          key=${dir}/keys/db/db.key cert=${dir}/keys/db/db.pem
+          if [[ ! -s $key || ! -s $cert ]]; then
+            echo "no Secure Boot keys in ${dir} yet; fwupd's EFI program is left unsigned" >&2
+            exit 0
+          fi
+          for efi in /run/fwupd-efi/*.efi; do
+            ${pkgs.sbsigntool}/bin/sbsign --key "$key" --cert "$cert" --output "$efi.signed.tmp" "$efi"
+            mv -f "$efi.signed.tmp" "$efi.signed"
+          done
+        '';
+      };
+
       environment.systemPackages = [ config.boot.loader.limine.secureBoot.sbctl ];
       # tells ephemeral-doctor to check the firmware's Secure Boot state
       environment.etc."ephemeral/secure-boot".text = "";
