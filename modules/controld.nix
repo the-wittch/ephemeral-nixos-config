@@ -3,7 +3,12 @@ let
 in
 {
   flake.modules.nixos.controld =
-    { config, ... }:
+    { config, lib, ... }:
+    let
+      # Over DNS over TLS, Control D only learns a device's name from the server name it's asked
+      # for, as <resolver id>-<name>; its names take letters, digits and dashes
+      client = lib.replaceStrings [ "_" ] [ "-" ] config.ephemeral.settings.hostname;
+    in
     {
       services.resolved.enable = true;
 
@@ -44,7 +49,7 @@ in
             umask 077
             cat > "$conf.tmp" <<EOF
           [Resolve]
-          DNS=76.76.2.22#''${id}.dns.controld.com 2606:1a40::22#''${id}.dns.controld.com
+          DNS=76.76.2.22#''${id}-${client}.dns.controld.com 2606:1a40::22#''${id}-${client}.dns.controld.com
           FallbackDNS=
           Domains=~.
           DNSOverTLS=yes

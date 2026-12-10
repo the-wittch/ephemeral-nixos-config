@@ -70,6 +70,11 @@ in
     extras = flag false "Extra shell tools: atuin, fzf, bat, yazi, btop, fastfetch and more.";
     laptop = flag false "Laptop extras: thermald on Intel, battery reporting, sensors.";
     fingerprint = flag false "Fingerprint login and sudo through fprintd.";
+    batteryChargeLimit = mkOption {
+      type = types.nullOr (types.ints.between 50 100);
+      default = null;
+      description = "Stop charging the battery at this percentage, which is easier on it. Only on laptops whose firmware lets the kernel set it; ephemeral-setup offers it there.";
+    };
     secureBoot = flag false "Secure Boot with keys made on this machine. The firmware steps are in docs/security.md.";
     tpmUnlock = flag false "Unlock the disk with the TPM and a PIN, the passphrase as a fallback. Needs secureBoot; ephemeral-setup turns it on.";
     useControlD = flag false "DNS over TLS to Control D; the id is in /persist/etc/controld-resolver.";

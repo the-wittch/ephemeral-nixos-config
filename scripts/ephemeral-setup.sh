@@ -143,6 +143,33 @@ elif [[ $tpm == true ]]; then
   echo "TPM unlock stays as it is; changing it needs a TPM and Secure Boot on. ephemeral-doctor says more."
 fi
 
+# only offered where the firmware lets the kernel set it
+limit=$(get batteryChargeLimit)
+limit_set=false
+if compgen -G "${EPHEMERAL_ROOT:-}/sys/class/power_supply/BAT*/charge_control_end_threshold" >/dev/null; then
+  limit_set=true
+  full_charge="Charge to 100%"
+  at80="Stop at 80%, which is easier on the battery"
+  at60="Stop at 60%, for a laptop that's nearly always plugged in"
+  choices=("$full_charge" "$at80" "$at60")
+  case $limit in
+    "") current=$full_charge ;;
+    80) current=$at80 ;;
+    60) current=$at60 ;;
+    *)
+      current="Keep stopping at $limit%"
+      choices+=("$current")
+      ;;
+  esac
+  picked=$(printf '%s\n' "${choices[@]}" |
+    gum choose --header "Battery charging" --selected "$current") || exit 0
+  case $picked in
+    "$full_charge") limit= ;;
+    "$at80") limit=80 ;;
+    "$at60") limit=60 ;;
+  esac
+fi
+
 # before saving, so a failure here leaves the settings as they were
 if [[ -n $tpm_action ]]; then
   luks=$(luks_device)
@@ -164,6 +191,11 @@ if [[ $profile == full ]]; then
   filter+=' | .useControlD = ($dns == "controld")'
 elif [[ $dns != none ]]; then
   filter+=' | .useControlD = false'
+fi
+if [[ $limit_set == true ]]; then
+  args+=(--arg limit "$limit")
+  # shellcheck disable=SC2016
+  filter+=' | if $limit == "" then del(.batteryChargeLimit) else .batteryChargeLimit = ($limit | tonumber) end'
 fi
 if [[ $profile == full ]]; then
   for k in "${order[@]}"; do

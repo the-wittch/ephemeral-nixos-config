@@ -2,6 +2,32 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 3.0.0 are on the [releases page](https://github.com/the-wittch/ephemeral-nixos-config/releases).
 
+## 6.8.0
+
+### Added
+
+- **Ephemeral** in every desktop's app menu, with the wallpaper's snowflake as its icon. It opens the `ephemeral tui` menu in your terminal, and searching for "update", "apps", "backup", "snapshot" or "doctor" finds it.
+- A desktop notification when a newer release is out, once per release. It checks GitHub once a day and installs nothing; `ephemeral update` does that. `systemctl --user mask ephemeral-update-notify.timer` turns it off.
+- `"batteryChargeLimit"`: stop charging the battery at that percentage, on laptops whose firmware lets the kernel set it. `ephemeral setup` offers 80% and 60% there, and `ephemeral doctor` says whether the battery took it. See [Laptops](docs/features.md#laptops-and-fingerprint-login).
+- **LAVD scheduler** in `ephemeral apps` under System: `scx_lavd`, the sched-ext CPU scheduler CachyOS recommends for laptops and gaming, on the stock kernel. `scxctl` switches to another or stops it.
+- With Secure Boot on, firmware updates install: fwupd's EFI program is signed with this machine's key at every boot. Before, BIOS updates were staged and then refused by the firmware at the reboot.
+- `ephemeral doctor`, run with sudo, says when the disk's passphrase or TPM PIN changed after the last LUKS header backup, which then still opens with the old passphrase. Backups made before this release can't be compared; make a new one to have it checked.
+- `ephemeral backup setup` shows how to give its key append-only access, and [Backups](docs/backup.md#against-something-with-root-on-this-machine) explains why: whatever gets root on the machine can otherwise delete the backups too.
+
+### Changed
+
+- The clock is set with chrony over NTS, from Cloudflare, Netnod and PTB, instead of plain NTP, which anyone on the network can answer. The NixOS pool only counts when it agrees with them. On a network that blocks NTS, the clock runs on the hardware clock until the next one.
+- io_uring is limited to root. It has been one of the kernel's largest sources of privilege escalation bugs, and programs that try it fall back to ordinary reads and writes. [Troubleshooting](docs/troubleshooting.md) shows how to turn it back on for one that doesn't.
+- TCP uses BBR with the `fq` queue, and the swap and reclaim settings suit zram: swappiness 100, no read-ahead from swap, and earlier, smaller reclaim steps.
+- Rebuilds run at idle priority, so an update compiling something doesn't slow the desktop down.
+- A service that won't stop holds up a shutdown for 20 seconds at most, instead of 90.
+- On niri, windows open at the screen's full width, as on Umbriel.
+- The snowflake replaces the ghost: on the bar button and in the Ephemeral panel, and Noctalia's plugin list shows a snowflake too. The control centre button is Noctalia's own again.
+- `ephemeral tui` waits for Enter after a command that took over the window, so its last lines, an error included, can be read before the menu comes back. The persistence explorer, a full-screen program of its own, goes straight back.
+- With Control D, the server name includes the hostname (`<id>-<hostname>.dns.controld.com`), so Control D shows the machine by name. It shows up there as a new device once.
+- On NVIDIA laptops, the card's memory is kept across suspend, saved to `/var/tmp` on the disk. Without it, a Wayland session often came back black or with broken windows. This hasn't been tried on an NVIDIA laptop yet.
+- [Other VPNs](docs/features.md#other-vpns-and-proxies) explains why a work VPN's internal names don't resolve with encrypted DNS on and how to fix it for one connection, and that there's no kill switch.
+
 ## 6.7.1
 
 ### Changed

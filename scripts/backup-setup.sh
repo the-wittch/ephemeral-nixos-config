@@ -129,8 +129,15 @@ else
   echo "No repository yet: backup-setup add LABEL REPOSITORY."
 fi
 echo
+key=$(sudo cat "$backup_dir/ssh_key.pub")
 echo "Root's SSH key, to add at the storage box or BorgBase:"
-echo "  $(sudo cat "$backup_dir/ssh_key.pub")"
+echo "  $key"
+echo
+# anything with root here can use that key, so where the server allows it, it should only add
+echo "Give it append-only access where you can, so something with root on this machine can't"
+echo "delete the backups. At BorgBase, pick append-only for the key. On a server of your own,"
+echo "add it to authorized_keys as:"
+echo "  command=\"borg serve --append-only\",restrict $key"
 echo
 echo "Then:"
 echo "  ephemeral-update                                         # puts the backups on the schedule"

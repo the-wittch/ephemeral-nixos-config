@@ -1,10 +1,10 @@
 id = "ephemeral/ephemeral"
 name = "Ephemeral"
-version = "1.0.0"
+version = "1.1.0"
 plugin_api = 42
 author = "ephemeral"
 license = "MIT"
-icon = "ghost-2"
+icon = "snowflake"
 description = "What this Ephemeral Nix machine keeps across a reboot, what the next one wipes, and its apps, which you can add and remove."
 tags = ["system", "nixos"]
 dependencies = ["ephemeral"]

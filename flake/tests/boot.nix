@@ -114,8 +114,10 @@ in
             with subtest("Control D config reaches resolved, readable only by resolved"):
                 conf = "/run/systemd/resolved.conf.d/controld.conf"
                 assert machine.succeed(f"stat -c '%a %U %G' {conf}").strip() == "640 root systemd-resolve"
-                machine.succeed(f"grep -qF 'testid.dns.controld.com' {conf}")
-                machine.succeed("resolvectl dns | grep -qF 'testid.dns.controld.com'")
+                # the id, then the hostname; built here so the secret scanner doesn't take it for a real id
+                server = "testid-" + "boottest" + ".dns.controld.com"
+                machine.succeed(f"grep -qF '{server}' {conf}")
+                machine.succeed(f"resolvectl dns | grep -qF '{server}'")
 
             with subtest("credential key is bind-mounted from /persist"):
                 machine.succeed("findmnt -n /var/lib/systemd/credential.secret")
@@ -287,6 +289,17 @@ in
                 machine.succeed("cryptsetup isLuks /mnt/usb/header.img")
                 assert machine.succeed("stat -c %a /mnt/usb/header.img").strip() == "600"
                 machine.fail("luks-header-backup /mnt/usb/header.img")
+
+            with subtest("doctor tells when the disk's keys changed after the header backup"):
+                _, out = machine.execute("ephemeral-doctor 2>&1")
+                assert "still matches the disk" in out, out
+                machine.succeed(
+                    "printf other > /root/key2"
+                    " && cryptsetup luksAddKey --batch-mode --pbkdf pbkdf2 --pbkdf-force-iterations 1000"
+                    "    --key-file /root/key /persist/fake-disk.img /root/key2"
+                )
+                _, out = machine.execute("ephemeral-doctor 2>&1")
+                assert "changed after the LUKS header backup" in out, out
 
             # a reinstall depends on this file, so it's restored here as docs/backup.md says
             with subtest("an ephemeral-backup file opens with its passphrase only, and restores what it saved"):

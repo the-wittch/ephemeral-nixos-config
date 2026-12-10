@@ -45,3 +45,10 @@ tpm_enroll() {
 tpm_remove() {
   sudo systemd-cryptenroll --wipe-slot=tpm2 "$1"
 }
+
+# The part of a LUKS header a backup would be out of date in: its keyslots, tokens and digests,
+# which change with a new passphrase or a TPM PIN. $1 is the disk or a header backup.
+# shellcheck disable=SC2329
+luks_keys_fingerprint() {
+  sudo cryptsetup luksDump --dump-json-metadata "$1" | jq -S '{keyslots, tokens, digests}' | sha256sum | cut -d' ' -f1
+}

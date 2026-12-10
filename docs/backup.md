@@ -45,6 +45,16 @@ The repositories are in `backup.json` next to `settings.json`, which git ignores
 
 Keep the passphrase somewhere other than this machine: without it the backups can't be read. `ephemeral backup save` saves a copy.
 
+### Against something with root on this machine
+
+Root's key and the passphrase are on this machine, so whatever gets root here can delete the backups too, unless the server only lets that key add to them. Give it append-only access where the server can:
+
+- **BorgBase**: pick append-only access when you add the key to the repository.
+- **A server of your own**: put the key in its `authorized_keys` as `command="borg serve --append-only",restrict ssh-ed25519 AAAA…`. `ephemeral backup setup` prints the whole line.
+- **Other storage**: look for an append-only or "no delete" option for the key. If there isn't one, a second copy somewhere this machine can't reach, such as a USB disk you keep unplugged, does the same job.
+
+With append-only, borgmatic's pruning still runs, but archives it removes only really go once `borg compact` runs from a machine you trust with full access. Until then the repository keeps growing.
+
 ### What's in them
 
 Your home folder, `/persist/etc` (the machine config and its secrets) and the Secure Boot keys, without caches and what can be fetched or built again: `.cache`, the trash, Steam's games, Flatpak and Podman's downloads, the language package managers' caches, `node_modules`, `.venv` and `.direnv`. A folder with a `CACHEDIR.TAG` file, as Rust's `target` has, or a `.nobackup` file you put there, is left out. [`modules/backup-patterns.lst`](../modules/backup-patterns.lst) has the full list.

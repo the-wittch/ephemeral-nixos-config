@@ -3,7 +3,9 @@
 package center
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"os/exec"
 	"sort"
 	"strings"
@@ -18,6 +20,7 @@ type item struct {
 	argv        []string // what runs; the first is the command's name
 	ask         string   // set when it needs one argument first, and what to call it
 	show        bool     // its output is shown here rather than given the terminal
+	fullScreen  bool     // a full-screen program of its own: once it's quit there's nothing left to read
 	quit        bool     // leaves the menu, as q does
 }
 
@@ -52,8 +55,9 @@ type row struct {
 	it     *item
 }
 
-// Runner gives a command the terminal, and says when it's done.
-type Runner func(argv []string, done func(error) tea.Msg) tea.Cmd
+// Runner gives a command the terminal, and says when it's done. With pause, it waits for Enter
+// once the command ends, so its last lines can be read before the menu is drawn over them.
+type Runner func(argv []string, pause bool, done func(error) tea.Msg) tea.Cmd
 
 // Capture runs a command and returns what it printed.
 type Capture func(argv []string) (string, error)
@@ -108,7 +112,7 @@ func New(cs []commands.Command, self, release string, lookPath func(string) (str
 			if w == "persistence" {
 				if _, ok := have["doctor"]; ok {
 					items = append(items, &item{title: titles[w], help: "explore each folder: kept, reset, mixed or unknown, and backed up or not",
-						argv: []string{self, "persistence"}})
+						argv: []string{self, "persistence"}, fullScreen: true})
 				}
 				continue
 			}
@@ -164,7 +168,7 @@ func (m Model) start(it *item, arg string) tea.Cmd {
 		}
 	}
 	title := it.title
-	return m.run(argv, func(err error) tea.Msg { return doneMsg{title: title, err: err} })
+	return m.run(argv, !it.fullScreen, func(err error) tea.Msg { return doneMsg{title: title, err: err} })
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -346,8 +350,39 @@ func (m Model) View() string {
 }
 
 // ExecRunner gives the terminal to the command with Bubble Tea's ExecProcess.
-func ExecRunner(argv []string, done func(error) tea.Msg) tea.Cmd {
-	return tea.ExecProcess(exec.Command(argv[0], argv[1:]...), done)
+func ExecRunner(argv []string, pause bool, done func(error) tea.Msg) tea.Cmd {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	if !pause {
+		return tea.ExecProcess(cmd, done)
+	}
+	return tea.Exec(&pausing{cmd: cmd}, done)
+}
+
+// pausing runs the command, then asks for Enter before the menu comes back
+type pausing struct {
+	cmd *exec.Cmd
+}
+
+func (p *pausing) SetStdin(r io.Reader)  { p.cmd.Stdin = r }
+func (p *pausing) SetStdout(w io.Writer) { p.cmd.Stdout = w }
+func (p *pausing) SetStderr(w io.Writer) { p.cmd.Stderr = w }
+
+func (p *pausing) Run() error {
+	err := p.cmd.Run()
+	waitForEnter(p.cmd.Stdin, p.cmd.Stdout, err)
+	return err
+}
+
+func waitForEnter(in io.Reader, out io.Writer, err error) {
+	if in == nil || out == nil {
+		return
+	}
+	msg := "Press Enter to go back to the menu."
+	if err != nil {
+		msg = fmt.Sprintf("It stopped with an error (%v). %s", err, msg)
+	}
+	fmt.Fprint(out, "\n"+sDim.Render(msg)+" ")
+	_, _ = bufio.NewReader(in).ReadString('\n')
 }
 
 // ExecCapture runs the command without a terminal and returns its output.

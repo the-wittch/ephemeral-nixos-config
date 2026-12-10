@@ -127,6 +127,11 @@ in
               assert booted() == "${signed}", f"booted {booted()}"
               assert efivar("SecureBoot") == 1, "Secure Boot is off"
 
+          with subtest("fwupd's EFI program is signed with this machine's key, and fwupd doesn't look for shim"):
+              machine.wait_for_unit("fwupd-efi-sign.service")
+              machine.succeed(f"sbverify --cert {db}/db.pem /run/fwupd-efi/fwupdx64.efi.signed")
+              machine.succeed("grep -qx 'DisableShimForSecureBoot=true' /etc/fwupd/fwupd.conf")
+
           with subtest("a rebuild signs again with the same key"):
               machine.succeed("${signed}/bin/switch-to-configuration boot >&2")
               signed_with_this_key()

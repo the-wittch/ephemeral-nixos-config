@@ -66,7 +66,7 @@ ephemeral dns
 ephemeral update
 ```
 
-Stores your resolver id in `/persist/etc/controld-resolver` (root only, never in the Nix store) and sets `useControlD`. All DNS then goes over TLS to Control D, with no fallback servers. The id is part of the server name, `<id>.dns.controld.com`, which TLS sends unencrypted, so your network can see it. It tells Control D which settings to use; it doesn't log you in.
+Stores your resolver id in `/persist/etc/controld-resolver` (root only, never in the Nix store) and sets `useControlD`. All DNS then goes over TLS to Control D, with no fallback servers. The id is part of the server name, `<id>-<hostname>.dns.controld.com`, which TLS sends unencrypted, so your network can see both. The hostname is how Control D tells your devices apart in its dashboard and logs; renaming the machine shows up there as a new device. It tells Control D which settings to use; it doesn't log you in.
 
 ## SMB shares
 
@@ -99,6 +99,10 @@ gsettings set org.gnome.desktop.interface text-scaling-factor 1.25
 
 The installer sets `laptop` when it finds a battery, and asks about `fingerprint` when it sees a USB device from a fingerprint reader maker. Enroll a finger once with `fprintd-enroll`; after that the login screen and sudo accept it. Enrolled prints are kept on `/persist`.
 
+Power profiles (power saver, balanced and performance) are in each desktop's power menu, and in Noctalia's control centre on niri and Umbriel. On NVIDIA laptops the card's memory is kept across suspend.
+
+A battery lasts longer if it isn't kept at 100%. Where the firmware lets the kernel set it, `ephemeral setup` offers to stop charging at 80%, or 60% for a laptop that's nearly always plugged in; it's `"batteryChargeLimit"` in `settings.json`, any value from 50 to 100. `ephemeral doctor` says whether the battery took it: some firmware only accepts certain values, and some has its own setting instead, under Power or Battery in the firmware setup.
+
 ## WireGuard
 
 NetworkManager handles WireGuard itself, so there's nothing extra to install. On GNOME or Plasma, import a `.conf` file from the network settings (VPN, then import from file); `nmcli connection import type wireguard file wg0.conf` does the same from a terminal.
@@ -106,6 +110,11 @@ NetworkManager handles WireGuard itself, so there's nothing extra to install. On
 ## Other VPNs and proxies
 
 For OpenVPN, OpenConnect (Cisco AnyConnect, GlobalProtect, Fortinet, Pulse) and strongSwan (IPsec, IKEv2), tick it in `ephemeral apps` under Utilities. Its connections are then set up in the desktop's network settings, like WireGuard's; OpenVPN imports `.ovpn` files there. On the full system, OpenSnitch asks about the VPN program the first time it connects.
+
+Two things to know about any of them:
+
+- **DNS stays encrypted, and goes to your DNS provider, not the VPN's.** With encrypted DNS or Control D on, every name is looked up over TLS, and a VPN's own DNS server rarely speaks TLS. So a work VPN's internal names, such as `intranet.corp.example`, don't resolve. To let one VPN connection use its own DNS server in plain DNS, for the names it hands out: `nmcli connection modify <vpn> connection.dns-over-tls no`, then connect again.
+- **There's no kill switch.** When a VPN connection drops or is turned off, traffic goes out directly. Encrypted DNS still applies, but what you connect to is visible to the network again. A provider's own app may have a kill switch; NetworkManager doesn't.
 
 GNOME and Plasma set a proxy in their network settings, for the apps that follow them. For every program, set it in a module of your own:
 
@@ -223,10 +232,11 @@ CI evaluates a machine with every app picked, so a package renamed upstream show
 
 ## System tuning
 
-zram swap and systemd-oomd are always on. Three more are in `ephemeral apps` under System, off unless you pick them:
+zram swap and systemd-oomd are always on, with the swap and reclaim settings CachyOS and Pop!_OS use with zram, and TCP uses BBR, which keeps Wi-Fi and other lossy links faster. Rebuilds run at idle priority, so an update compiling something doesn't slow the desktop, and a service that won't stop holds up a shutdown for 20 seconds at most, not 90. Four more are in `ephemeral apps` under System, off unless you pick them:
 
 - **Profile-sync-daemon** keeps Firefox and Chromium-based browser profiles in RAM and copies them back every 10 minutes and at logout. It helps on slow disks; on an SSD you won't notice much.
 - **ananicy-cpp** raises or lowers the CPU and IO priority of known programs, using CachyOS's rules: games and audio up, compilers and indexers down.
+- **LAVD scheduler** runs `scx_lavd`, the sched-ext CPU scheduler CachyOS recommends for laptops and gaming. It favours whatever you're interacting with and takes battery life into account, using the stock kernel. `scxctl get` shows which one is running, `scxctl switch -s bpfland` tries another, and `scxctl stop` goes back to the kernel's own until the next boot.
 - **bpftune** watches the network and memory and adjusts kernel settings such as TCP buffer sizes as the load changes. None of what it changes overlaps with the hardening settings.
 
 ## GPU compute

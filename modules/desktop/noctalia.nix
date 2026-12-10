@@ -118,40 +118,25 @@ in
   };
 
   flake.modules.homeManager.noctalia =
-    { pkgs, ... }:
+    { lib, pkgs, ... }:
     let
-      # The wallpaper's snowflake for the bar, in white for Noctalia to tint in the bar's colour:
-      # two bands knocked sideways and a few pixels breaking off its right side, as on the
-      # wallpaper. They're big enough to still show at bar size, about 22 pixels across.
-      snowflake = pkgs.runCommand "ephemeral-snowflake.png" { nativeBuildInputs = [ pkgs.librsvg ]; } ''
-        {
-          echo '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="127.3 -1005.8 580 580">'
-          echo '<defs><g id="f">'
-          sed -n '/^<g transform="translate(1920 900)/,/^<\/g><\/g>/{/^<path /p}' ${../../assets/wallpaper.svg} |
-            sed -E 's/ fill="[^"]*"/ fill="#fff"/; s/ (fill-opacity|opacity|filter|stroke|stroke-width|stroke-linejoin)="[^"]*"//g'
-          cat <<'EOF'
-        </g>
-        <clipPath id="rest"><path d="M 0 -1100 H 800 V -812 H 0 Z M 0 -778 H 800 V -626 H 0 Z M 0 -600 H 800 V -300 H 0 Z"/></clipPath>
-        <clipPath id="band1"><rect x="0" y="-812" width="800" height="34"/></clipPath>
-        <clipPath id="band2"><rect x="0" y="-626" width="800" height="26"/></clipPath>
-        </defs>
-        <use xlink:href="#f" clip-path="url(#rest)"/>
-        <g clip-path="url(#band1)"><use xlink:href="#f" transform="translate(34 0)"/></g>
-        <g clip-path="url(#band2)"><use xlink:href="#f" transform="translate(-30 0)"/></g>
-        <rect x="648" y="-738" width="34" height="34" fill="#fff" opacity="0.9"/>
-        <rect x="666" y="-682" width="24" height="24" fill="#fff" opacity="0.6"/>
-        <rect x="622" y="-790" width="20" height="20" fill="#fff" opacity="0.45"/>
-        </svg>
-        EOF
-        } >snowflake.svg
-        [ "$(grep -c 'transform="rotate(' snowflake.svg)" = 6 ] || { echo "the snowflake's six paths weren't found in wallpaper.svg" >&2; exit 1; }
-        rsvg-convert -w 128 -h 128 snowflake.svg -o $out
-      '';
+      # A plugin's image isn't tinted the way the bar's glyphs are, so the bar's snowflake is drawn
+      # in the bar's text colour, and the panel's in the accent its glyphs use.
+      tokens = lib.importJSON ../branding/tokens.json;
+      snowflake =
+        name: fill:
+        pkgs.runCommand "ephemeral-${name}.png" { nativeBuildInputs = [ pkgs.librsvg ]; } ''
+          rsvg-convert -w 128 -h 128 ${import ../branding/_snowflake.nix { inherit pkgs fill; }} -o $out
+        '';
 
       # Noctalia reads a path source as a folder of plugins, so the plugin sits one level down
       plugin = pkgs.runCommand "noctalia-plugin-ephemeral" { nativeBuildInputs = [ pkgs.noctalia ]; } ''
         mkdir -p $out
         cp -r ${./noctalia-plugin} $out/ephemeral
+        # what came from the store is read-only
+        chmod u+w $out/ephemeral
+        cp ${snowflake "bar" tokens.surfaces.text.dark} $out/ephemeral/snowflake-bar.png
+        cp ${snowflake "panel" tokens.terminal.brandPrimary.dark} $out/ephemeral/snowflake-panel.png
         HOME=$TMPDIR noctalia plugins lint $out
       '';
 
@@ -187,10 +172,6 @@ in
               builtin_ids = [ "luciole" ];
             };
           };
-          widget.control-center = {
-            custom_image = "${snowflake}";
-            custom_image_colorize = true;
-          };
           plugins = {
             enabled = [ "ephemeral/ephemeral" ];
             source = [
@@ -203,7 +184,7 @@ in
             ];
           };
           widget.ephemeral.type = "ephemeral/ephemeral:status";
-          # Noctalia's own list with the ghost before the control centre; the other lanes keep their defaults
+          # Noctalia's own list with the snowflake before the control centre; the other lanes keep their defaults
           bar.default.end = [
             "media"
             "tray"

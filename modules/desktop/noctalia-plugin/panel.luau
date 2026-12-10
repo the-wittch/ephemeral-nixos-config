@@ -777,7 +777,7 @@ render = function()
 
   local top = {
     ui.row({ gap = 10, align = "center" }, {
-      ui.glyph({ name = "ghost-2", size = 20, color = "primary" }),
+      ui.image({ path = "snowflake-panel.png", width = 20, height = 20 }),
       ui.label({ text = tr("title"), fontSize = 16, fontWeight = "bold", color = "on_surface", flexGrow = 1 }),
       ui.button({ glyph = "x", variant = "ghost", controlSize = "sm", onClick = function()
         panel.close()

@@ -8,7 +8,7 @@ repo=$(release_repo)
 
 usage() {
   cat <<'USAGE'
-ephemeral-update [--check | --previous | --as-installed | --list]
+ephemeral-update [--check | --previous | --as-installed | --list | --notify]
 
 With no option: offer a newer release if there is one, then rebuild from
 /persist/etc/nixos and switch to it.
@@ -17,6 +17,8 @@ With no option: offer a newer release if there is one, then rebuild from
   --previous      go back to the system before the last rebuild
   --as-installed  rebuild the system as it was installed; your files stay
   --list          the systems you can go back to, with their dates and releases
+  --notify        show a desktop notification when a newer release is out, once per release;
+                  a daily timer runs it
 USAGE
 }
 
@@ -30,11 +32,25 @@ case ${1:-} in
   --previous) mode=previous ;;
   --as-installed) mode=installed ;;
   --list) mode=list ;;
+  --notify) mode=notify ;;
   -*) usage_error ;;
 esac
 [[ $mode == switch ]] || shift
 
 case $mode in
+  notify)
+    pinned=$(pinned_release "$flake")
+    latest=$(latest_release)
+    if [[ -z $pinned || -z $latest ]] || ! is_newer "$latest" "$pinned"; then
+      exit 0
+    fi
+    told=${XDG_STATE_HOME:-$HOME/.local/state}/ephemeral/release-notified
+    [[ $(cat "$told" 2>/dev/null) != "$latest" ]] || exit 0
+    notify-send --app-name="Ephemeral Nix" --icon=ephemeral "Ephemeral $latest is out" \
+      "This machine is on $pinned. Run ephemeral update to see what changed and install it."
+    mkdir -p "${told%/*}" && printf '%s\n' "$latest" >"$told"
+    exit 0
+    ;;
   list)
     nh os info
     echo

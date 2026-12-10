@@ -22,4 +22,4 @@
 - `passwd` doesn't stick. Change your password with `ephemeral password`.
 - A rebuild broke something? `ephemeral update --previous` goes back. See [When something breaks](troubleshooting.md).
 - Check a change builds with `ephemeral update --check` before switching to it, or try it in a VM first with `nix run path:/persist/etc/nixos#vm`.
-- `ephemeral` on its own lists every command, and `ephemeral tui` opens them as a menu.
+- `ephemeral` on its own lists every command, and `ephemeral tui`, or **Ephemeral** in the app menu, opens them as a menu.

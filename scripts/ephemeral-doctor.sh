@@ -347,7 +347,11 @@ else
 fi
 
 failed=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{ print $1 }' | paste -sd ' ')
-user_failed=$(systemctl --user --failed --no-legend --plain 2>/dev/null | awk '{ print $1 }' | paste -sd ' ')
+# run with sudo there's no user session to ask, and systemctl --user failing would stop the script
+user_failed=
+if [[ $EUID -ne 0 ]]; then
+  user_failed=$(systemctl --user --failed --no-legend --plain 2>/dev/null | awk '{ print $1 }' | paste -sd ' ') || user_failed=
+fi
 if [[ -n $failed$user_failed ]]; then
   for unit in $failed; do bad "$unit failed" "journalctl -b -u $unit"; done
   for unit in $user_failed; do bad "$unit failed (yours)" "journalctl --user -b -u $unit"; done
@@ -393,7 +397,19 @@ else
 fi
 
 if [[ -s $header_marker ]]; then
-  ok "LUKS header backed up $(cut -d' ' -f1 "$header_marker")"
+  made=$(cut -d' ' -f1 "$header_marker")
+  # a backup holds the keys as they were: after a new passphrase or TPM PIN it no longer matches
+  # the disk, and it still opens with the old passphrase
+  if [[ $EUID -ne 0 ]]; then
+    ok "LUKS header backed up $made (sudo ephemeral-doctor checks it still matches the disk)"
+  elif [[ ! -s $header_marker.keys ]]; then
+    ok "LUKS header backed up $made, before ephemeral-doctor could tell whether it still matches the disk"
+  elif [[ $(luks_keys_fingerprint "$(luks_device)" 2>/dev/null) == "$(<"$header_marker.keys")" ]]; then
+    ok "LUKS header backed up $made, and it still matches the disk"
+  else
+    warn "the disk's passphrase or TPM PIN changed after the LUKS header backup of $made, which still opens with the old passphrase" \
+      "luks-header-backup to a stick for a new one, then destroy the old copies"
+  fi
 else
   warn "no LUKS header backup made on this machine; without one, a damaged header loses the whole disk" \
     "luks-header-backup /run/media/$USER/<stick>/luks-header.img"
@@ -419,6 +435,20 @@ if [[ -e ${EPHEMERAL_ROOT:-}/etc/ephemeral/secure-boot ]]; then
   else
     warn "secureBoot is on in settings.json, but Secure Boot is off in the firmware" \
       "if the keys are enrolled, turn it on in the firmware; if not, see docs/security.md"
+  fi
+fi
+
+if [[ -s ${EPHEMERAL_ROOT:-}/etc/ephemeral/battery-charge-limit ]]; then
+  limit=$(<"${EPHEMERAL_ROOT:-}/etc/ephemeral/battery-charge-limit")
+  thresholds=$(cat "${EPHEMERAL_ROOT:-}"/sys/class/power_supply/BAT*/charge_control_end_threshold 2>/dev/null) || thresholds=
+  if [[ -z $thresholds ]]; then
+    warn "batteryChargeLimit is $limit, but this machine's firmware doesn't let the kernel limit charging, so it charges to 100%" \
+      "remove batteryChargeLimit from settings.json, or look for a charging setting in the firmware"
+  elif grep -qvx "$limit" <<<"$thresholds"; then
+    warn "batteryChargeLimit is $limit, but the battery stops at $(paste -sd ' ' <<<"$thresholds")%; some firmware only takes certain values" \
+      "sudo udevadm trigger -s power_supply, or try 80 or 60"
+  else
+    ok "the battery stops charging at $limit%"
   fi
 fi
 

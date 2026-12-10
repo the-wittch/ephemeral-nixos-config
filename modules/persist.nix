@@ -141,11 +141,6 @@
             "/var/lib/systemd/rfkill"
             "/var/lib/systemd/timers"
             "/var/lib/systemd/linger"
-            {
-              directory = "/var/lib/systemd/timesync";
-              user = "systemd-timesync";
-              group = "systemd-timesync";
-            }
           ];
           files = [
             # preservation's first-boot setup: systemd writes a new id through the link once
