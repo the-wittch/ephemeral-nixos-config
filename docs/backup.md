@@ -70,6 +70,7 @@ To back up more, such as a server's data in `/persist/var/lib`, add lines in a m
 journalctl -u borgmatic           # how the last runs went
 sudo borgmatic list               # the archives
 sudo borgmatic list --archive latest --find notes.txt
+sudo mkdir -p /tmp/restore        # extract needs the folder to exist
 sudo borgmatic extract --archive latest --path home/$USER/Documents --destination /tmp/restore
 ```
 

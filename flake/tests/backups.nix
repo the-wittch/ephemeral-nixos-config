@@ -113,7 +113,8 @@ in
               storage.succeed("test -d /home/borg/repo/data")
 
           with subtest("the documented restore brings a folder back with its owner and mode, and a damaged repository fails its check"):
-              machine.succeed("borgmatic extract --archive latest --path home/alice/Documents --destination /tmp/restore >&2")
+              # the two commands docs/backup.md gives
+              machine.succeed("mkdir -p /tmp/restore && borgmatic extract --archive latest --path home/alice/Documents --destination /tmp/restore >&2")
               assert machine.succeed("cat /tmp/restore/home/alice/Documents/notes.txt").strip() == "notes"
               owner = machine.succeed("stat -c '%U %G %a' /tmp/restore/home/alice/Documents/notes.txt").strip()
               assert owner == "alice users 640", f"restored as {owner}"

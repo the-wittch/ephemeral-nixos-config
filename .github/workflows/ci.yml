@@ -175,7 +175,7 @@ jobs:
           - desktop: umbriel
             hosts: umbriel-full umbriel-minimal
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -201,7 +201,7 @@ jobs:
           cp hardware-configuration.example.nix hardware-configuration.nix
       - name: build ${{ matrix.hosts }}
         if: steps.changes.outputs.code == 'true'
-        timeout-minutes: 20
+        timeout-minutes: 30
         env:
           HOSTS: ${{ matrix.hosts }}
         run: |
@@ -225,7 +225,9 @@ jobs:
         include:
           - group: desktops
             # name:minutes; each test's limit is about three times what it usually takes
-            tests: desktop-boot-plasma:10 desktop-boot-niri:10 desktop-boot-umbriel:10
+            # niri builds Luciole from source until NixOS's cache has it, about 10 minutes,
+            # and Umbriel reuses that build
+            tests: desktop-boot-plasma:15 desktop-boot-niri:25 desktop-boot-umbriel:20
           - group: unlocking
             tests: tpm-unlock:15 remote-unlock:20 remote-unlock-sealed:20 network-filter:15
           - group: upgrades and backups
