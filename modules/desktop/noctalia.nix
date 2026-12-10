@@ -131,6 +131,13 @@ in
         [ "$(grep -c 'transform="rotate(' snowflake.svg)" = 6 ] || { echo "the snowflake's six paths weren't found in wallpaper.svg" >&2; exit 1; }
         rsvg-convert -w 128 -h 128 snowflake.svg -o $out
       '';
+
+      # Noctalia reads a path source as a folder of plugins, so the plugin sits one level down
+      plugin = pkgs.runCommand "noctalia-plugin-ephemeral" { nativeBuildInputs = [ pkgs.noctalia ]; } ''
+        mkdir -p $out
+        cp -r ${./noctalia-plugin} $out/ephemeral
+        HOME=$TMPDIR noctalia plugins lint $out
+      '';
     in
     {
       programs.noctalia = {
@@ -149,6 +156,33 @@ in
             custom_image = "${snowflake}";
             custom_image_colorize = true;
           };
+          plugins = {
+            enabled = [ "ephemeral/ephemeral" ];
+            source = [
+              {
+                name = "ephemeral";
+                kind = "path";
+                location = "${plugin}";
+                enabled = true;
+              }
+            ];
+          };
+          widget.ephemeral.type = "ephemeral/ephemeral:status";
+          # Noctalia's own list with the ghost before the control centre; the other lanes keep their defaults
+          bar.default.end = [
+            "media"
+            "tray"
+            "notifications"
+            "clipboard"
+            "network"
+            "bluetooth"
+            "volume"
+            "brightness"
+            "battery"
+            "ephemeral"
+            "control-center"
+            "session"
+          ];
           shell.greeter_sync.auto_sync = false;
           # Noctalia's idle lock is off by default; Plasma and GNOME lock after a few idle minutes
           lockscreen = {

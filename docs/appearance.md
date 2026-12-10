@@ -69,6 +69,8 @@ Both files are read after Ephemeral's settings, so anything in them wins.
 
 On the full system, the button at the corner of Noctalia's bar that opens its control centre is the wallpaper's snowflake, with a couple of bands knocked sideways and a few pixels breaking off, in the bar's own colour.
 
+Next to it, a ghost opens the Ephemeral panel. It shows the release and desktop this machine runs, what it keeps across a reboot, what the next reboot wipes, and your apps. Its buttons run `ephemeral update`, `ephemeral doctor` and the other commands in a terminal. It reads all this when it opens, so it does nothing in the background. If you've rearranged the bar's right-hand side in Noctalia's settings, your arrangement wins and the ghost isn't in it; add it from the bar's widget list.
+
 ## Boot splash
 
 The screen that asks for the disk passphrase is drawn from the wallpaper: its snowflake gathers out of drifting pixels at boot, sheds a few and glitches now and then while it waits, and breaks up into pixels again once you've typed the passphrase, and at shutdown. The colours are the website's. It's the same on every desktop and both profiles, and it's built from `assets/wallpaper.svg`, so it follows a change to the wallpaper.

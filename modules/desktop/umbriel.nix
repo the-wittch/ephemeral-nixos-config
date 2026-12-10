@@ -51,6 +51,10 @@ let
         "Mod+slash" = { action = "cheatsheet-toggle", repeat = false }
         # the lock key niri has; Mod+L stays focus right
         "Mod+Alt+L" = { action = "spawn noctalia msg session lock", repeat = false }
+        # Umbriel binds nothing to Print
+        "Print" = { action = "spawn noctalia msg screenshot-region", repeat = false }
+        "Shift+Print" = { action = "spawn noctalia msg screenshot-fullscreen", repeat = false }
+        "Alt+Print" = { action = "spawn noctalia msg screenshot-window", repeat = false }
       '';
 
       umbrielConfig = pkgs.writeText "umbriel-config.toml" ''

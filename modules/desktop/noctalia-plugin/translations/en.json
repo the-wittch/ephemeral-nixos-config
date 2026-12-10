@@ -1,0 +1,57 @@
+{
+  "title": "Ephemeral",
+  "bar": {
+    "tooltip": "Ephemeral, config {release}"
+  },
+  "tab": {
+    "system": "System",
+    "kept": "Kept",
+    "lost": "Wiped",
+    "apps": "Apps"
+  },
+  "system": {
+    "release": "Config release",
+    "desktop": "Desktop",
+    "kept": "Kept across reboots",
+    "kept_value": "{count} places and your home folder",
+    "lost": "Wiped at the next reboot",
+    "apps": "Apps",
+    "apps_pending": "{count}, {pending} waiting for a rebuild",
+    "explain": "Everything outside your home folder starts fresh at each boot, apart from what's kept. These open in a terminal.",
+    "update": "Update",
+    "doctor": "Check this machine",
+    "list": "Systems you can go back to"
+  },
+  "kept": {
+    "explain": "Your home folder is kept as a whole. Outside it, these survive a reboot, grouped by the part of the config that keeps them.",
+    "missing": "/etc/ephemeral/kept.json couldn't be read.",
+    "explore": "Explore in a terminal"
+  },
+  "lost": {
+    "loading": "Looking for what the next reboot wipes…",
+    "explain": "Written outside your home folder since the boot at {since}. The next reboot removes these, unless the config keeps them.",
+    "incomplete": "Folders only root can read weren't looked in. Look everywhere to see those too.",
+    "none": "Nothing yet.",
+    "more": "and {count} more; Look everywhere lists them all.",
+    "refresh": "Look again",
+    "everywhere": "Look everywhere"
+  },
+  "apps": {
+    "loading": "Reading the app list…",
+    "search": "Search all apps",
+    "none": "No app matches that.",
+    "pick": "Pick apps",
+    "tag_pending": "comes with the next rebuild",
+    "tag_leaving": "goes with the next rebuild",
+    "tag_available": "not installed",
+    "tag_flathub": "from Flathub",
+    "tag_unfree": "unfree"
+  },
+  "error": {
+    "prefix": "Couldn't read it: {error}",
+    "failed": "the command failed"
+  },
+  "terminal": {
+    "close": "Press Enter to close."
+  }
+}
