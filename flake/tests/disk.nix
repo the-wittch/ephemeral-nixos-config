@@ -26,6 +26,19 @@ in
             # boot shows the fallback copy starts it.
             boot.loader.efi.canTouchEfiVariables = lib.mkForce false;
             boot.loader.limine.efiInstallAsRemovable = false;
+            # for "a newly kept path keeps what was in it", which needs the real rollback
+            preservation.preserveAt."/persist" = {
+              directories = [
+                {
+                  directory = "/var/lib/carry-test";
+                  user = "alice";
+                  group = "users";
+                  mode = "0750";
+                }
+                "/var/lib/carry-taken"
+              ];
+              files = [ "/var/lib/carry-test.conf" ];
+            };
           }
         ];
       };
@@ -133,6 +146,30 @@ in
                 machine.succeed("test -e /persist/persist-was-here")
                 machine.succeed("test -e /var/log/log-was-here")
                 machine.succeed("systemctl is-active --quiet root-reset-check.service")
+
+            with subtest("a newly kept path keeps what was in it, and what's already on /persist stays"):
+                # as a rebuild leaves them: empty on /persist and not mounted yet, with what was
+                # written to them still on the root the reset is about to delete
+                machine.succeed(
+                    "umount /var/lib/carry-test /var/lib/carry-test.conf /var/lib/carry-taken"
+                    " && find /persist/var/lib/carry-test -mindepth 1 -delete"
+                    " && truncate -s 0 /persist/var/lib/carry-test.conf"
+                    " && install -d -m 0700 -o alice -g users /var/lib/carry-test/sub"
+                    " && echo carried | install -m 0640 -o alice -g users /dev/stdin /var/lib/carry-test/sub/data"
+                    " && echo carried > /var/lib/carry-test.conf"
+                    " && echo theirs > /persist/var/lib/carry-taken/theirs"
+                    " && echo ours > /var/lib/carry-taken/ours"
+                )
+                reboot()
+                machine.succeed("findmnt -n /var/lib/carry-test >/dev/null")
+                machine.succeed("test \"$(cat /var/lib/carry-test/sub/data)\" = carried")
+                machine.succeed("test \"$(stat -c '%U %G %a' /var/lib/carry-test/sub/data)\" = 'alice users 640'")
+                machine.succeed("test \"$(stat -c '%U %a' /var/lib/carry-test/sub)\" = 'alice 700'")
+                machine.succeed("test \"$(cat /var/lib/carry-test.conf)\" = carried")
+                machine.succeed("test \"$(cat /var/lib/carry-taken/theirs)\" = theirs")
+                machine.fail("test -e /var/lib/carry-taken/ours")
+                rollback = machine.succeed("journalctl -b -u rollback -o cat")
+                assert "/var/lib/carry-test is newly kept" in rollback, f"the reset didn't say so:\n{rollback}"
 
             with subtest("without root-blank it still boots, keeps /, and root-reset-check fails, with no marker either"):
                 top_level("btrfs subvolume delete /mnt/btrfs/root-blank")

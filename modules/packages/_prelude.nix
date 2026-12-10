@@ -40,6 +40,47 @@ in
   ) choices
 )
 + ")\n}\n"
+# gum's menus in the site's colours instead of its own pink, from the token file the desktop and
+# the ephemeral command use; colour_* are for gum style. The 256-colour slots, as the installer's.
++ (
+  let
+    t = (lib.importJSON ../branding/tokens.json).terminal;
+    ink = (lib.importJSON ../branding/tokens.json).surfaces.ink.ansi256;
+    c = name: t.${name}.ansi256;
+    vars = {
+      colour_accent = c "brandPrimary";
+      colour_muted = c "muted";
+      colour_line = c "line";
+      colour_success = c "success";
+      colour_warning = c "warning";
+      colour_critical = c "critical";
+      GUM_CHOOSE_CURSOR_FOREGROUND = c "brandPrimary";
+      GUM_CHOOSE_SELECTED_FOREGROUND = c "brandPrimary";
+      GUM_CHOOSE_HEADER_FOREGROUND = c "muted";
+      GUM_CONFIRM_PROMPT_FOREGROUND = c "brandPrimary";
+      GUM_CONFIRM_SELECTED_BACKGROUND = c "brandPrimary";
+      GUM_CONFIRM_SELECTED_FOREGROUND = ink;
+      GUM_CONFIRM_UNSELECTED_BACKGROUND = c "line";
+      GUM_INPUT_CURSOR_FOREGROUND = c "brandPrimary";
+      GUM_INPUT_PROMPT_FOREGROUND = c "brandPrimary";
+      GUM_INPUT_HEADER_FOREGROUND = c "muted";
+      GUM_INPUT_PLACEHOLDER_FOREGROUND = c "faint";
+      GUM_FILTER_INDICATOR_FOREGROUND = c "brandPrimary";
+      GUM_FILTER_MATCH_FOREGROUND = c "brandPrimary";
+      GUM_FILTER_SELECTED_PREFIX_FOREGROUND = c "brandPrimary";
+      GUM_FILTER_PROMPT_FOREGROUND = c "muted";
+      GUM_FILTER_HEADER_FOREGROUND = c "muted";
+      GUM_SPIN_SPINNER_FOREGROUND = c "brandPrimary";
+    };
+  in
+  "# shellcheck disable=SC2034\n{\n"
+  + lib.concatStrings (
+    lib.mapAttrsToList (
+      k: v: if lib.hasPrefix "GUM_" k then "export ${k}=${v}\n" else "${k}=${v}\n"
+    ) vars
+  )
+  + "}\n"
+)
 + lib.concatMapStrings (name: builtins.readFile (libDir + "/${name}")) (
   lib.filter (lib.hasSuffix ".sh") (lib.attrNames (builtins.readDir libDir))
 )

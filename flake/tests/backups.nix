@@ -1,6 +1,6 @@
 # A scheduled backup over SSH to a second machine standing in for a storage box: backup-setup makes
 # root's key and keeps the passphrase, borgmatic runs as the timer would start it, and the archive
-# holds what the built-in patterns say and nothing they leave out.
+# holds what the built-in patterns say and nothing they leave out; it restores, and damage is caught.
 { config, ... }:
 let
   nixos = config.ephemeral.aspects.nixos;
@@ -83,7 +83,7 @@ in
               machine.succeed(
                   "install -d -o alice /home/alice/Documents /home/alice/Downloads /home/alice/.cache/x"
                   " /home/alice/code/node_modules/dep /home/alice/later",
-                  "echo notes > /home/alice/Documents/notes.txt",
+                  "echo notes > /home/alice/Documents/notes.txt && chown alice:users /home/alice/Documents/notes.txt && chmod 640 /home/alice/Documents/notes.txt",
                   "echo file > /home/alice/Downloads/file.iso",
                   "echo cache > /home/alice/.cache/x/c",
                   "echo dep > /home/alice/code/node_modules/dep/index.js",
@@ -111,6 +111,21 @@ in
               ]:
                   assert left not in listed, f"{left} is in the backup"
               storage.succeed("test -d /home/borg/repo/data")
+
+          with subtest("the documented restore brings a folder back with its owner and mode, and a damaged repository fails its check"):
+              # the two commands docs/backup.md gives
+              machine.succeed("mkdir -p /tmp/restore && borgmatic extract --archive latest --path home/alice/Documents --destination /tmp/restore >&2")
+              assert machine.succeed("cat /tmp/restore/home/alice/Documents/notes.txt").strip() == "notes"
+              owner = machine.succeed("stat -c '%U %G %a' /tmp/restore/home/alice/Documents/notes.txt").strip()
+              assert owner == "alice users 640", f"restored as {owner}"
+              # --force: borgmatic otherwise skips a check that ran within its two weeks
+              machine.succeed("borgmatic check --force >&2")
+              # overwrite a few bytes inside the biggest segment, as a failing disk on the storage box would
+              storage.succeed(
+                  "f=$(find /home/borg/repo/data -type f -size +1k -printf '%s %p\\n' | sort -n | tail -n 1 | cut -d' ' -f2)"
+                  " && test -n \"$f\" && printf 'garbage' | dd of=\"$f\" bs=1 seek=512 conv=notrunc status=none"
+              )
+              machine.fail("borgmatic check --force --only repository >&2")
 
           with subtest("the repository's host key is kept, and its cache is on /persist"):
               machine.succeed("grep -q storage ${backup.dir}/known_hosts")

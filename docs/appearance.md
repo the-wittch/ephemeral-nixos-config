@@ -8,21 +8,27 @@ Each file in `modules/dotfiles/` sets up one program in Home Manager: zsh with a
 
 ## Theme
 
-Stylix applies the [Catppuccin Mocha](https://catppuccin.com) palette to GTK and Qt apps, GNOME Shell, Noctalia on niri and Umbriel with its login screen and the Luciole file manager, the console and the dotfiles above. Plasma takes its colours from the wallpaper instead (see [Plasma](#plasma)). Fonts are Noto Sans and Noto Serif, with JetBrains Mono for code. The cursor is Catppuccin Mocha Dark.
+Stylix applies the site's palette to GTK and Qt apps, GNOME Shell, Noctalia on niri and Umbriel with its login screen and the Luciole file manager, the console and the dotfiles above: the near-black violet background, the lavender accent, and the site's blue, amber and red. The colours come from `modules/branding/tokens.json`, which the `ephemeral` commands and the installer use too. The lavender sits where Stylix's targets look for an accent, so a terminal's "blue", such as `ls` uses for folders, is lavender as well. Plasma takes its colours from the wallpaper instead (see [Plasma](#plasma)). Fonts are the site's: IBM Plex Sans, with JetBrains Mono for code, and Noto behind them for the scripts and symbols Plex doesn't have. The cursor is Catppuccin Mocha Dark.
 
-To use another [base16 scheme](https://github.com/tinted-theming/schemes):
+Before 6.7.0 the theme was [Catppuccin Mocha](https://catppuccin.com) with Noto Sans. To have it back:
 
 ```nix
 {
   flake.modules.nixos.pc =
     { lib, pkgs, ... }:
     {
-      stylix.base16Scheme = lib.mkForce "${pkgs.base16-schemes}/share/themes/tokyo-night-dark.yaml";
+      stylix.base16Scheme = lib.mkForce "${pkgs.base16-schemes}/share/themes/catppuccin-mocha.yaml";
+      stylix.fonts.sansSerif = lib.mkForce {
+        package = pkgs.noto-fonts;
+        name = "Noto Sans";
+      };
     };
 }
 ```
 
-That works, but Nix has to build `base16-schemes` before it can evaluate the rest of the system. This repo avoids that by copying the scheme's colours inline, in `modules/stylix.nix`; you can do the same.
+Any other [base16 scheme](https://github.com/tinted-theming/schemes) works the same way.
+
+That works, but Nix has to build `base16-schemes` before it can evaluate the rest of the system. This repo avoids that by building its scheme from the token file, in `modules/stylix.nix`; you can copy a scheme's colours inline the same way.
 
 Some Stylix features are switched off:
 
@@ -69,7 +75,7 @@ Both files are read after Ephemeral's settings, so anything in them wins.
 
 On the full system, the button at the corner of Noctalia's bar that opens its control centre is the wallpaper's snowflake, with a couple of bands knocked sideways and a few pixels breaking off, in the bar's own colour.
 
-Next to it, a ghost opens the Ephemeral panel. It shows the release and desktop this machine runs, what it keeps across a reboot, what the next reboot wipes, and your apps. Its buttons run `ephemeral update`, `ephemeral doctor` and the other commands in a terminal. It reads all this when it opens, so it does nothing in the background. If you've rearranged the bar's right-hand side in Noctalia's settings, your arrangement wins and the ghost isn't in it; add it from the bar's widget list.
+Next to it, a ghost opens the Ephemeral panel. It shows the release and desktop this machine runs, when the scheduled backup last finished, what it keeps across a reboot, what the next reboot wipes, with the `keep.nix` entry for keeping any of it ([Keeping things across reboots](persistence.md)), when the last snapshot was taken, with a box for bringing a file back from one ([Snapshots](features.md#snapshots)), and your apps, which you can add and remove there ([Apps](features.md#apps)). Its buttons run `ephemeral update`, `ephemeral doctor` and the other commands in a terminal. It reads all this when it opens, so it does nothing in the background. If you've rearranged the bar's right-hand side in Noctalia's settings, your arrangement wins and the ghost isn't in it; add it from the bar's widget list.
 
 ## Boot splash
 

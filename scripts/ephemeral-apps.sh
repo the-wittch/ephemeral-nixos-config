@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2154 # the colour_ names come from the prelude
 
 set -euo pipefail
 
@@ -214,7 +215,7 @@ search() {
 
 mapfile -t categories < <(apps_categories "$CATALOG" "$desktop")
 
-gum style --bold --foreground 212 "Apps"
+gum style --bold --foreground "$colour_accent" "Apps"
 echo
 
 while true; do
@@ -262,17 +263,17 @@ name() {
   for id in "${removed[@]}"; do
     printf -- '- %s\n' "$(name "$id")"
   done
-} | gum style --border rounded --padding "0 1" --border-foreground 240
+} | gum style --border rounded --padding "0 1" --border-foreground "$colour_line"
 
 for id in "${added[@]}"; do
   warn=$(jq -r --arg id "$id" '.[$id].warn // empty' "$CATALOG")
-  [[ -z $warn ]] || gum style --foreground 214 "$(name "$id"): $warn"
+  [[ -z $warn ]] || gum style --foreground "$colour_warning" "$(name "$id"): $warn"
 done
 
 gum confirm "Save these changes?" || exit 0
 
 save
-gum style --foreground 2 "Saved $APPS"
+gum style --foreground "$colour_success" "Saved $APPS"
 
 if gum confirm "Rebuild now?"; then
   rebuild

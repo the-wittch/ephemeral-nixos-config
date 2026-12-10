@@ -231,8 +231,8 @@ in
                 ).strip()
                 assert gdm == uri, f"GDM wallpaper is {gdm!r}"
 
-            with subtest("stylix: catppuccin mocha for gtk and the cursor; the boot splash is our own"):
-                machine.succeed("grep -qi '#1e1e2e' /home/alice/.config/gtk-4.0/gtk.css")
+            with subtest("stylix: the site's palette for gtk, catppuccin for the cursor; the boot splash is our own"):
+                machine.succeed("grep -qi '#0e0d16' /home/alice/.config/gtk-4.0/gtk.css")
                 machine.succeed("grep -qx 'Theme=ephemeral' /etc/plymouth/plymouthd.conf")
                 machine.succeed("test -d /run/current-system/sw/share/icons/catppuccin-mocha-dark-cursors")
 
@@ -261,6 +261,10 @@ in
                 assert machine.succeed("stat -c %i /persist/.snapshots").strip() == "256"
                 machine.fail("runuser -u alice -- ls /persist/.snapshots")
                 machine.succeed(f"btrfs property get -ts /persist/.snapshots/{n}/snapshot ro | grep -qx 'ro=true'")
+                # how many there are and when the newest is from, which the panel reads as alice
+                machine.succeed("systemctl start snapshot-dates.service")
+                dates = json.loads(machine.succeed("runuser -u alice -- cat /run/ephemeral-snapshots/snapshots.json"))
+                assert dates["count"] >= 1 and dates["last"] > dates["booted"] > 0, f"snapshot dates: {dates}"
 
             with subtest("luks-header-backup and ephemeral-backup refuse the same disk and memory, then a header is written"):
                 machine.succeed(

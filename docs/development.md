@@ -15,7 +15,7 @@
 | `modules/packages/` | the helper commands, and `app-catalog`, which the installer reads |
 | `modules/apps/` | the app catalog for `ephemeral-apps`, one file per category |
 | `flake/tests/` | the VM tests (boot, upgrade, disk layout, desktops, switching profiles) and the helper command tests |
-| `tests/` | machines CI evaluates (each desktop with both profiles, each optional feature, and settings that have to be refused), and `upgrade/previous.json`, the release the upgrade test starts from |
+| `tests/` | machines CI evaluates (each desktop with both profiles, each optional feature, and settings that have to be refused), and `upgrade/previous.json` and `upgrade/major.json`, the releases the upgrade tests start from |
 | `docs/` | the user docs; the README links each page |
 | `scripts/` | the helper commands' source and the secret scanner; `scripts/lib/` has what they share |
 
@@ -52,25 +52,41 @@ On every pull request, CI runs the secret scan, the link check (`scripts/check-l
 - `scripts` builds every command, and with them `scripts/ephemeral`, whose Go tests run in the build: every word in the `tools` table reaching its command with its arguments untouched, exit codes, mistakes, the small install, the explorer and the menu driven without a terminal (folders, filters, search, going to a path, errors, help, every line fitting at any size), and the colours' contrast. `gofmt` and `go vet` run there too. To work on it: `nix shell nixpkgs#go -c go test ./...` in `scripts/ephemeral`.
 - `scripts-behaviour` runs `ephemeral-update`, `ephemeral-passwd`, `ephemeral-doctor` and `ssh-pubs-from-pass` against fake `curl`, `nh`, `sudo`, `systemctl` and `fwupdmgr`: what gets offered, what gets refused, which secrets stop a rebuild, that a bad password never replaces the old one, what the persistence explorer's engine classifies, backs up and audits on a fake machine, what the audit reports, and what the doctor says about Secure Boot, the TPM and firmware updates. It also tests the `scripts/lib/` functions on their own, and every command's `--help`, its refusal of an unknown option (exit 2, nothing run), and that the ones with questions stop without a terminal.
 - the installer still evaluates against this code, so a change that would break it shows before the installer moves to the release.
+- `noctalia-plugin` lints the Ephemeral panel with Noctalia's own linter, runs `luau-analyze` on its scripts, and checks its `plugin_api` is one the Noctalia in nixpkgs still loads, read from that Noctalia's source, so an update that would drop the panel fails here.
 
 When only docs changed (Markdown, `docs/`, the license, issue templates), the secret scan and the link check are all that run; `.github/changed.sh` decides, and counts a change inside a `nix` block in `docs/` as code, since `docs-examples` evaluates it. The boot tests run on manual runs, and on a pull request once you add the `boot-test` label. Release pull requests always get the label, so every release is boot-tested before it's merged:
 
-- `boot` boots the full profile three times with a wiped root and checks services, persistence, snapshots, theming and the LUKS header backup.
+- `boot` boots the full profile three times with a wiped root and checks services, persistence, snapshots and the dates the panel reads, theming and the LUKS header backup.
 - `boot-minimal` boots the first-boot system twice and checks the wipe, the login screen, that nothing failed, and that the boot splash draws its passphrase prompt.
-- `upgrade` boots a machine on the previous release (`tests/upgrade/previous.json`) and switches it to the current code.
-- `disk` formats a VM disk with the real layout (LUKS, btrfs, the rollback the other tests switch off), checks the wipe and what survives it, then deletes `root-blank` and brings it back with the steps `ephemeral-doctor --fix-root-reset` runs.
+- `upgrade` boots a machine on the previous release (`tests/upgrade/previous.json`) and switches it to the current code. `upgrade-major` does the same from the first release of the current major version (`tests/upgrade/major.json`), since `ephemeral update` moves a machine straight to the newest release however many it skips. The weekly release moves `previous.json`; move `major.json` by hand when a new major version comes out.
+- `disk` formats a VM disk with the real layout (LUKS, btrfs, the rollback the other tests switch off), checks the wipe and what survives it, that a newly kept path keeps what was in it, then deletes `root-blank` and brings it back with the steps `ephemeral-doctor --fix-root-reset` runs.
 - `secure-boot` turns `secureBoot` on after an update from the previous release, boots with Secure Boot enforced, also from the fallback path alone, and checks Limine refuses a changed kernel.
 
 Beside them:
 
-- `desktop-build` builds every desktop and most feature hosts.
+- `desktop-build` builds every desktop and most feature hosts, a job per desktop. The tests below run in three `more-boot-tests` jobs, grouped so each takes about as long as `boot-test`.
 - `desktop-boot-plasma`, `-niri` and `-umbriel` boot those desktops to their login screen.
-- `upgrade-boot` boots the current code on the `/persist` a VM of the previous release wrote.
+- `upgrade-boot` and `upgrade-boot-major` boot the current code on the `/persist` a VM of each of those releases wrote.
 - `profile-switch` switches a running small install to the full system, as `ephemeral-setup` does, then back.
 - `network-filter` checks OpenSnitch against a second machine: what it blocks, what the guard holds back at boot and after a crash, and that a requested stop lets traffic through, even when the daemon dies on the way out.
 - `tpm-unlock` unlocks a LUKS root with a software TPM and a PIN, then with the passphrase once wrong PINs have locked the TPM out.
 - `remote-unlock` unlocks a server's LUKS root over SSH from a second machine, with the host key the boot loader adds to the initrd, then logs in with a key and has a password refused. `remote-unlock-sealed` does the same with that key sealed to a software TPM.
-- `backups` backs up over SSH to a second machine, as a storage box, with the key and passphrase `backup-setup` made, then checks the archive has what the patterns keep and none of what they leave out.
+- `backups` backs up over SSH to a second machine, as a storage box, with the key and passphrase `backup-setup` made, then checks the archive has what the patterns keep and none of what they leave out, that the restore `docs/backup.md` gives brings a folder back with its owner and mode, and that a repository with damaged data fails its check.
+
+## What blocks a release
+
+`main` takes nothing that hasn't passed `check`, `boot-test`, the four `desktop-build` jobs and the three `more-boot-tests` jobs: a ruleset requires each of them by name, so renaming or regrouping one means changing the ruleset too. Release pull requests, from `release.sh` or the weekly workflow, carry the `boot-test` label, so the VM tests run for every release, and `release.sh` won't merge until they've really run rather than shown as skipped. Release tags can't be moved or deleted once pushed. The installer has its own gates, an install onto a VM disk and a boot of the ISO among them, in its [development notes](https://github.com/the-wittch/ephemeral-nixos/blob/main/docs/development.md).
+
+## Checked by hand
+
+These need real hardware or a person, so no test covers them:
+
+- Secure Boot on real firmware. The VM test uses OVMF, and firmware differs: some hides its variables from Linux, some won't take keys over its own.
+- TPM and PIN unlock with a hardware TPM. The VM tests use a software TPM.
+- The desktops past their login screen: the desktop tests stop there. Log in on each desktop a release changes, and look at the theme, the bar and the Ephemeral panel, whose buttons no test clicks.
+- Suspend and resume, fingerprint readers, NVIDIA and hybrid graphics, and Wi-Fi, which [the installer's hardware page](https://github.com/the-wittch/ephemeral-nixos/blob/main/docs/hardware.md) lists as untested.
+
+## Running the checks
 
 To run the checks locally, use the same script as CI:
 
@@ -85,7 +101,7 @@ cp hardware-configuration.example.nix hardware-configuration.nix
 Build the VM tests one at a time:
 
 ```bash
-for t in boot boot-minimal upgrade disk secure-boot desktop-boot-plasma desktop-boot-niri desktop-boot-umbriel upgrade-boot profile-switch network-filter tpm-unlock remote-unlock remote-unlock-sealed backups; do
+for t in boot boot-minimal upgrade upgrade-major disk secure-boot desktop-boot-plasma desktop-boot-niri desktop-boot-umbriel upgrade-boot upgrade-boot-major profile-switch network-filter tpm-unlock remote-unlock remote-unlock-sealed backups; do
   nix build "path:.#checks.x86_64-linux.$t" -L --no-link
 done
 ```

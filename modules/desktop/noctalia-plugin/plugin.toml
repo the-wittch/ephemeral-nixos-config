@@ -5,7 +5,7 @@ plugin_api = 42
 author = "ephemeral"
 license = "MIT"
 icon = "ghost-2"
-description = "What this Ephemeral Nix machine keeps across a reboot, what the next one wipes, and its apps."
+description = "What this Ephemeral Nix machine keeps across a reboot, what the next one wipes, and its apps, which you can add and remove."
 tags = ["system", "nixos"]
 dependencies = ["ephemeral"]
 
@@ -21,3 +21,9 @@ height = 600
 placement = "attached"
 position = "auto"
 open_near_click = true
+
+[[launcher_provider]]
+id = "apps"
+entry = "launcher.luau"
+prefix = "app"
+glyph = "apps"

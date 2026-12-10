@@ -2,6 +2,32 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 3.0.0 are on the [releases page](https://github.com/the-wittch/ephemeral-nixos-config/releases).
 
+## 6.7.0
+
+### Added
+
+- The Ephemeral panel adds and removes apps. Add and Remove change `apps.json` as `ephemeral apps add` and `remove` do; an app with a warning shows it and asks first; Apply opens the rebuild in a terminal. In Noctalia's launcher, `/app` and part of a name finds an app, and Enter adds or removes it. [Apps](docs/features.md#apps) has the details.
+- The panel's System tab shows when the scheduled backup last finished, or that it isn't set up.
+- Bringing back a file or folder from a snapshot on the full system with niri or Umbriel: right-click it in the file manager and choose **Scripts → Restore from a snapshot**, or type its path on the panel's System tab. Either opens `ephemeral snapshot restore` in a terminal with the snapshots that have it.
+- The panel's Wiped tab has **Keep…** on each path: it shows the `keep.nix` entry for that path or its folder, with its owner and mode filled in, ready to copy. [Keeping things across reboots](docs/persistence.md) has the whole file.
+- The panel's Snapshots section shows when the last snapshot was taken, and warns when there hasn't been one for three hours, though they're hourly, with a button to run `ephemeral doctor`, which says why. A small root service reads the snapshots' dates every 15 minutes into `/run/ephemeral-snapshots/snapshots.json`; the snapshots themselves stay root-only.
+
+### Changed
+
+- The desktop takes the website's look instead of Catppuccin Mocha: its near-black violet background and lavender accent in GTK and Qt apps, GNOME Shell, Noctalia with its login screen, Luciole, the terminals and the console, and IBM Plex Sans as the interface font (JetBrains Mono stays for code, and Noto covers what Plex doesn't). Plasma keeps taking its colours from the wallpaper. The colours come from one file, `modules/branding/tokens.json`, which the `ephemeral` command is now tested against and the installer can read from the release. A terminal's "blue", as `ls` uses for folders, is the lavender accent. [Appearance](docs/appearance.md#theme) shows how to have Catppuccin Mocha and Noto Sans back.
+- The `gum` menus in `ephemeral apps`, `ephemeral setup` and the SMB and Control D setup use the same colours, instead of `gum`'s own pink.
+- The first-hour guide and the first-login notification point to `ephemeral` and `ephemeral apps`, as the rest of the docs do, instead of `ephemeral-help` and `ephemeral-apps`, which still work.
+- A path you start keeping keeps what's in it. At the next boot, before the old `/` is wiped, what was written there is copied to `/persist`, so there's no need to copy it by hand first. It only fills an empty or missing place on `/persist`, never overwriting what's kept, and it works after a crash or power cut too. `journalctl -b -u rollback` lists what it copied.
+- The panel's Wiped tab groups paths by folder, closed until you open one. Caches, crash dumps and the files NixOS writes into `/etc` at every boot are folded away behind **Show them**, without Keep…, since keeping one of NixOS's own breaks the next rebuild. "Its folder" isn't offered for `/etc`, `/var`, `/var/lib` and the like.
+
+### Fixed
+
+- `ephemeral doctor lost`, and the panel's Wiped tab, no longer list `/.root-reset`, the marker the reset itself writes at every boot.
+- On niri and Umbriel, Signal and Element keep their keys in the login keyring too, as VS Code and the browsers have since 6.5.1. Both now start through a small wrapper that adds the setting, so neither is rebuilt from source.
+- `ephemeral report` lists only the settings that help with a bug, named one by one, so a setting added later stays out of it. Your SSH keys and custom DNS servers show as a count; before, the keys and their comments were in the report, as were the time zone and the custom DNS servers.
+- The persistence explorer and `/etc/ephemeral/kept.json` give the random seed's real mode, 0600, instead of 0644. The file itself was always 0600; only what they said about it was wrong.
+- The restore command `ephemeral backup save` prints runs `sudo -v` first, so sudo's password prompt and the file's passphrase prompt don't land on the terminal at the same time. [Backups](docs/backup.md#after-a-reinstall) puts the steps after a reinstall in an order that works: the saved file and a rebuild first, then your home folder, then your private repo, whose SSH key is in that home folder.
+
 ## 6.6.0
 
 ### Added

@@ -37,7 +37,7 @@ Your own config in `/persist/etc/nixos` is untouched, so a plain `ephemeral upda
 ```bash
 sudo cryptsetup open /dev/disk/by-partlabel/disk-main-luks cryptroot
 sudo mount -o subvolid=5 /dev/mapper/cryptroot /mnt
-mkpasswd -m yescrypt | sudo tee /mnt/persist/passwords/nixuser
+mkpasswd -m yescrypt | sudo tee /mnt/persist/passwords/nixuser >/dev/null
 sudo chmod 600 /mnt/persist/passwords/nixuser
 sudo umount /mnt
 sudo cryptsetup close cryptroot
@@ -105,14 +105,14 @@ sudo resolvectl dnsovertls "$(ip -o route get 1.1.1.1 | awk '{ print $5 }')" no
 
 That only lasts until the network reconnects. If it still doesn't load, run `ephemeral setup`, pick the network's DNS, and switch back once you're through.
 
-**An app can't connect.** Check OpenSnitch's rules first (see the note in the [README](../README.md)).
+**An app can't connect.** Check OpenSnitch's rules first (see the note near the top of the [README](../README.md)).
 
 **Nothing can connect, and `systemctl status opensnitchd` shows it failed.** New connections out are refused at boot until OpenSnitch is filtering, and after it crashes until it's running again, so one that doesn't start or keeps crashing leaves you offline. `sudo systemctl restart opensnitchd` tries again; if it still fails, `sudo nft destroy table inet opensnitch-down` lets traffic through until the next reboot, and `ephemeral report` collects what's needed to report it.
 
 ## Reporting a problem
 
-Run `ephemeral report`, read it, and paste it into a [new issue](https://github.com/the-wittch/ephemeral-nixos-config/issues/new/choose). It lists versions, settings, what `ephemeral doctor` found, the last lines of each failed service and recent errors, and leaves out user, host and vault names. It's on the small install too.
+Run `ephemeral report`, read it, and paste it into a [new issue](https://github.com/the-wittch/ephemeral-nixos-config/issues/new/choose). It lists versions, settings, what `ephemeral doctor` found, the last lines of each failed service and recent errors, and leaves out user and host names. Of the settings it lists only the ones that help with a bug, with SSH keys and custom DNS servers as a count. It's on the small install too.
 
 ## What's tested
 
-This is a personal project shared as-is. x86_64 machines with UEFI are supported. Every change is evaluated on GNOME, Plasma, niri, Umbriel and a server with no desktop, with both profiles, with each optional feature, and with every app in the picker. Each release builds every desktop, boots each of them in a VM, and moves a machine from the previous release to the new one, both by switching and by booting. A small install is also switched to the full system and back, as `ephemeral setup` does it. NVIDIA is only evaluated, not run. Secure Boot and TPM unlock are tested on the VM's firmware every release, and have been run by hand on one Framework laptop.
+This is a personal project shared as-is. x86_64 machines with UEFI are supported. Every change is evaluated on GNOME, Plasma, niri, Umbriel and a server with no desktop, with both profiles, with each optional feature, and with every app in the picker. Each release builds every desktop, boots each of them in a VM, and moves a machine from the previous release, and from the first release of the same major version, to the new one, both by switching and by booting. A scheduled backup is restored and a damaged one is caught. A small install is also switched to the full system and back, as `ephemeral setup` does it. NVIDIA is only evaluated, not run. Secure Boot and TPM unlock are tested on the VM's firmware every release, and have been run by hand on one Framework laptop.

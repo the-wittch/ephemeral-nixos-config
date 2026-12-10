@@ -104,7 +104,7 @@ jobs:
       github.event_name == 'workflow_dispatch'
       || (github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'boot-test'))
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,10 +137,10 @@ jobs:
           cp hardware-configuration.example.nix hardware-configuration.nix
       - name: boot
         if: steps.changes.outputs.code == 'true'
-        timeout-minutes: 25
+        timeout-minutes: 30
         # one at a time, so only one test's evaluation is in memory
         run: |
-          for check in boot boot-minimal upgrade; do
+          for check in boot boot-minimal upgrade upgrade-major; do
             nix build "path:.#checks.x86_64-linux.$check" -L --no-link
           done
       # on its own: a fourth VM at the same time slows the others past their timeouts
@@ -155,14 +155,27 @@ jobs:
 
   # The boot tests only build GNOME. This builds every desktop and most feature hosts, so a config
   # that fails to build (Umbriel's and Noctalia's are checked when built) or a package nixpkgs broke
-  # is caught before the weekly release merges itself. One desktop at a time, so the runner's disk
-  # only has to hold one desktop's packages.
+  # is caught before the weekly release merges itself. A job per desktop, side by side: most of
+  # each is downloading its packages, and the runner's disk only has to hold one desktop's.
   desktop-build:
+    name: desktop-build (${{ matrix.desktop }})
     if: >-
       github.event_name == 'workflow_dispatch'
       || (github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'boot-test'))
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - desktop: gnome
+            hosts: gnome-full gnome-minimal feat-network
+          - desktop: plasma
+            hosts: plasma-full plasma-minimal feat-pass
+          - desktop: niri
+            hosts: niri-full niri-minimal feat-laptop
+          - desktop: umbriel
+            hosts: umbriel-full umbriel-minimal
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -186,31 +199,41 @@ jobs:
         run: |
           cp settings.example.json settings.json
           cp hardware-configuration.example.nix hardware-configuration.nix
-      - name: build each desktop
+      - name: build ${{ matrix.hosts }}
         if: steps.changes.outputs.code == 'true'
-        timeout-minutes: 40
+        timeout-minutes: 30
+        env:
+          HOSTS: ${{ matrix.hosts }}
         run: |
-          set -euo pipefail
-          for group in "gnome-full gnome-minimal feat-network" "plasma-full plasma-minimal feat-pass" \
-            "niri-full niri-minimal feat-laptop" "umbriel-full umbriel-minimal"; do
-            attrs=()
-            for host in $group; do
-              attrs+=("path:.#nixosConfigurations.$host.config.system.build.toplevel")
-            done
-            echo "::group::$group"
-            nix build --no-link -L "${attrs[@]}"
-            echo "::endgroup::"
-            nix-collect-garbage >/dev/null
+          attrs=()
+          for host in $HOSTS; do
+            attrs+=("path:.#nixosConfigurations.$host.config.system.build.toplevel")
           done
+          nix build --no-link -L "${attrs[@]}"
 
-  # beside boot-test, so the PR doesn't wait longer: the desktops GNOME's test doesn't cover, and
-  # this code booted on a /persist the previous release wrote
+  # Beside boot-test, so the PR doesn't wait longer: the desktops GNOME's test doesn't cover, this
+  # code booted on a /persist older releases wrote, and the tests that need a second machine or a
+  # TPM. In three jobs of about the same length, side by side; each test keeps its own limit.
   more-boot-tests:
+    name: more-boot-tests (${{ matrix.group }})
     if: >-
       github.event_name == 'workflow_dispatch'
       || (github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'boot-test'))
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: desktops
+            # name:minutes; each test's limit is about three times what it usually takes
+            # niri builds Luciole from source until NixOS's cache has it, about 10 minutes,
+            # and Umbriel reuses that build
+            tests: desktop-boot-plasma:15 desktop-boot-niri:25 desktop-boot-umbriel:20
+          - group: unlocking
+            tests: tpm-unlock:15 remote-unlock:20 remote-unlock-sealed:20 network-filter:15
+          - group: upgrades and backups
+            tests: upgrade-boot:10 upgrade-boot-major:10 profile-switch:15 backups:20
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -241,36 +264,13 @@ jobs:
         run: |
           cp settings.example.json settings.json
           cp hardware-configuration.example.nix hardware-configuration.nix
-      - name: desktops
+      - name: ${{ matrix.group }}
         if: steps.changes.outputs.code == 'true'
-        timeout-minutes: 25
+        env:
+          TESTS: ${{ matrix.tests }}
         run: |
-          for desktop in plasma niri umbriel; do
-            nix build "path:.#checks.x86_64-linux.desktop-boot-$desktop" -L --no-link
+          for t in $TESTS; do
+            echo "::group::${t%%:*}"
+            timeout "${t##*:}m" nix build "path:.#checks.x86_64-linux.${t%%:*}" -L --no-link
+            echo "::endgroup::"
           done
-      - name: boot this code on the previous release's /persist
-        if: steps.changes.outputs.code == 'true'
-        timeout-minutes: 15
-        run: nix build path:.#checks.x86_64-linux.upgrade-boot -L --no-link
-      - name: switch from the small install to the full system and back
-        if: steps.changes.outputs.code == 'true'
-        timeout-minutes: 15
-        run: nix build path:.#checks.x86_64-linux.profile-switch -L --no-link
-      - name: OpenSnitch against a second machine
-        if: steps.changes.outputs.code == 'true'
-        timeout-minutes: 15
-        run: nix build path:.#checks.x86_64-linux.network-filter -L --no-link
-      - name: unlock the disk with the TPM and a PIN
-        if: steps.changes.outputs.code == 'true'
-        timeout-minutes: 15
-        run: nix build path:.#checks.x86_64-linux.tpm-unlock -L --no-link
-      - name: unlock a server over SSH from a second machine
-        if: steps.changes.outputs.code == 'true'
-        timeout-minutes: 35
-        run: |
-          nix build path:.#checks.x86_64-linux.remote-unlock -L --no-link
-          nix build path:.#checks.x86_64-linux.remote-unlock-sealed -L --no-link
-      - name: back up over SSH to a second machine
-        if: steps.changes.outputs.code == 'true'
-        timeout-minutes: 20
-        run: nix build path:.#checks.x86_64-linux.backups -L --no-link

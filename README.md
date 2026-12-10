@@ -14,7 +14,7 @@ More at [ephemeral-nix.sh](https://ephemeral-nix.sh/).
 The installer sets up the full system by default. Next to a plain desktop, it adds:
 
 - Home Manager dotfiles: zsh, git, starship, zoxide, neovim and ghostty.
-- A dark Catppuccin Mocha theme everywhere, through [Stylix](https://github.com/nix-community/stylix), with the snowflake as the default user picture.
+- Its own dark violet theme and fonts, the same as the website's, everywhere, through [Stylix](https://github.com/nix-community/stylix), with the snowflake as the default user picture.
 - Hourly snapper snapshots of `/persist`, and desktop warnings when a disk starts failing. Backups to a storage box, BorgBase or a disk every 6 hours, once `ephemeral backup setup` has been run.
 - OpenSnitch, Syncthing, Podman, Flatpak with Flathub, and scanning.
 - Rebuilds through [nh](https://github.com/nix-community/nh), with a summary of what changed.
@@ -40,8 +40,9 @@ New here? Start with [the first hour](docs/first-hour.md).
 - The whole disk is wiped at install. No dual boot.
 - One user per machine.
 - Suspend works; hibernation doesn't.
+- Installing needs the internet. Afterwards, a rebuild only needs it for what isn't on the machine yet, such as a new app or release; offline, `ephemeral update` rebuilds the release already pinned. Going back with `--previous` or the boot menu, and bringing files back from snapshots, work offline.
 - The disk unlocks with a passphrase, or with the TPM and a PIN once Secure Boot is on ([TPM unlock](docs/security.md#tpm-unlock)).
-- It's opinionated: Catppuccin, Ghostty and zsh by default. Changing them takes a module of your own ([appearance](docs/appearance.md)).
+- It's opinionated: its own theme, Ghostty and zsh by default. Changing them takes a module of your own ([appearance](docs/appearance.md)).
 
 ## Setup
 
@@ -96,7 +97,7 @@ It rebuilds from `/persist/etc/nixos` and switches to the result, with readable 
 }
 ```
 
-`ephemeral update` checks for a newer release before it rebuilds. If there is one, it links the changelog and asks whether to move to it, then changes the tag and updates the lock for you. After an install, `/persist/etc/nixos` belongs to root; `ephemeral update` and `ephemeral setup` both offer to make it yours, so it can be edited and kept in git.
+`ephemeral update` checks for a newer release before it rebuilds. If there is one, it links the changelog and asks whether to move to it, then changes the tag and updates the lock for you. It moves straight to the newest release, however many that skips; every release is tested moving from the one before it and from the first release of its major version. From an older major version, read the Breaking sections it shows before saying yes. Going back with `--previous` returns to the old system, but not to old data: what the newer one changed on `/persist`, such as a service's database moved to a newer format, stays changed. After an install, `/persist/etc/nixos` belongs to root; `ephemeral update` and `ephemeral setup` both offer to make it yours, so it can be edited and kept in git.
 
 To do it by hand instead, change the tag, then:
 
@@ -143,16 +144,17 @@ Each runs the command on the right, with its own options, questions and exit cod
 
 ## Documentation
 
+- [Try it in a VM](docs/vm.md)
 - [The first hour](docs/first-hour.md): what to do right after installing
 - [Features](docs/features.md): snapshots, encrypted DNS, SMB, NVIDIA, Proton Pass and the rest
 - [settings.json](docs/settings.md): every setting
-- [Servers](docs/servers.md): SSH with keys and no sleep, with a desktop or none
 - [Customizing](docs/customizing.md): your own modules, and how this repo is organized
+- [Dotfiles and appearance](docs/appearance.md): dotfiles, theme, wallpaper
+- [Servers](docs/servers.md): SSH with keys and no sleep, with a desktop or none
 - [Keeping things across reboots](docs/persistence.md)
 - [Backups](docs/backup.md): what to copy off the machine, scheduled backups, and restoring after a reinstall
-- [Dotfiles and appearance](docs/appearance.md): dotfiles, theme, wallpaper
-- [Try it in a VM](docs/vm.md)
 - [When something breaks](docs/troubleshooting.md): recovery, bug reports, what's tested
-- [Security notes](docs/security.md)
-- [Working on this repo](docs/development.md)
+- [Security notes](docs/security.md): what it protects against and what it doesn't, and what it connects to
+- [Working on this repo](docs/development.md): the checks, what blocks a release, and what's tested by hand
 - [Architecture](ARCHITECTURE.md): how it's built, and the rules every change is checked against
+- [Design](DESIGN.md): where the colours and type come from, and the rules for anything people see

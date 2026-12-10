@@ -1,7 +1,10 @@
 package style
 
 import (
+	"encoding/json"
 	"math"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -113,5 +116,46 @@ func TestLightOrDarkComesFromTheEnvironmentNotAQuery(t *testing.T) {
 		if got := dark(c.theme, c.fgbg); got != c.dark {
 			t.Errorf("EPHEMERAL_THEME=%q COLORFGBG=%q: dark %v, want %v", c.theme, c.fgbg, got, c.dark)
 		}
+	}
+}
+
+// the token file the desktop's theme and the installer are built from; the build passes its path
+func TestTheColoursAreTheTokenFiles(t *testing.T) {
+	path := os.Getenv("EPHEMERAL_TOKENS")
+	if path == "" {
+		t.Skip("EPHEMERAL_TOKENS isn't set; the package build sets it")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tokens struct {
+		Terminal map[string]struct{ Dark, Light, ANSI256, ANSI16 string }
+		Gradient []string
+	}
+	if err := json.Unmarshal(raw, &tokens); err != nil {
+		t.Fatal(err)
+	}
+	ours := map[string]lipgloss.CompleteAdaptiveColor{
+		"muted": Muted, "faint": Faint, "line": Line, "surfaceSelected": SurfaceSelected,
+		"brandPrimary": BrandPrimary, "brandSecondary": BrandSecondary, "brandHighlight": BrandHighlight,
+		"success": Success, "warning": Warning, "critical": Critical,
+	}
+	if len(tokens.Terminal) != len(ours) {
+		t.Errorf("the token file has %d terminal colours and style.go %d", len(tokens.Terminal), len(ours))
+	}
+	for name, want := range tokens.Terminal {
+		got, ok := ours[name]
+		if !ok {
+			t.Errorf("%s is in the token file but not in style.go", name)
+			continue
+		}
+		if got.Dark.TrueColor != want.Dark || got.Light.TrueColor != want.Light ||
+			got.Dark.ANSI256 != want.ANSI256 || got.Dark.ANSI != want.ANSI16 {
+			t.Errorf("%s: style.go has %v, the token file %+v", name, got, want)
+		}
+	}
+	if !slices.Equal(gradient, tokens.Gradient) {
+		t.Errorf("gradient: style.go has %v, the token file %v", gradient, tokens.Gradient)
 	}
 }

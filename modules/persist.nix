@@ -159,6 +159,9 @@
             {
               file = "/var/lib/systemd/random-seed";
               how = "symlink";
+              # what systemd writes it with; preservation doesn't set a linked file's mode, so this
+              # is only so kept.json and the explorer say what's there instead of the default 0644
+              mode = "0600";
               inInitrd = true;
               configureParent = true;
             }

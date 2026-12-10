@@ -6,7 +6,8 @@
 4. **Allow what you use.** OpenSnitch, if you kept it on, asks the first time a program connects out. If something can't connect later, check its rules.
 5. **Using the Proton Pass SSH agent?** Run `pass-cli login`, then log out and back in.
 6. **Back up the LUKS header** to a USB stick, once: `ephemeral backup header /run/media/$USER/STICK/luks-header.img`, with the stick's name in place of `STICK`. Without it, a damaged header loses the whole disk.
-7. **Keep the config in git:**
+7. **Save what a reinstall needs**, to the same stick or anywhere off this disk: `ephemeral backup save /run/media/$USER/STICK`. It keeps your settings, Wi-Fi and SMB passwords, and the machine's keys, encrypted with a passphrase you pick. Your files need [backups](backup.md) of their own.
+8. **Keep the config in git.** After the install the folder belongs to root, so run `ephemeral update` once first and say yes when it offers to make it yours. Then:
 
    ```bash
    cd /persist/etc/nixos && git init && git add -A && git commit -m "my machine"
@@ -21,4 +22,4 @@
 - `passwd` doesn't stick. Change your password with `ephemeral password`.
 - A rebuild broke something? `ephemeral update --previous` goes back. See [When something breaks](troubleshooting.md).
 - Check a change builds with `ephemeral update --check` before switching to it, or try it in a VM first with `nix run path:/persist/etc/nixos#vm`.
-- `ephemeral-help` lists every command.
+- `ephemeral` on its own lists every command, and `ephemeral tui` opens them as a menu.
