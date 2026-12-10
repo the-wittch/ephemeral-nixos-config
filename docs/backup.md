@@ -77,7 +77,16 @@ borgmatic keeps the last 24 runs, then one a day for a week, one a week for a mo
 
 ## After a reinstall
 
-1. Install with the same username.
-2. Restore your home folder from the backup. For scheduled backups, restore the file from `ephemeral backup save` first, which has their passphrase and key, then rebuild and `borgmatic extract` as above.
-3. Put your config back: clone your private repo into `/persist/etc/nixos`, then restore the file from `ephemeral backup save` as it says (`nix run nixpkgs#age -- -d <file> | sudo tar -C / -xf -`). If the hardware changed, keep the `hardware-configuration.nix` the installer just wrote: copy it aside first and back after.
-4. Rebuild with `ephemeral update`.
+Everything below comes from off the old disk: the stick with the file from `ephemeral backup save` and its passphrase, wherever your files were backed up, and your private repo. The order matters: your SSH key for the repo is in your home folder, which comes back in step 4.
+
+1. Install with the same username, so your home folder's paths match.
+2. Restore the file from `ephemeral backup save` over the new install. It puts back `settings.json`, `apps.json`, `backup.json` and the secrets:
+
+   ```bash
+   sudo -v && nix run nixpkgs#age -- -d <file> | sudo tar -C / -xf -
+   ```
+
+   If the hardware changed, keep the `hardware-configuration.nix` the installer just wrote: copy it out of `/persist/etc/nixos` first and back after.
+3. Rebuild with `ephemeral update`. Your settings, apps and scheduled backups are back, with the backups' passphrase and key.
+4. Restore your home folder: `sudo borgmatic extract` as above for scheduled backups, or Vorta or Pika Backup for theirs. That brings back `~/.ssh` too.
+5. Put your own modules back from your private repo: move the installer's `/persist/etc/nixos` aside, clone the repo in its place, copy in the files from step 2 that git leaves out, and run `ephemeral update` again.

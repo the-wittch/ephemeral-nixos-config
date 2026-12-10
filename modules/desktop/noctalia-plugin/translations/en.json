@@ -20,7 +20,11 @@
     "explain": "Everything outside your home folder starts fresh at each boot, apart from what's kept. These open in a terminal.",
     "update": "Update",
     "doctor": "Check this machine",
-    "list": "Systems you can go back to"
+    "list": "Systems you can go back to",
+    "backup": "Scheduled backup",
+    "backup_none": "not set up",
+    "backup_never": "none finished yet",
+    "backup_failed": "the last run ended in {result}"
   },
   "kept": {
     "explain": "Your home folder is kept as a whole. Outside it, these survive a reboot, grouped by the part of the config that keeps them.",
@@ -32,9 +36,22 @@
     "explain": "Written outside your home folder since the boot at {since}. The next reboot removes these, unless the config keeps them.",
     "incomplete": "Folders only root can read weren't looked in. Look everywhere to see those too.",
     "none": "Nothing yet.",
-    "more": "and {count} more; Look everywhere lists them all.",
     "refresh": "Look again",
-    "everywhere": "Look everywhere"
+    "everywhere": "Look everywhere",
+    "keep": "Keep…",
+    "keep_close": "Close",
+    "keep_this": "This one",
+    "keep_folder": "Its folder, {folder}",
+    "keep_reading": "Reading its owner and mode…",
+    "keep_explain_dir": "To keep it, add this to the directories in /persist/etc/nixos/modules/keep.nix and run ephemeral update. What it holds now is copied to /persist at the next boot. Keeping things across reboots, in the docs, has the whole file.",
+    "keep_explain_file": "To keep it, add this to the files in /persist/etc/nixos/modules/keep.nix and run ephemeral update. What it holds now is copied to /persist at the next boot. Keeping things across reboots, in the docs, has the whole file.",
+    "keep_copy": "Copy",
+    "folder": "{folder}  ·  {count}",
+    "more_shown": "Only the first {count} are shown; Look everywhere lists them all.",
+    "rebuilt_hidden": "{count} more are caches, crash dumps and other files the system makes again, so not worth keeping.",
+    "rebuilt_shown": "{count} of these are caches, crash dumps and other files the system makes again.",
+    "rebuilt_show": "Show them",
+    "rebuilt_hide": "Hide them"
   },
   "apps": {
     "loading": "Reading the app list…",
@@ -45,7 +62,14 @@
     "tag_leaving": "goes with the next rebuild",
     "tag_available": "not installed",
     "tag_flathub": "from Flathub",
-    "tag_unfree": "unfree"
+    "tag_unfree": "unfree",
+    "add": "Add",
+    "remove": "Remove",
+    "add_anyway": "Add anyway",
+    "cancel": "Cancel",
+    "pending": "{count} to install or remove. Apply rebuilds the system in a terminal.",
+    "apply": "Apply",
+    "failed": "Couldn't change the picks: {error}"
   },
   "error": {
     "prefix": "Couldn't read it: {error}",
@@ -53,5 +77,29 @@
   },
   "terminal": {
     "close": "Press Enter to close."
+  },
+  "launcher": {
+    "hint": "Type part of an app's name",
+    "loading": "Reading the app list…",
+    "none": "No app matches that",
+    "installed": "Installed. Enter removes it at the next Apply",
+    "leaving": "Goes at the next Apply. Enter keeps it",
+    "pending": "Comes at the next Apply. Enter takes it back off",
+    "available": "Enter adds it at the next Apply",
+    "warned": "Enter shows its warning in a terminal first",
+    "added": "{app} is in your picks",
+    "removed": "{app} is out of your picks",
+    "apply_hint": "Apply from the Ephemeral panel, or run ephemeral apps apply.",
+    "failed": "Couldn't change the picks"
+  },
+  "snapshots": {
+    "title": "Snapshots",
+    "explain": "Your home folder and everything kept are snapshotted every hour, back to four weeks: 24 hourly, 7 daily and 4 weekly. Type a file or folder to bring it back as it was; the terminal lists the snapshots that have it.",
+    "placeholder": "~/Documents/notes.txt",
+    "restore": "Bring back…",
+    "last": "Last snapshot at {when}; {count} kept.",
+    "first": "The first snapshot comes within the hour.",
+    "stale": "No snapshot since {when}, though they should be hourly. Check this machine says why.",
+    "none": "No snapshot has been taken, though they should be hourly. Check this machine says why."
   }
 }

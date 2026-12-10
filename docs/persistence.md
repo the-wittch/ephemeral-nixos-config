@@ -102,7 +102,7 @@ None of these change anything. Adding a path to what's kept is up to you, as bel
 
 A field that can't be known is null, never left out. File contents are never read, and the host name isn't in it.
 
-`ephemeral-doctor lost --json` lists the files written on `/` since boot that aren't kept, outside `/tmp`: `version` (1), `since` (the boot time), `complete` (false without sudo, when folders only root can read were skipped) and `paths`. It walks the whole root file system, so it takes a few seconds.
+`ephemeral doctor lost --json` lists the files written on `/` since boot that aren't kept, outside `/tmp`: `version` (1), `since` (the boot time), `complete` (false without sudo, when folders only root can read were skipped) and `paths`. It walks the whole root file system, so it takes a few seconds.
 
 ### What it can't tell
 
@@ -139,7 +139,9 @@ To keep more, save this as `/persist/etc/nixos/modules/keep.nix`, with your own 
 }
 ```
 
-They're kept from the next reboot. Whatever was in them before isn't copied over, so copy it to `/persist` first if you need it; `/persist/var/lib/postgresql` for the example above.
+They're kept from the next reboot, with what's in them then: at that boot, before the old `/` is wiped, what was written to a newly kept path is copied to `/persist`. It's only copied where `/persist` has nothing there yet, or an empty folder or file as the rebuild leaves it, so nothing already kept is ever overwritten. `journalctl -b -u rollback` lists what was copied, and anything that couldn't be. It doesn't need a clean shutdown: after a crash or a power cut, the old `/` is still there at the next boot. Paths in `/home` aren't looked at, since the home folders are kept from the install on.
+
+On the full system with niri or Umbriel, the Wiped tab of the [Ephemeral panel](appearance.md#niri-and-umbriel) has **Keep…** on each path it lists. It shows the entry for that path or its folder, with the owner and mode it has now, ready to copy into `keep.nix`.
 
 A kept folder gets the owner and mode given here at every boot, root and `0755` unless you say otherwise, so give them for a folder a service owns, as above. `ls -ld` on the folder shows what they are now, and `sudo ephemeral persistence audit` suggests the entry for a service's folder with them filled in. The options are [preservation's](https://nix-community.github.io/preservation/configuration-options.html).
 

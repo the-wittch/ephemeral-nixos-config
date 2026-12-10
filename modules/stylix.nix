@@ -24,40 +24,48 @@ in
         polarity = "dark";
         # the boot splash is our own, in modules/splash
         targets.plymouth.enable = false;
-        # inline, so evaluating doesn't need base16-schemes built
-        base16Scheme = {
-          system = "base16";
-          name = "Catppuccin Mocha";
-          author = "https://github.com/catppuccin/catppuccin";
-          variant = "dark";
-          palette = {
-            base00 = "#1e1e2e";
-            base01 = "#313244";
-            base02 = "#45475a";
-            base03 = "#6c7086";
-            base04 = "#a6adc8";
-            base05 = "#cdd6f4";
-            base06 = "#f5e0dc";
-            base07 = "#b4befe";
-            base08 = "#f38ba8";
-            base09 = "#fab387";
-            base0A = "#f9e2af";
-            base0B = "#a6e3a1";
-            base0C = "#94e2d5";
-            base0D = "#89b4fa";
-            base0E = "#cba6f7";
-            base0F = "#f2cdcd";
+        # The site's palette, from modules/branding/tokens.json. The accent goes in base0D, the
+        # slot Stylix's targets take their accent from (GTK, Noctalia, the login screen), so the
+        # desktop's accent is the site's lavender; a terminal's "blue" is that lavender too.
+        base16Scheme =
+          let
+            t = lib.importJSON ./branding/tokens.json;
+            c = name: (t.terminal.${name} or t.surfaces.${name}).dark;
+          in
+          {
+            system = "base16";
+            name = "Ephemeral";
+            author = "Ephemeral Nix, from https://ephemeral-nix.sh";
+            variant = "dark";
+            palette = {
+              base00 = c "background";
+              base01 = c "surface";
+              base02 = c "surfaceSelected";
+              base03 = c "faint";
+              base04 = c "muted";
+              base05 = c "text";
+              base06 = c "textStrong";
+              base07 = c "textStrong";
+              base08 = c "critical";
+              base09 = c "pink";
+              base0A = c "warning";
+              base0B = c "success";
+              base0C = c "brandSecondary";
+              base0D = c "brandPrimary";
+              base0E = c "brandHighlight";
+              base0F = c "line";
+            };
           };
-        };
         image = "${config.ephemeral.wallpaper}/share/backgrounds/ephemeral/wallpaper.png";
 
         # would rebuild gnome-shell and others from source
         overlays.enable = false;
 
         fonts = {
+          # the site's faces; Noto, below, still covers the scripts and symbols Plex lacks
           sansSerif = {
-            package = pkgs.noto-fonts;
-            name = "Noto Sans";
+            package = pkgs.ibm-plex.override { families = [ "sans" ]; };
+            name = (lib.importJSON ./branding/tokens.json).fonts.sans;
           };
           serif = {
             package = pkgs.noto-fonts;
@@ -65,7 +73,7 @@ in
           };
           monospace = {
             package = pkgs.jetbrains-mono;
-            name = "JetBrains Mono";
+            name = (lib.importJSON ./branding/tokens.json).fonts.mono;
           };
           emoji = {
             package = pkgs.noto-fonts-color-emoji;

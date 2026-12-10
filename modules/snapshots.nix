@@ -42,6 +42,50 @@
         '';
       };
 
+      # The snapshots are root's alone, but when they were taken isn't secret: this writes how many
+      # there are and when the newest is from, for the Ephemeral panel, which warns when they've
+      # stopped. The boot time is there so a machine just switched on, whose newest snapshot is
+      # from before, isn't taken for one whose snapper broke.
+      # On a timer of its own: snapper-timeline returns before the snapshot exists, so running after
+      # it would miss the newest one.
+      systemd.timers.snapshot-dates = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnBootSec = "2min";
+          OnUnitActiveSec = "15min";
+        };
+      };
+      systemd.services.snapshot-dates = {
+        description = "Write when the /persist snapshots were taken, for the desktop";
+        after = [ "snapper-persist-setup.service" ];
+        path = [ pkgs.gnused ];
+        serviceConfig = config.ephemeral.sandbox // {
+          Type = "oneshot";
+          RuntimeDirectory = "ephemeral-snapshots";
+          RuntimeDirectoryMode = "0755";
+          RuntimeDirectoryPreserve = true;
+          UMask = "0022";
+        };
+        script = ''
+          count=0 last=0
+          for info in /persist/.snapshots/[0-9]*/info.xml; do
+            [[ -e $info ]] || continue
+            count=$((count + 1))
+            # snapper writes the date in UTC
+            taken=$(sed -n 's:.*<date>\(.*\)</date>.*:\1:p' "$info")
+            [[ -n $taken ]] || continue
+            when=$(date -u -d "$taken" +%s 2>/dev/null) || continue
+            if ((when > last)); then
+              last=$when
+            fi
+          done
+          booted=$(sed -n 's/^btime //p' /proc/stat)
+          printf '{"version":1,"count":%d,"last":%d,"booted":%d}\n' "$count" "$last" "$booted" \
+            >/run/ephemeral-snapshots/snapshots.json.new
+          mv /run/ephemeral-snapshots/snapshots.json.new /run/ephemeral-snapshots/snapshots.json
+        '';
+      };
+
       systemd.services.snapper-timeline = {
         requires = [ "snapper-persist-setup.service" ];
         after = [ "snapper-persist-setup.service" ];

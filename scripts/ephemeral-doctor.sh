@@ -40,7 +40,8 @@ lost() {
   local root=${EPHEMERAL_ROOT:-}
   [[ $EUID -eq 0 || ${1:-} == quiet ]] || echo "Run it with sudo to see files only root can read." >&2
   # kept files are mounted onto / one by one, so -xdev doesn't leave them out by itself
-  find "$root/" -xdev -type f -newermt "@$(boot_time)" -not -path "$root/tmp/*" 2>/dev/null |
+  # /.root-reset is the reset's own marker, written at every boot
+  find "$root/" -xdev -type f -newermt "@$(boot_time)" -not -path "$root/tmp/*" -not -path "$root/.root-reset" 2>/dev/null |
     awk -v root="$root" -v list="$(cat "$root/etc/ephemeral/kept" 2>/dev/null)" '
       BEGIN { n = split(list, kept, "\n") }
       { p = substr($0, length(root) + 1)

@@ -125,7 +125,7 @@
     {
       imports = [ inputs.plasma-manager.homeModules.plasma-manager ];
 
-      # its look-and-feel is reapplied on every rebuild and would put Catppuccin back over the wallpaper colors
+      # its look-and-feel is reapplied on every rebuild and would put the Stylix palette back over the wallpaper colors
       stylix.targets.kde.enable = false;
 
       home.packages = [

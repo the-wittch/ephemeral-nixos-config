@@ -840,15 +840,16 @@ if ((code == 2)) && grep -q steam "$work/af/apps.json"; then
   pass "apps remove has no --yes"
 else fail "apps remove --yes exited $code"; fi
 
-# lost --json: a file written in /etc since boot, one in a kept folder, and one in /tmp
+# lost --json: a file written in /etc since boot, one in a kept folder, one in /tmp, and the reset marker
 rm -rf "$work/lroot" && mkdir -p "$work/lroot/etc/ephemeral" "$work/lroot/var/lib/kept" "$work/lroot/tmp"
 printf '/etc/ephemeral/\n/var/lib/kept/\n' >"$work/lroot/etc/ephemeral/kept"
 : >"$work/lroot/etc/new.conf"
 : >"$work/lroot/var/lib/kept/db"
 : >"$work/lroot/tmp/scratch"
+: >"$work/lroot/.root-reset"
 if EPHEMERAL_ROOT=$work/lroot bash "$doctor" lost --json >"$work/out" 2>&1 &&
   jq -e '.version == 1 and .paths == ["/etc/new.conf"] and (.complete | type == "boolean") and (.since | length > 0)' "$work/out" >/dev/null; then
-  pass "doctor lost --json: what's written outside the kept folders and /tmp since boot"
+  pass "doctor lost --json: what's written outside the kept folders and /tmp since boot, without the reset marker"
 else fail "doctor lost --json: $(head -c 300 "$work/out")"; fi
 
 fake findmnt 'case "$2 $FAKE_FSTYPE" in FSTYPE*) echo "$FAKE_FSTYPE" ;; SOURCE*) echo "$FAKE_SOURCE" ;; esac'
@@ -901,6 +902,21 @@ for name in ephemeral-update ephemeral-doctor ephemeral-setup ephemeral-apps eph
     pass "$name refuses an unknown option with exit 2, and runs nothing"
   else fail "$name with an unknown option exited $code"; fi
 done
+
+# the report lists only the settings that help with a bug; keys and DNS servers as a count
+mkdir -p "$work/rflake"
+cat >"$work/rflake/settings.json" <<'EOF'
+{"username": "someone", "hostname": "somewhere", "desktop": "niri", "server": true,
+ "sshKeys": ["ssh-ed25519 AAAAC3Nza someone@laptop", "ssh-ed25519 AAAAC3Nzb other"],
+ "customDns": ["9.9.9.9#dns.quad9.net"], "passSshVault": "Private vault", "timeZone": "Europe/Oslo",
+ "newSettingNobodyListed": "secret-ish"}
+EOF
+FLAKE_DIR=$work/rflake bash "$(tool ephemeral-report)" >"$work/out" 2>&1 </dev/null || true
+if grep -qx '  - desktop: niri' "$work/out" && grep -qx '  - sshKeys: 2 given' "$work/out" &&
+  grep -qx '  - customDns: 1 given' "$work/out" &&
+  ! grep -qE 'someone|somewhere|AAAAC3|quad9|Private vault|Oslo|secret-ish' "$work/out"; then
+  pass "report: only the listed settings, with SSH keys and DNS servers as counts"
+else fail "report settings: $(grep -A12 -- '- settings' "$work/out")"; fi
 mkdir -p "$work/stick"
 for name in ephemeral-setup ephemeral-apps ephemeral-passwd controld-setup smb-setup ephemeral-backup ephemeral-restore backup-setup; do
   args=()

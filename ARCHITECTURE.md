@@ -29,13 +29,14 @@ Every fact the two repos share has one owner. The other side reads it from a rel
 | the menus: each value a desktop, driver, profile or DNS setting can have, in order, with its name and line | `modules/settings/_choices.nix`, which `_rules.nix` takes the allowed values from | `ephemeral-setup`, through the prelude; the installer's screens and plain prompts, through `settings-contract` |
 | what `settings-from-pass` copies from Proton Pass | `modules/settings/_pass-keys.nix` | the settings loader, which takes nothing else from that file, and `settings-from-pass`, through the prelude |
 | the wallpaper and the snowflake logo | `assets/wallpaper.svg` and `modules/branding/_logo.sh` | the desktops, the splash, fastfetch, and the installer, through the `wallpaper` and `welcome-logo` packages |
+| the colours and typefaces | `modules/branding/tokens.json`, from the website ([DESIGN.md](DESIGN.md)) | Stylix's scheme and fonts, the `gum` menus through the prelude, `scripts/ephemeral/internal/style` (tested against it), and the installer's screens and console, through the `design-tokens` package |
 | the app catalog: ids, labels, categories, defaults, desktops | `ephemeral.apps`, one file per category in `modules/apps/` | `ephemeral-apps`, `host-builder.nix`, and the installer, through the `app-catalog` package |
 | the disk layout | `modules/_disko-layout.nix` | disko when installing, the rebuild, and the disk test |
 | what's kept across reboots | the feature that needs it, in `preservation.preserveAt."/persist"` | preservation; `ephemeral-doctor`, through `/etc/ephemeral/kept.json`, which `persist.nix` builds from it with the module that declares each path; and the boot test, which reads the same list |
 | the version | the newest heading in `CHANGELOG.md` | `modules/release.nix`, `ephemeral-update --list`, and the release scripts |
 | the installer's screens, their wording apart from the menus, disk checks and install steps | the installer | nothing here |
 
-`settings-contract`, `settings`, `wallpaper` and `welcome-logo` are a public interface, like the aspect names: renaming or removing what they hold is a breaking change for the installer.
+`settings-contract`, `settings`, `wallpaper`, `welcome-logo` and `design-tokens` are a public interface, like the aspect names: renaming or removing what they hold is a breaking change for the installer.
 
 Where things go:
 
@@ -69,7 +70,8 @@ Where things go:
 1. **`/` is reset to the empty, read-only `root-blank` at every boot**, in the initrd, before `/` is mounted.
 2. **A failed reset doesn't stop the boot, but it's never silent.** `root-reset-check` fails, and `ephemeral-doctor` says so and how to fix it.
 3. **Everything that has to survive a reboot is listed in `preservation.preserveAt."/persist"`**, by the feature that needs it, with its owner and mode when they aren't root and 0755, since preservation sets them at every boot. The boot test reads that list and checks each entry survives.
-4. **`/persist` is never reset or reformatted**, except by a reinstall the user has confirmed.
+4. **A newly kept path keeps what was in it.** Before deleting the old root, the reset copies each kept path that's still empty on `/persist` from it, and never into a place that has something in it. A failed copy is reported and doesn't stop the reset. The boot test checks the copy, its owner and mode, and that a place with something in it is left alone.
+5. **`/persist` is never reset or reformatted**, except by a reinstall the user has confirmed.
 
 ## Disk and encryption
 

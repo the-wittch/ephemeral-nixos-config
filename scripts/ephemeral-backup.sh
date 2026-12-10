@@ -59,5 +59,6 @@ mv -f "$partial" "$out"
 echo
 echo "Wrote $out ($(du -h "$out" | cut -f1))."
 echo "To restore after a reinstall:"
-echo "  nix run nixpkgs#age -- -d $(basename "$out") | sudo tar -C / -xf -"
-echo "  ephemeral-update"
+# sudo asks first, so its prompt and age's don't share the terminal at once
+echo "  sudo -v && nix run nixpkgs#age -- -d $(basename "$out") | sudo tar -C / -xf -"
+echo "  ephemeral update"

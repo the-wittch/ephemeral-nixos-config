@@ -55,6 +55,20 @@ in
                 driveConfig.deviceExtraOpts.serial = "usb";
               }
             ];
+
+            # for the copy of newly kept paths at boot; "root is wiped, /persist is kept" uses them
+            preservation.preserveAt."/persist" = {
+              directories = [
+                {
+                  directory = "/var/lib/carry-test";
+                  user = "alice";
+                  group = "users";
+                  mode = "0750";
+                }
+                "/var/lib/carry-taken"
+              ];
+              files = [ "/var/lib/carry-test.conf" ];
+            };
           };
 
         testScript =
@@ -231,8 +245,8 @@ in
                 ).strip()
                 assert gdm == uri, f"GDM wallpaper is {gdm!r}"
 
-            with subtest("stylix: catppuccin mocha for gtk and the cursor; the boot splash is our own"):
-                machine.succeed("grep -qi '#1e1e2e' /home/alice/.config/gtk-4.0/gtk.css")
+            with subtest("stylix: the site's palette for gtk, catppuccin for the cursor; the boot splash is our own"):
+                machine.succeed("grep -qi '#0e0d16' /home/alice/.config/gtk-4.0/gtk.css")
                 machine.succeed("grep -qx 'Theme=ephemeral' /etc/plymouth/plymouthd.conf")
                 machine.succeed("test -d /run/current-system/sw/share/icons/catppuccin-mocha-dark-cursors")
 
@@ -261,6 +275,10 @@ in
                 assert machine.succeed("stat -c %i /persist/.snapshots").strip() == "256"
                 machine.fail("runuser -u alice -- ls /persist/.snapshots")
                 machine.succeed(f"btrfs property get -ts /persist/.snapshots/{n}/snapshot ro | grep -qx 'ro=true'")
+                # how many there are and when the newest is from, which the panel reads as alice
+                machine.succeed("systemctl start snapshot-dates.service")
+                dates = json.loads(machine.succeed("runuser -u alice -- cat /run/ephemeral-snapshots/snapshots.json"))
+                assert dates["count"] >= 1 and dates["last"] > dates["booted"] > 0, f"snapshot dates: {dates}"
 
             with subtest("luks-header-backup and ephemeral-backup refuse the same disk and memory, then a header is written"):
                 machine.succeed(
@@ -309,6 +327,19 @@ in
                 # a dot file, so services that read their folder skip it
                 for d in kept_dirs:
                     machine.succeed(f"findmnt -n {d} >/dev/null && touch {d}/.kept-across-reboot")
+                # As if they'd been kept since this boot: a rebuild leaves them empty on /persist and
+                # not yet mounted, with what was written to them still on the root. The boot copies it
+                # across before the wipe, unless /persist already has something there.
+                machine.succeed(
+                    "umount /var/lib/carry-test /var/lib/carry-test.conf /var/lib/carry-taken"
+                    " && find /persist/var/lib/carry-test -mindepth 1 -delete"
+                    " && truncate -s 0 /persist/var/lib/carry-test.conf"
+                    " && touch /var/lib/carry-test/.kept-across-reboot /var/lib/carry-taken/.kept-across-reboot"
+                    " && install -d -m 0700 -o alice -g users /var/lib/carry-test/sub"
+                    " && echo carried | install -m 0640 -o alice -g users /dev/stdin /var/lib/carry-test/sub/data"
+                    " && echo carried > /var/lib/carry-test.conf"
+                    " && echo ours > /var/lib/carry-taken/ours"
+                )
                 machine.succeed("test \"$(readlink /etc/machine-id)\" = /persist/etc/machine-id")
                 machine.succeed("findmnt -n /var/lib/systemd/credential.secret")
                 ids = {f: machine.succeed(f"sha256sum {f}").split()[0] for f in kept_files}
@@ -327,6 +358,12 @@ in
                         machine.succeed(f"test -s {f}")
                     else:
                         assert machine.succeed(f"sha256sum {f}").split()[0] == before, f"{f} changed across the reboot"
+                machine.succeed("test \"$(cat /var/lib/carry-test/sub/data)\" = carried")
+                machine.succeed("test \"$(stat -c '%U %G %a' /var/lib/carry-test/sub/data)\" = 'alice users 640'")
+                machine.succeed("test \"$(stat -c '%U %a' /var/lib/carry-test/sub)\" = 'alice 700'")
+                machine.succeed("test \"$(cat /var/lib/carry-test.conf)\" = carried")
+                machine.fail("test -e /var/lib/carry-taken/ours")
+                machine.succeed("journalctl -b -u rollback -o cat | grep -qF '/var/lib/carry-test is newly kept'")
                 got = machine.succeed("systemd-creds decrypt --name=t /persist/t.cred -").strip()
                 assert got == "boot-one-secret", f"credential from boot 1 no longer decrypts: {got!r}"
 

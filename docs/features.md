@@ -12,6 +12,8 @@ ephemeral snapshot restore ~/path/to/file
 
 It lists the snapshots that have it, with their dates, and puts back the one you pick. What's there now is moved aside first, to `<name>.before-restore-<time>`, so the restore can be undone. It works for your home folder and anything on `/persist`; for another kept path, give where it's kept, such as `/persist/var/lib/bluetooth`. `sudo snapper -c persist list` shows every snapshot.
 
+On the full system with niri or Umbriel, right-click a file or folder in the file manager and choose **Scripts → Restore from a snapshot**, or right-click a folder's empty space to restore that folder; the restore opens in a terminal. The System tab of the [Ephemeral panel](appearance.md#niri-and-umbriel) also has a box for the path, shows when the last snapshot was taken, and warns when they've stopped.
+
 Only root can read them, because old snapshots still contain old password hashes and keys. Exclude `/persist/.snapshots` from Borg or any other backup of `/persist`, or every snapshot is backed up again.
 
 ## LUKS header backup
@@ -198,9 +200,11 @@ ephemeral apps remove vlc
 ephemeral apps apply           # rebuild, so the changes are installed
 ```
 
+On niri and Umbriel, the Apps tab of the [Ephemeral panel](appearance.md#niri-and-umbriel) does the same with buttons: Add and Remove change `apps.json`, an app with a warning shows it and asks first, and Apply opens the rebuild in a terminal. In Noctalia's launcher, `/app` and part of a name finds an app, and Enter adds or removes it.
+
 `ephemeral apps list --json` prints the list for scripts: each app's `id`, `label`, `category`, `description`, `unfree`, `flatpak`, `warn`, `default`, `picked` (in `apps.json`) and `installed` (in the system that's running now).
 
-The small install ignores `apps.json` and has a fixed set instead: Firefox, VLC, 7-Zip, vim, distrobox, htop, ripgrep, dig and the WireGuard tools, with GNOME Tweaks on GNOME or Discover and Partition Manager on Plasma.
+The small install ignores `apps.json` and has a fixed set instead: Firefox, VLC, 7-Zip, vim, distrobox, htop, ripgrep, dig and the WireGuard tools, with GNOME Tweaks on GNOME or Discover and Partition Manager on Plasma. Without a desktop, Firefox and VLC are left out.
 
 Your machine flake can add its own apps to the picker. `label` and `description` can't contain commas:
 

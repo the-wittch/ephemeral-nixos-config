@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2154 # the colour_ names come from the prelude
 
 set -euo pipefail
 
@@ -33,7 +34,7 @@ fi
 
 get() { jq -r --arg k "$1" '.[$k] // empty' "$SETTINGS"; }
 
-gum style --bold --foreground 212 "Ephemeral Nix setup"
+gum style --bold --foreground "$colour_accent" "Ephemeral Nix setup"
 echo
 
 # menu_profile, menu_encryptedDns, vault_re and custom_dns_re come from modules/settings, by way

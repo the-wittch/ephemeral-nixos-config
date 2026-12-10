@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2154 # the colour_ names come from the prelude
 
 set -euo pipefail
 
@@ -63,12 +64,12 @@ list_shares() {
   local rows
   rows=$(read_list)
   if [[ -z $rows ]]; then
-    gum style --foreground 240 "No SMB shares configured yet."
+    gum style --foreground "$colour_muted" "No SMB shares configured yet."
     return
   fi
   printf '%s\n' "$rows" | while IFS='|' read -r name server share mount; do
     printf '%-12s //%s/%s → %s\n' "$name" "$server" "$share" "$mount"
-  done | gum style --border rounded --padding "0 1" --border-foreground 240
+  done | gum style --border rounded --padding "0 1" --border-foreground "$colour_line"
 }
 
 add_share() {
@@ -77,7 +78,7 @@ add_share() {
   name=$(gum input --header "Share label (creds filename)" --placeholder "files") || return 0
   [[ -z $name ]] && return 0
   if [[ ! $name =~ ^[A-Za-z0-9_-]+$ ]]; then
-    gum style --foreground 1 "Label must be alphanumeric / _ / -"
+    gum style --foreground "$colour_critical" "Label must be alphanumeric / _ / -"
     return 1
   fi
 
@@ -88,24 +89,24 @@ add_share() {
   pass=$(gum input --header "Password" --placeholder "••••••••" --password) || return 0
 
   if [[ -z $server || -z $share || -z $mount || -z $user || -z $pass ]]; then
-    gum style --foreground 1 "All fields are required."
+    gum style --foreground "$colour_critical" "All fields are required."
     return 1
   fi
   if [[ ! $server =~ ^[A-Za-z0-9._:-]+$ ]]; then
-    gum style --foreground 1 "Server must be a hostname or IP."
+    gum style --foreground "$colour_critical" "Server must be a hostname or IP."
     return 1
   fi
   if [[ ! $share =~ ^[A-Za-z0-9._\$\ -]+$ ]]; then
-    gum style --foreground 1 "Share name: letters, digits, space, . _ - \$ only."
+    gum style --foreground "$colour_critical" "Share name: letters, digits, space, . _ - \$ only."
     return 1
   fi
   if [[ ! $mount =~ ^/[A-Za-z0-9._/-]+$ || $mount == *..* ]] ||
     [[ $mount != /mnt/?* && $mount != /media/?* && $mount != "$HOME"/?* ]]; then
-    gum style --foreground 1 "Mount point must be under /mnt, /media, or $HOME."
+    gum style --foreground "$colour_critical" "Mount point must be under /mnt, /media, or $HOME."
     return 1
   fi
   if [[ $user == *$'\n'* || $pass == *$'\n'* ]]; then
-    gum style --foreground 1 "Username and password must be one line."
+    gum style --foreground "$colour_critical" "Username and password must be one line."
     return 1
   fi
 
@@ -123,14 +124,14 @@ add_share() {
   sudo chmod 600 "$LIST_FILE"
 
   write_shares_json
-  gum style --foreground 2 "Wrote $creds and $SHARES_JSON"
+  gum style --foreground "$colour_success" "Wrote $creds and $SHARES_JSON"
 }
 
 remove_share() {
   local rows choice name
   rows=$(read_list)
   [[ -z $rows ]] && {
-    gum style --foreground 240 "Nothing to remove."
+    gum style --foreground "$colour_muted" "Nothing to remove."
     return 0
   }
   choice=$(printf '%s\n' "$rows" | gum choose --header "Remove which share?") || return 0
@@ -139,12 +140,12 @@ remove_share() {
   sudo sed -i "/^${name}|/d" "$LIST_FILE"
   sudo rm -f "$CREDS_DIR/${name}.creds"
   write_shares_json
-  gum style --foreground 2 "Removed $name"
+  gum style --foreground "$colour_success" "Removed $name"
 }
 
 ensure_dirs
 
-gum style --bold --foreground 212 "SMB share setup"
+gum style --bold --foreground "$colour_accent" "SMB share setup"
 echo
 list_shares
 echo
@@ -160,7 +161,7 @@ case $action in
   "Remove share") remove_share ;;
   "Regenerate smb-shares.json")
     write_shares_json
-    gum style --foreground 2 "Regenerated $SHARES_JSON"
+    gum style --foreground "$colour_success" "Regenerated $SHARES_JSON"
     ;;
   *) exit 0 ;;
 esac

@@ -63,7 +63,9 @@ in
         ldflags = [ "-X main.manifest=${commandsJson}" ];
         vendorHash = "sha256-rp0wYd9JLN3KL3W++Sjcebsbbo7Ru8OsTi70nbiO6AI=";
         # the tests run as part of the build; these fail it on unformatted code or vet's findings
+        # style_test checks the colours against the token file the desktop and the installer use
         preCheck = ''
+          export EPHEMERAL_TOKENS=${../branding/tokens.json}
           unformatted=$(gofmt -l ./*.go)
           [[ -z $unformatted ]] || { echo "not gofmt-formatted: $unformatted"; exit 1; }
           go vet ./...

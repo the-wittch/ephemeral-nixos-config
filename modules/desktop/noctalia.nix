@@ -39,12 +39,28 @@ in
       security.pam.services.greetd.enableGnomeKeyring = true;
       # Chromium and Electron only look for the keyring on desktops they know by name, and niri and
       # Umbriel aren't among them: VS Code asks to store secrets with a key anyone can read, and
-      # Brave does it without asking. Only packages that take the flag without a rebuild from source.
+      # Brave does it without asking. Signal no longer takes commandLineArgs, and Element would be
+      # rebuilt from source with them, so those two get a wrapper around the program instead; their
+      # menu entries run it by name, so they get the wrapper too.
       nixpkgs.overlays = [
         (
           _: prev:
           lib.genAttrs [ "vscode" "brave" "brave-origin" "chromium" "obsidian" ] (
             name: prev.${name}.override { commandLineArgs = "--password-store=gnome-libsecret"; }
+          )
+          // lib.genAttrs [ "signal-desktop" "element-desktop" ] (
+            name:
+            prev.symlinkJoin {
+              name = "${name}-${prev.${name}.version}";
+              inherit (prev.${name}) version meta passthru;
+              paths = [ prev.${name} ];
+              nativeBuildInputs = [ prev.makeWrapper ];
+              postBuild = ''
+                rm $out/bin/${name}
+                makeWrapper ${prev.${name}}/bin/${name} $out/bin/${name} \
+                  --add-flags --password-store=gnome-libsecret
+              '';
+            }
           )
         )
       ];
@@ -138,8 +154,27 @@ in
         cp -r ${./noctalia-plugin} $out/ephemeral
         HOME=$TMPDIR noctalia plugins lint $out
       '';
+
+      # Luciole's Scripts menu passes the selection as arguments, or nothing from a folder's
+      # background, which then means that folder. The restore needs sudo and asks which snapshot,
+      # so it runs in a terminal, one path after another.
+      restoreScript = pkgs.writeShellScript "restore-from-a-snapshot" ''
+        if [[ ''${1-} != --in-terminal ]]; then
+          exec "''${TERMINAL:-ghostty}" -e "$0" --in-terminal "$@"
+        fi
+        shift
+        (($#)) || set -- "$PWD"
+        for path; do
+          ephemeral snapshot restore "$path"
+          echo
+        done
+        read -rp "Press Enter to close."
+      '';
     in
     {
+      # named for the menu, which shows the file name
+      xdg.dataFile."luciole/scripts/Restore from a snapshot".source = restoreScript;
+
       programs.noctalia = {
         enable = true;
         settings = {

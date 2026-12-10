@@ -3,7 +3,7 @@
 set -euo pipefail
 
 usage() {
-  echo "ephemeral-report: system details for a bug report. Leaves out user, host and vault names; read it before posting."
+  echo "ephemeral-report: system details for a bug report. Leaves out user and host names, and lists only the settings that help with a bug; read it before posting."
 }
 
 case ${1:-} in
@@ -26,7 +26,7 @@ scrub() { sed -e "s/\\<$host\\>/<host>/g" -e "s/\\<$user\\>/<user>/g"; }
 report() {
   echo "## ephemeral-report"
   echo
-  echo "User, host and vault names are left out. Read it before posting anyway."
+  echo "User and host names are left out, and only the settings that help with a bug are listed. Read it before posting anyway."
   echo
   echo "- NixOS: $(nixos-version 2>/dev/null || echo unknown)"
   echo "- kernel: $(uname -r)"
@@ -40,9 +40,17 @@ report() {
     ' "$flake/flake.lock"
   fi
   if [[ -f $settings ]]; then
+    # only what helps with a bug, by name, so a setting added later stays out until it's listed;
+    # SSH keys and DNS servers only as a count, since they can identify a person
     jq -r '
       to_entries
-      | map(select(.key | IN("username", "hostname", "passSettingsItem", "passSettingsVault", "passSshVault") | not))
+      | map(
+          if .key == "sshKeys" or .key == "customDns" then .value |= "\(length) given"
+          elif .key | IN("desktop", "profile", "nvidia", "extras", "laptop", "fingerprint",
+            "secureBoot", "tpmUnlock", "encryptedDns", "useControlD", "useTailscale", "server",
+            "useOpenSnitch", "flatpakUpdates", "usePassSettings", "usePassSshAgent", "locale",
+            "keyboardLayout", "keyboardVariant", "diskDevice", "swapSize") then .
+          else empty end)
       | map("  - \(.key): \(.value)")
       | "- settings:\n" + join("\n")
     ' "$settings"

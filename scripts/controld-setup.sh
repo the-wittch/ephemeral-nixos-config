@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2154 # the colour_ names come from the prelude
 
 set -euo pipefail
 
@@ -74,7 +75,7 @@ show_status() {
     if [[ -n $pass_flag ]]; then
       printf 'settings.from-pass.json: useControlD = %s\n' "$pass_flag"
     fi
-  } | gum style --border rounded --padding "0 1" --border-foreground 240
+  } | gum style --border rounded --padding "0 1" --border-foreground "$colour_line"
 }
 
 set_existing_flag() {
@@ -90,21 +91,21 @@ set_id() {
   id=$(printf '%s' "$id" | tr -d '[:space:]')
   [[ -z $id ]] && return 0
   if ! valid_controld_id "$id"; then
-    gum style --foreground 1 "Id must be letters, digits, _ or -"
+    gum style --foreground "$colour_critical" "Id must be letters, digits, _ or -"
     return 1
   fi
   gum confirm "Write the id and set useControlD = true?" || return 0
   write_id "$id"
   set_flag "$SETTINGS" true
   set_existing_flag "$PASS_SETTINGS" true
-  gum style --foreground 2 "Wrote $ID_FILE and enabled useControlD"
+  gum style --foreground "$colour_success" "Wrote $ID_FILE and enabled useControlD"
 }
 
 disable_controld() {
   gum confirm "Set useControlD = false? The id file stays." || return 0
   set_flag "$SETTINGS" false
   set_existing_flag "$PASS_SETTINGS" false
-  gum style --foreground 2 "useControlD = false"
+  gum style --foreground "$colour_success" "useControlD = false"
 }
 
 show_status

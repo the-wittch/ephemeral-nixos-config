@@ -14,7 +14,7 @@ Found a security problem? Report it privately, as described in [SECURITY.md](../
 - Unfree packages must be listed by name in `ephemeral.unfreePackages`.
 - On the full system, `nix-ld` lets prebuilt Linux programs run unpatched. Turn it off with `programs.nix-ld.enable = lib.mkForce false`.
 - Once `/persist/etc/nixos` is yours, which `ephemeral update` and `ephemeral setup` offer, anything running as you can change what the next rebuild installs as root. Leave it owned by root if that matters more than editing it without sudo.
-- The root services this repo adds run sandboxed by systemd, with a system call filter: Control D, Flathub, the default user picture, the check that `/` was reset, and the snapshot setup. The one that makes the credential key isn't, because it mounts that key into the running system; OpenSnitch's boot guard has all of it but a private network, since its rules go into the system's own; and systemd's own unit that saves the machine id keeps systemd's settings, with only its target changed to `/persist`. A check finds them by where they're defined, so a new one without a sandbox fails CI.
+- The root services this repo adds run sandboxed by systemd, with a system call filter: Control D, Flathub, the default user picture, the check that `/` was reset, the snapshot setup, and the list of snapshot dates for the panel. The one that makes the credential key isn't, because it mounts that key into the running system; OpenSnitch's boot guard has all of it but a private network, since its rules go into the system's own; and systemd's own unit that saves the machine id keeps systemd's settings, with only its target changed to `/persist`. A check finds them by where they're defined, so a new one without a sandbox fails CI.
 - The firewall, OpenSnitch and the sandbox do different jobs. The firewall refuses connections coming in, OpenSnitch asks about programs connecting out, and the sandbox limits what a service can touch if it's broken into.
 - On the full system, Syncthing's web page asks for a password, so an app in a sandbox that can still reach localhost, such as a Flatpak with network access, can't change what's shared. An app that can read `~/.config/syncthing` can still use the API key there.
 - The Proton Pass session is in your home folder, so anything running as you can reach it; see [SSH agent](features.md#ssh-agent).
@@ -22,6 +22,22 @@ Found a security problem? Report it privately, as described in [SECURITY.md](../
 - On niri and Umbriel, Noctalia locks the screen after 10 idle minutes and before the laptop sleeps. Plasma and GNOME use their own lock settings. Super+Alt+L locks the screen on niri, Umbriel and GNOME, where GNOME's own Super+L works too. Plasma locks with Super+L; there, Super+Alt+L switches the keyboard layout.
 - smartd's desktop warnings go over the system bus, which lets any local process show you a notification. That's fine with the single user this setup has; turn it off with `services.smartd.notifications.systembus-notify.enable = false`.
 - With `fingerprint` on, a finger also works for `sudo`. To keep sudo on the password only, set `security.pam.services.sudo.fprintAuth = false` in a module of your own.
+
+## What it connects to
+
+There's no telemetry. Out of the box, the machine talks to:
+
+- the NixOS time servers (`*.nixos.pool.ntp.org`), to keep the clock right;
+- the firmware update service (LVFS), on fwupd's own hourly timer, for the list of updates; nothing is installed without you;
+- GitHub, when `ephemeral update` or `ephemeral doctor` looks for a newer release, and GitHub and the NixOS binary cache when a rebuild fetches what it needs;
+- Flathub, only to install the apps you picked from there, and once a week to update them when `flatpakUpdates` is on;
+- on niri and Umbriel, GitHub again, where Noctalia reads its list of plugins.
+
+Each request shows your IP address to that service, as any download would. What you turn on adds its own connections: the DNS provider or Control D, Tailscale, and scheduled backups to your storage box. OpenSnitch's prompts stay on the machine, and `ephemeral report` only prints; it sends nothing.
+
+## What it trusts
+
+Everything installed comes from the release your `flake.nix` pins and the inputs its `flake.lock` fixes, built by NixOS's build farm and signed with its key, or built on your machine. A release tag can't be moved once pushed. That makes a change visible, not impossible: a compromised nixpkgs, Home Manager or other input would reach you through an update like any fix would. `ephemeral update` shows the changelog of each release before moving to it, and `--previous` goes back.
 
 ## Secure Boot
 

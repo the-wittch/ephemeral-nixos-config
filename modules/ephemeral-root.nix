@@ -1,6 +1,18 @@
 {
   flake.modules.nixos.base =
-    { config, ... }:
+    { config, lib, ... }:
+    let
+      kept = config.preservation.preserveAt."/persist";
+      # the home folders are kept from the install on, and far too big to look through here
+      outsideHome = p: p != "/home" && !lib.hasPrefix "/home/" p;
+      carryOver =
+        map (d: "carry_over d ${lib.escapeShellArg d.directory}") (
+          lib.filter (d: outsideHome d.directory) kept.directories
+        )
+        ++ map (f: "carry_over f ${lib.escapeShellArg f.file}") (
+          lib.filter (f: outsideHome f.file) kept.files
+        );
+    in
     {
       boot.initrd.systemd.services.rollback = {
         description = "Rollback Btrfs root to blank snapshot";
@@ -28,6 +40,40 @@
           fi
           btrfs subvolume snapshot /btrfs_tmp/root-blank /btrfs_tmp/root-new
           cat /proc/sys/kernel/random/boot_id > /btrfs_tmp/root-new/.root-reset
+
+          # A path kept since the last boot is still empty on /persist, as the rebuild left it, and
+          # what was written there until the reboot is in the old root. Copy it across before the
+          # old root goes, so keeping a path keeps what's in it. Only into an empty or missing
+          # place, so nothing on /persist is ever overwritten. A failed copy is reported and the
+          # boot goes on, as it would have without it.
+          carry_over() {
+            local old=/btrfs_tmp/root$2 new=/btrfs_tmp/persist$2 from to
+            if [[ $1 == d ]]; then
+              [[ -d $old && ! -L $old && -n $(ls -A "$old") ]] || return 0
+              if [[ -e $new || -L $new ]]; then
+                [[ -d $new && ! -L $new && -z $(ls -A "$new") ]] || return 0
+                from=$old/. to=$new/
+              else
+                from=$old to=$new
+              fi
+            else
+              [[ -f $old && ! -L $old && -s $old ]] || return 0
+              if [[ -e $new || -L $new ]]; then
+                [[ -f $new && ! -L $new && ! -s $new ]] || return 0
+              fi
+              from=$old to=$new
+            fi
+            if mkdir -p "$(dirname "$new")" && cp -a --reflink=auto "$from" "$to"; then
+              echo "$2 is newly kept; what was in it is now on /persist"
+            else
+              echo "$2 is newly kept, but what was in it couldn't be copied to /persist" >&2
+            fi
+          }
+          if [[ -e /btrfs_tmp/root && -d /btrfs_tmp/persist ]]; then
+            :
+            ${lib.concatMapStrings (c: "${c} || true\n") carryOver}
+          fi
+
           if [[ -e /btrfs_tmp/root ]]; then
             btrfs subvolume delete -R /btrfs_tmp/root
           fi
