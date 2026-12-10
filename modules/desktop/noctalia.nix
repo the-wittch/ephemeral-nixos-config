@@ -133,6 +133,8 @@ in
       plugin = pkgs.runCommand "noctalia-plugin-ephemeral" { nativeBuildInputs = [ pkgs.noctalia ]; } ''
         mkdir -p $out
         cp -r ${./noctalia-plugin} $out/ephemeral
+        # what came from the store is read-only
+        chmod u+w $out/ephemeral
         cp ${snowflake "bar" tokens.surfaces.text.dark} $out/ephemeral/snowflake-bar.png
         cp ${snowflake "panel" tokens.terminal.brandPrimary.dark} $out/ephemeral/snowflake-panel.png
         HOME=$TMPDIR noctalia plugins lint $out

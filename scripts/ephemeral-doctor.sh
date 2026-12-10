@@ -347,7 +347,11 @@ else
 fi
 
 failed=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{ print $1 }' | paste -sd ' ')
-user_failed=$(systemctl --user --failed --no-legend --plain 2>/dev/null | awk '{ print $1 }' | paste -sd ' ')
+# run with sudo there's no user session to ask, and systemctl --user failing would stop the script
+user_failed=
+if [[ $EUID -ne 0 ]]; then
+  user_failed=$(systemctl --user --failed --no-legend --plain 2>/dev/null | awk '{ print $1 }' | paste -sd ' ') || user_failed=
+fi
 if [[ -n $failed$user_failed ]]; then
   for unit in $failed; do bad "$unit failed" "journalctl -b -u $unit"; done
   for unit in $user_failed; do bad "$unit failed (yours)" "journalctl --user -b -u $unit"; done
