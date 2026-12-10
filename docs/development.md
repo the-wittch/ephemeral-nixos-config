@@ -56,10 +56,10 @@ On every pull request, CI runs the secret scan, the link check (`scripts/check-l
 
 When only docs changed (Markdown, `docs/`, the license, issue templates), the secret scan and the link check are all that run; `.github/changed.sh` decides, and counts a change inside a `nix` block in `docs/` as code, since `docs-examples` evaluates it. The boot tests run on manual runs, and on a pull request once you add the `boot-test` label. Release pull requests always get the label, so every release is boot-tested before it's merged:
 
-- `boot` boots the full profile three times with a wiped root and checks services, persistence, that a newly kept path keeps what was in it, snapshots and the dates the panel reads, theming and the LUKS header backup.
+- `boot` boots the full profile three times with a wiped root and checks services, persistence, snapshots and the dates the panel reads, theming and the LUKS header backup.
 - `boot-minimal` boots the first-boot system twice and checks the wipe, the login screen, that nothing failed, and that the boot splash draws its passphrase prompt.
 - `upgrade` boots a machine on the previous release (`tests/upgrade/previous.json`) and switches it to the current code. `upgrade-major` does the same from the first release of the current major version (`tests/upgrade/major.json`), since `ephemeral update` moves a machine straight to the newest release however many it skips. The weekly release moves `previous.json`; move `major.json` by hand when a new major version comes out.
-- `disk` formats a VM disk with the real layout (LUKS, btrfs, the rollback the other tests switch off), checks the wipe and what survives it, then deletes `root-blank` and brings it back with the steps `ephemeral-doctor --fix-root-reset` runs.
+- `disk` formats a VM disk with the real layout (LUKS, btrfs, the rollback the other tests switch off), checks the wipe and what survives it, that a newly kept path keeps what was in it, then deletes `root-blank` and brings it back with the steps `ephemeral-doctor --fix-root-reset` runs.
 - `secure-boot` turns `secureBoot` on after an update from the previous release, boots with Secure Boot enforced, also from the fallback path alone, and checks Limine refuses a changed kernel.
 
 Beside them:
