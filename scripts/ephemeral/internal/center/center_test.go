@@ -2,6 +2,7 @@ package center
 
 import (
 	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -22,6 +23,7 @@ var table = []commands.Command{
 
 type recorder struct {
 	ran, captured [][]string
+	paused        []bool
 }
 
 func start(t *testing.T, w, h int, installed ...string) (Model, *recorder) {
@@ -36,8 +38,9 @@ func start(t *testing.T, w, h int, installed ...string) (Model, *recorder) {
 		}
 		return "", errors.New("no")
 	}
-	run := func(argv []string, done func(error) tea.Msg) tea.Cmd {
+	run := func(argv []string, pause bool, done func(error) tea.Msg) tea.Cmd {
 		rec.ran = append(rec.ran, argv)
+		rec.paused = append(rec.paused, pause)
 		return func() tea.Msg { return done(nil) }
 	}
 	capture := func(argv []string) (string, error) {
@@ -214,5 +217,43 @@ func TestQuitIsAnEntryToo(t *testing.T) {
 	}
 	if _, ok := cmd().(tea.QuitMsg); !ok || len(rec.ran) != 0 {
 		t.Fatalf("Quit didn't quit, or ran %v", rec.ran)
+	}
+}
+
+func TestOnlyTheExplorerGoesStraightBackToTheMenu(t *testing.T) {
+	m, rec := start(t, 100, 30, all...)
+	m = press(m, "down", "down", "down", "enter") // What survives a reboot
+	m = press(m, "home", "down", "enter")         // Apps
+	if len(rec.paused) != 2 || rec.paused[0] || !rec.paused[1] {
+		t.Fatalf("paused %v for %v; only the explorer should skip the pause", rec.paused, rec.ran)
+	}
+}
+
+func TestThePauseWaitsForEnterAndKeepsTheError(t *testing.T) {
+	var out strings.Builder
+	in := strings.NewReader("\nnot read\n")
+	waitForEnter(in, &out, errors.New("exit status 1"))
+	got := ansi.Strip(out.String())
+	if !strings.Contains(got, "It stopped with an error (exit status 1). Press Enter to go back to the menu.") {
+		t.Fatalf("said %q", got)
+	}
+	out.Reset()
+	waitForEnter(strings.NewReader("\n"), &out, nil)
+	if got := ansi.Strip(out.String()); strings.Contains(got, "error") || !strings.Contains(got, "Press Enter") {
+		t.Fatalf("said %q after a clean exit", got)
+	}
+}
+
+func TestPausingPassesTheCommandsErrorOn(t *testing.T) {
+	var out strings.Builder
+	p := &pausing{cmd: exec.Command("false")}
+	p.SetStdin(strings.NewReader("\n"))
+	p.SetStdout(&out)
+	p.SetStderr(&out)
+	if err := p.Run(); err == nil {
+		t.Fatal("false's failure was lost")
+	}
+	if !strings.Contains(ansi.Strip(out.String()), "Press Enter") {
+		t.Fatalf("no prompt: %q", out.String())
 	}
 }

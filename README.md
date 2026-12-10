@@ -120,7 +120,7 @@ and update it with `nix flake update nixpkgs --flake /persist/etc/nixos`. That c
 
 ## Commands
 
-`ephemeral` reaches all of them. In a terminal, `ephemeral tui` opens a menu of what's on the machine, and `ephemeral --help` lists them:
+`ephemeral` reaches all of them. In a terminal, `ephemeral tui` opens a menu of what's on the machine, and **Ephemeral** in the app menu opens the same in a terminal window. After each command it waits for Enter, so you can read what it said. `ephemeral --help` lists them:
 
 | command | its own name | what |
 |---------|--------------|------|

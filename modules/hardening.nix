@@ -21,6 +21,9 @@
       "kernel.dmesg_restrict" = 1;
       "kernel.unprivileged_bpf_disabled" = 1;
       "net.core.bpf_jit_harden" = 2;
+      # io_uring has been one of the kernel's largest sources of privilege escalation bugs. 1 keeps
+      # it for root only; other programs get EPERM and fall back to ordinary reads and writes.
+      "kernel.io_uring_disabled" = 1;
       "kernel.yama.ptrace_scope" = 1;
       "fs.suid_dumpable" = 0;
       "fs.protected_fifos" = 2;

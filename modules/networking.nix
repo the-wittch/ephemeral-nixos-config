@@ -21,5 +21,11 @@
       networking.firewall.enable = true;
 
       services.resolved.settings.Resolve.LLMNR = "false";
+
+      # BBR keeps throughput up on lossy links such as Wi-Fi, and wants fq to pace what it sends
+      boot.kernel.sysctl = {
+        "net.core.default_qdisc" = "fq";
+        "net.ipv4.tcp_congestion_control" = "bbr";
+      };
     };
 }

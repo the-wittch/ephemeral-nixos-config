@@ -31,6 +31,15 @@
           };
         };
     };
+    scx-lavd = {
+      label = "LAVD scheduler";
+      category = "System";
+      description = "CachyOS's sched-ext CPU scheduler for laptops and games: favours what you're using; scxctl switches or stops it";
+      nixos.services.scx-loader = {
+        enable = true;
+        config.default_sched = "scx_lavd";
+      };
+    };
     bpftune = {
       label = "bpftune";
       category = "System";
