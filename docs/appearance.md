@@ -92,7 +92,7 @@ On the full system, the wallpaper's snowflake in Noctalia's bar, with a couple o
 
 ## Boot splash
 
-The screen that asks for the disk passphrase is drawn from the wallpaper: its snowflake gathers out of drifting pixels at boot, sheds a few and glitches now and then while it waits, and breaks up into pixels again once you've typed the passphrase, and at shutdown. The colours are the website's. It's the same on every desktop and both profiles, and it's built from `assets/wallpaper.svg`, so it follows a change to the wallpaper.
+The screen that asks for the disk passphrase is drawn from the wallpaper: its snowflake gathers out of drifting pixels at boot, sheds a few and glitches now and then while it waits, and breaks up into pixels again once you've typed the passphrase, and at shutdown. Each character you type shows as a small snowflake. The colours are the website's. It's the same on every desktop and both profiles, and it's built from `assets/wallpaper.svg`, so it follows a change to the wallpaper.
 
 If it ever fails to load, the boot falls back to a plain text prompt, and the passphrase works the same. To use another theme instead, see [Changing the boot splash](#changing-the-boot-splash) below.
 

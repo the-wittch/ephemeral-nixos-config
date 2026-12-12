@@ -2,6 +2,12 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 3.0.0 are on the [releases page](https://github.com/the-wittch/ephemeral-nixos-config/releases).
 
+## 6.8.1
+
+### Changed
+
+- The boot screen shows a small snowflake for each character of the disk passphrase or TPM PIN, in place of a dot.
+
 ## 6.8.0
 
 ### Added
