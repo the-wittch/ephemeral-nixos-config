@@ -167,10 +167,15 @@ in
                 assert "/second-boot" in listed and "/root-was-here" not in listed, listed
                 machine.succeed("systemctl start previous-root-cleanup.service")
                 top_level("test -e /mnt/btrfs/root-prev")
-                # it goes by the clock, so a day later is the clock set forward
-                machine.succeed("date -s '+25 hours'")
+                # a day later, as far as the cleanup can tell: it goes by the time since boot, which
+                # setting the clock doesn't change
+                machine.succeed(
+                    "mkdir -p /run/systemd/system/previous-root-cleanup.service.d"
+                    " && printf '[Service]\\nEnvironment=MAX_AGE=0\\n' > /run/systemd/system/previous-root-cleanup.service.d/test.conf"
+                    " && systemctl daemon-reload"
+                )
                 machine.succeed("systemctl start previous-root-cleanup.service")
-                machine.succeed("date -s '-25 hours'")
+                machine.succeed("rm -r /run/systemd/system/previous-root-cleanup.service.d && systemctl daemon-reload")
                 top_level("test ! -e /mnt/btrfs/root-prev")
                 machine.fail("test -e /run/ephemeral/previous-root")
                 machine.fail("ephemeral-doctor previous")

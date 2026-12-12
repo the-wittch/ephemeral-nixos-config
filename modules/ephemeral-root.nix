@@ -114,15 +114,17 @@
         };
 
         # Not sandboxed: it mounts the top of the btrfs and deletes a subvolume, which needs
-        # CAP_SYS_ADMIN. The clock rather than a monotonic timer, so time asleep counts.
+        # CAP_SYS_ADMIN. /proc/uptime counts time asleep too. The calendar timer fires again after a
+        # resume, where a monotonic one would wait for an hour awake.
         systemd.services.previous-root-cleanup = lib.mkIf (rollback.enable && keepPrevious) {
           description = "Delete the previous boot's / once it's a day old";
           unitConfig.ConditionPathExists = "/run/ephemeral/previous-root";
           path = with pkgs; [
             btrfs-progs
-            gawk
             util-linux
           ];
+          # seconds since boot; the disk test lowers it, as setting the clock doesn't age a boot
+          environment.MAX_AGE = "86400";
           serviceConfig = {
             Type = "oneshot";
             PrivateMounts = true;
@@ -131,8 +133,8 @@
             NoNewPrivileges = true;
           };
           script = ''
-            booted=$(awk '/^btime/ { print $2 }' /proc/stat)
-            (($(date +%s) - booted >= 86400)) || exit 0
+            read -r up _ </proc/uptime
+            ((''${up%.*} >= MAX_AGE)) || exit 0
             top=$(mktemp -d)
             mount -o subvolid=5 /dev/mapper/cryptroot "$top"
             if [[ -e $top/root-prev ]]; then
