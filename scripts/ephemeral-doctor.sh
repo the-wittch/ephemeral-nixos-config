@@ -7,10 +7,11 @@ header_marker=/persist/etc/ephemeral/luks-header-backup
 
 usage() {
   cat <<'USAGE'
-ephemeral-doctor [persistence | kept | lost | audit | --fix-root-reset]
+ephemeral-doctor [--json | persistence | kept | lost | audit | --fix-root-reset]
 
 With nothing: check this machine, and say how to fix whatever isn't right.
 
+  --json            the same checks, as JSON (docs/troubleshooting.md describes the fields)
   persistence       what survives a reboot and what's backed up; --help for more
   kept              the folders and files kept across reboots
   lost [--json]     files written on / since this boot, which the next reboot removes
@@ -20,14 +21,26 @@ USAGE
 }
 
 failures=0
-ok() { printf '✓ %s\n' "$1"; }
-warn() {
-  printf '! %s\n' "$1"
-  [[ -z ${2:-} ]] || printf '    %s\n' "$2"
+json=
+# with --json, each check is a line of status, message, hint and details for the end; details
+# are extra lines, such as the firmware updates waiting, set by the check just before
+findings=()
+details=()
+report() {
+  if [[ -n $json ]]; then
+    findings+=("$(jq -cn --arg s "$1" --arg m "$2" --arg h "${3:-}" '$ARGS.positional as $d |
+      {status: $s, message: $m, hint: (if $h == "" then null else $h end), details: $d}' --args "${details[@]}")")
+  else
+    printf '%s %s\n' "$(case $1 in ok) echo ✓ ;; warning) echo ! ;; *) echo ✗ ;; esac)" "$2"
+    [[ ${#details[@]} -eq 0 ]] || printf '      %s\n' "${details[@]}"
+    [[ -z ${3:-} ]] || while IFS= read -r line; do printf '    %s\n' "$line"; done <<<"$3"
+  fi
+  details=()
 }
+ok() { report ok "$1"; }
+warn() { report warning "$1" "${2:-}"; }
 bad() {
-  printf '✗ %s\n' "$1"
-  [[ -z ${2:-} ]] || printf '    %s\n' "$2"
+  report failure "$1" "${2:-}"
   failures=$((failures + 1))
 }
 
@@ -314,6 +327,12 @@ case ${1:-} in
     fix_root_reset
     exit 0
     ;;
+  --json)
+    [[ $# -eq 1 ]] || usage_error
+    json=1
+    # only the JSON goes to stdout; a check's stray output would break it
+    exec 3>&1 >/dev/null
+    ;;
   "") ;;
   *) usage_error ;;
 esac
@@ -523,13 +542,13 @@ if command -v fwupdmgr >/dev/null; then
   elif ((status == 0)); then
     pending=$(jq -r '.Devices[]? | select((.Releases // []) != []) | "\(.Name) \(.Version) → \(.Releases[0].Version)"' <<<"$updates" 2>/dev/null || true)
     if [[ -n $pending ]]; then
-      warn "firmware updates are waiting:"
-      printf '%s\n' "$pending" | sed 's/^/      /'
-      printf '    %s\n' "fwupdmgr update, with the charger in and your work saved; most install while the machine restarts"
+      hint="fwupdmgr update, with the charger in and your work saved; most install while the machine restarts"
       if [[ -e ${EPHEMERAL_ROOT:-}/etc/ephemeral/tpm-unlock ]] &&
         jq -e '[.Devices[]? | select(.Plugin == "uefi_capsule" or .Plugin == "uefi_dbx")] != []' <<<"$updates" >/dev/null 2>&1; then
-        printf '    %s\n' "after the system firmware or dbx update, the boot may ask for the passphrase instead of the PIN; then run ephemeral-setup to enroll the PIN again"
+        hint+=$'\n'"after the system firmware or dbx update, the boot may ask for the passphrase instead of the PIN; then run ephemeral-setup to enroll the PIN again"
       fi
+      mapfile -t details <<<"$pending"
+      warn "firmware updates are waiting:" "$hint"
     else
       ok "no firmware updates waiting"
     fi
@@ -540,4 +559,8 @@ if systemctl is-active --quiet opensnitchd.service 2>/dev/null; then
   ok "OpenSnitch is on: a program has to be allowed before it connects out"
 fi
 
+if [[ -n $json ]]; then
+  printf '%s\n' "${findings[@]}" |
+    jq -s --argjson root "$((EUID == 0))" '{version: 1, complete: ($root == 1), healthy: (map(select(.status == "failure")) == []), checks: .}' >&3
+fi
 exit $((failures > 0))

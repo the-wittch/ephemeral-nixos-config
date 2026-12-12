@@ -84,7 +84,7 @@ None of these change anything. Adding a path to what's kept is up to you, as bel
 
 ### For scripts
 
-`ephemeral persistence export` prints it as JSON: for the paths given after it, or without any for what the summary covers. `ephemeral persistence inspect --json` and `ephemeral persistence audit --json` print theirs the same way. The explorer reads `ephemeral persistence --children <folder>`, a folder and what's directly in it, up to 2000 entries. The fields, in version 1:
+`ephemeral persistence export` prints it as JSON: for the paths given after it, or without any for what the summary covers. `ephemeral persistence inspect --json` and `ephemeral persistence audit --json` print theirs the same way. The explorer reads `ephemeral-doctor persistence --children <folder>`, a folder and what's directly in it, up to 2000 entries. The fields, in version 1:
 
 - `version` (1, raised when a field changes meaning or goes), `generated_at`, `as_root`, and `truncated` when `--children` listed only part of a folder
 - `system`: `config_release`, `persist_root`, `reset_subvolume`

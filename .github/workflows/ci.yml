@@ -226,14 +226,14 @@ jobs:
           - group: desktops
             # name:minutes; each test's limit is about three times what it usually takes
             # niri builds Luciole from source until NixOS's cache has it, about 10 minutes,
-            # and Umbriel reuses that build
-            tests: desktop-boot-plasma:15 desktop-boot-niri:25 desktop-boot-umbriel:20
+            # and Umbriel reuses that build; both also log in, a few minutes with software rendering
+            tests: desktop-boot-plasma:15 desktop-boot-niri:35 desktop-boot-umbriel:30
           - group: unlocking
             tests: tpm-unlock:15 remote-unlock:20 remote-unlock-sealed:20 network-filter:15
           - group: upgrades and backups
             tests: upgrade-boot:10 upgrade-boot-major:10 profile-switch:15 backups:20
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

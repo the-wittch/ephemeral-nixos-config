@@ -310,6 +310,19 @@ in
         ephemeral-help = helpFor smallTools;
       };
 
+      # every `ephemeral ...` in the docs reaches a command, routed as ephemeral routes it
+      checks.doc-commands =
+        pkgs.runCommand "doc-commands"
+          {
+            nativeBuildInputs = [ pkgs.python3 ];
+            readme = ../../README.md;
+            docs = ../../docs;
+          }
+          ''
+            python3 -I ${../../scripts/check-doc-commands.py} ${commandsJson} "$readme" "$docs"/*.md
+            touch $out
+          '';
+
       packages = commands // {
         # the installer reads it to offer the same apps
         app-catalog = catalogJson;
