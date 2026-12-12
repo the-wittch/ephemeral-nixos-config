@@ -118,7 +118,11 @@
         systemd.services.previous-root-cleanup = lib.mkIf (rollback.enable && keepPrevious) {
           description = "Delete the previous boot's / once it's a day old";
           unitConfig.ConditionPathExists = "/run/ephemeral/previous-root";
-          path = [ pkgs.btrfs-progs ];
+          path = with pkgs; [
+            btrfs-progs
+            gawk
+            util-linux
+          ];
           serviceConfig = {
             Type = "oneshot";
             PrivateMounts = true;
