@@ -47,6 +47,11 @@ let
               }
               .${desktop};
           };
+          # the VM's only GPU is bochs-drm, so the renderer is llvmpipe, which wlroots refuses
+          # unless told otherwise; real machines never need this
+          systemd.user.settings.Manager.DefaultEnvironment = lib.mkIf (
+            desktop == "umbriel"
+          ) "WLR_RENDERER_ALLOW_SOFTWARE=1";
         };
 
       testScript = ''
