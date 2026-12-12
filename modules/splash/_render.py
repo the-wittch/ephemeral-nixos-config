@@ -1,4 +1,4 @@
-# _render.py <flake.png> <JetBrainsMono dir> <out>
+# _render.py <flake.png> <small snowflake.png> <JetBrainsMono dir> <out>
 # Draws the boot splash images: the snowflake breaking into drifting pixels as on the
 # wallpaper, the glitch frames, the wordmark, the background and the passphrase box.
 # Everything is drawn at 1.5x; the script scales it to the screen.
@@ -9,7 +9,7 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-src, fonts, out = sys.argv[1:4]
+src, secret, fonts, out = sys.argv[1:5]
 os.makedirs(out, exist_ok=True)
 X = 1.5
 rng = random.Random(7)
@@ -178,9 +178,8 @@ bw, bh = int(380 * X), int(50 * X)
 box = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
 ImageDraw.Draw(box).rounded_rectangle((0, 0, bw - 1, bh - 1), int(6 * X), fill=(21, 20, 31, 235), outline=(54, 51, 73, 255), width=max(1, int(X)))
 box.save(f"{out}/box.png", optimize=True)
-r = int(5 * X)
-dot = Image.new("RGBA", (2 * r + 2, 2 * r + 2), (0, 0, 0, 0))
-ImageDraw.Draw(dot).ellipse((1, 1, 2 * r, 2 * r), fill=(196, 160, 251, 255))
-dot.save(f"{out}/dot.png", optimize=True)
+# each typed character shows as the small snowflake, in place of a dot
+side = int(14 * X)
+Image.open(secret).convert("RGBA").resize((side, side), Image.Resampling.LANCZOS).save(f"{out}/dot.png", optimize=True)
 caret = Image.new("RGBA", (max(2, int(2 * X)), int(18 * X)), (196, 160, 251, 160))
 caret.save(f"{out}/caret.png")

@@ -1,8 +1,13 @@
 {
   flake.modules.nixos.base =
-    { pkgs, ... }:
+    { lib, pkgs, ... }:
     let
       wallpaper = ../../assets/wallpaper.svg;
+      # the passphrase box shows one of these for each character typed, in the box's violet
+      secret = import ../branding/_snowflake.nix {
+        inherit pkgs;
+        fill = (lib.importJSON ../branding/tokens.json).terminal.brandPrimary.dark;
+      };
       theme =
         pkgs.runCommand "ephemeral-plymouth"
           {
@@ -35,7 +40,8 @@
             fi
             rsvg-convert flake.svg -o flake.png
 
-            python3 ${./_render.py} flake.png ${pkgs.jetbrains-mono}/share/fonts/truetype "$dir"
+            rsvg-convert -w 96 -h 96 ${secret} -o secret.png
+            python3 ${./_render.py} flake.png secret.png ${pkgs.jetbrains-mono}/share/fonts/truetype "$dir"
             cat "$dir/shed.script" ${./_ephemeral.script} >"$dir/ephemeral.script"
             rm "$dir/shed.script"
 
