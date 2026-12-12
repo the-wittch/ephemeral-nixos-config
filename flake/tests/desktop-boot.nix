@@ -1,17 +1,26 @@
 # The boot test runs GNOME; these boot the other desktops far enough to show their login screen.
+# On niri and Umbriel the test also logs in, through greetd's autologin rather than typing into
+# the greeter, and checks that the shell comes up with the Ephemeral plugin loaded.
 { config, lib, ... }:
 let
   nixos = config.ephemeral.aspects.nixos;
+  noctalia = [
+    "niri"
+    "umbriel"
+  ];
   test =
     pkgs: desktop:
+    let
+      logsIn = lib.elem desktop noctalia;
+    in
     pkgs.testers.runNixOSTest {
       name = "desktop-boot-${desktop}";
-      # it usually takes a minute
-      globalTimeout = 600;
+      # it usually takes a minute, and the login a few more with software rendering
+      globalTimeout = if logsIn then 1200 else 600;
       node.pkgsReadOnly = false;
 
       nodes.machine =
-        { lib, ... }:
+        { config, lib, ... }:
         {
           imports = [
             nixos.vm
@@ -28,6 +37,16 @@ let
             inherit desktop;
           };
           boot.consoleLogLevel = lib.mkForce 7;
+          # what the greeter starts for each session, as their wayland-sessions entries say
+          services.greetd.settings.initial_session = lib.mkIf logsIn {
+            user = "alice";
+            command =
+              {
+                niri = "${config.programs.niri.package}/bin/niri-session";
+                umbriel = "${config.programs.umbriel.package}/bin/start-umbriel";
+              }
+              .${desktop};
+          };
         };
 
       testScript = ''
@@ -45,6 +64,25 @@ let
             print(f"ok: boot {boot} is clean")
 
         boot_is_clean(1)
+      ''
+      + lib.optionalString logsIn ''
+
+        with subtest("the session starts, with Noctalia and its Ephemeral plugin"):
+            uid = machine.succeed("id -u alice").strip()
+            def user(cmd):
+                return f"runuser -u alice -- env XDG_RUNTIME_DIR=/run/user/{uid} {cmd}"
+            machine.wait_until_succeeds(user("systemctl --user is-active --quiet graphical-session.target"), timeout=timedelta(seconds=300))
+            machine.wait_until_succeeds(user("systemctl --user is-active --quiet noctalia.service"), timeout=timedelta(seconds=120))
+            # Noctalia skips a plugin it can't load with a line in its log and nothing in the bar
+            machine.wait_until_succeeds(
+                "journalctl -b _SYSTEMD_USER_UNIT=noctalia.service -o cat | grep -qF \"loaded plugin 'ephemeral/ephemeral'\"",
+                timeout=timedelta(seconds=120),
+            )
+            failed = machine.succeed(user("systemctl --user --failed --no-legend --plain")).strip()
+            assert failed == "", f"failed user units after login\n{failed}"
+            machine.screenshot("session")
+      ''
+      + ''
 
         with subtest("root is wiped, /persist is kept"):
             machine.succeed("touch /root-was-here /persist/persist-was-here")

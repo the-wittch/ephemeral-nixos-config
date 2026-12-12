@@ -551,6 +551,16 @@ if grep -qF "firmware updates are waiting" "$work/out" && grep -qF "System Firmw
   grep -qF "fwupdmgr update" "$work/out" && grep -qF "enroll the PIN again" "$work/out"; then
   pass "doctor: a waiting firmware update is listed with how to install it, and what it means for the TPM PIN"
 else fail "doctor: a waiting firmware update"; fi
+status=0
+FAKE_FW='{"Devices": [{"Name": "System Firmware", "Plugin": "uefi_capsule", "Version": "2.16.0", "Releases": [{"Version": "2.19.0"}]}]}' \
+  USER=alice EPHEMERAL_ROOT=$sb FLAKE_DIR=$work/flake FAKE_OFFLINE=1 bash "$doctor" --json >"$work/out" 2>/dev/null || status=$?
+if ((status == 1)) && jq -e '.version == 1 and .healthy == false and
+  any(.checks[]; .status == "failure" and (.message | contains("Secure Boot is off"))) and
+  any(.checks[]; .status == "warning" and .details == ["System Firmware 2.16.0 → 2.19.0"] and
+    (.hint | split("\n") | length) == 2) and
+  all(.checks[]; .status == "ok" or .status == "warning" or .status == "failure")' "$work/out" >/dev/null; then
+  pass "doctor --json: only JSON on stdout, with each check's status, hint and details, and exit 1 on a failure"
+else fail "doctor --json (exit $status): $(head -c 300 "$work/out")"; fi
 doctor_sb
 if grep -qF "no firmware updates waiting" "$work/out" && ! grep -qF "firmware updates are waiting" "$work/out"; then
   pass "doctor: no firmware updates is said so"

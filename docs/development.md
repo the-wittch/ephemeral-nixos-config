@@ -65,7 +65,7 @@ When only docs changed (Markdown, `docs/`, the license, issue templates), the se
 Beside them:
 
 - `desktop-build` builds every desktop and most feature hosts, a job per desktop. The tests below run in three `more-boot-tests` jobs, grouped so each takes about as long as `boot-test`.
-- `desktop-boot-plasma`, `-niri` and `-umbriel` boot those desktops to their login screen.
+- `desktop-boot-plasma`, `-niri` and `-umbriel` boot those desktops to their login screen. On niri and Umbriel they also log in, through greetd's autologin, and check that Noctalia starts with the Ephemeral plugin loaded and no user service fails.
 - `upgrade-boot` and `upgrade-boot-major` boot the current code on the `/persist` a VM of each of those releases wrote.
 - `profile-switch` switches a running small install to the full system, as `ephemeral-setup` does, then back.
 - `network-filter` checks OpenSnitch against a second machine: what it blocks, what the guard holds back at boot and after a crash, and that a requested stop lets traffic through, even when the daemon dies on the way out.

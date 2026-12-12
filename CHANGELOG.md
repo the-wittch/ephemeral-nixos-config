@@ -2,6 +2,12 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 3.0.0 are on the [releases page](https://github.com/the-wittch/ephemeral-nixos-config/releases).
 
+## 6.9.0
+
+### Added
+
+- `ephemeral doctor --json`: the same checks for scripts, each with its status, message, hint and details. The fields are in [When something breaks](docs/troubleshooting.md).
+
 ## 6.8.1
 
 ### Changed
