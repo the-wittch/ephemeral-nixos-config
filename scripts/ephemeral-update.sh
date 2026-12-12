@@ -110,10 +110,15 @@ as_owner() {
   fi
 }
 
-# the CHANGELOG.md entries newer than $1, up to $2, for showing before moving
+# the CHANGELOG.md entries newer than $1, up to $2, for showing before moving. HISTORY.md
+# follows it, with the releases before 6.0.0, for a machine that's further behind; a release
+# without one has nothing there.
 changes_between() {
-  curl -fsS --max-time 5 "https://raw.githubusercontent.com/$repo/$2/CHANGELOG.md" 2>/dev/null |
-    awk -v stop="## ${1#v}" '/^## [0-9]/ { if ($0 == stop) exit; on = 1 } on' || true
+  local file
+  for file in CHANGELOG.md HISTORY.md; do
+    curl -fsS --max-time 5 "https://raw.githubusercontent.com/$repo/$2/$file" 2>/dev/null || true
+  done |
+    awk -v stop="## ${1#v}" '/^# / { on = 0; next } /^## [0-9]/ { if ($0 == stop) exit; on = 1 } on' || true
 }
 
 pinned=$(pinned_release "$flake")

@@ -7,20 +7,29 @@ header_marker=/persist/etc/ephemeral/luks-header-backup
 
 usage() {
   cat <<'USAGE'
-ephemeral-doctor [--json | persistence | kept | lost | audit | --fix-root-reset]
+ephemeral-doctor [--json [--offline] | persistence | kept | lost | previous | audit | --fix-root-reset]
 
 With nothing: check this machine, and say how to fix whatever isn't right.
 
-  --json            the same checks, as JSON (docs/troubleshooting.md describes the fields)
+  --json [--offline]
+                    the same checks, as JSON (docs/troubleshooting.md describes the fields);
+                    --offline doesn't look up the newest release
   persistence       what survives a reboot and what's backed up; --help for more
   kept              the folders and files kept across reboots
   lost [--json]     files written on / since this boot, which the next reboot removes
+  previous          what the previous boot wrote on /, kept until the next boot or for a day
+  previous copy PATH DEST
+                    copy PATH from the previous boot's / to DEST, which mustn't exist
   audit             the same as persistence --audit
   --fix-root-reset  make / reset at every boot again, when the check says it doesn't
 USAGE
 }
 
 failures=0
+# when the previous boot's / goes at the latest, as seconds; set by its check
+previous_until=
+# --offline: no asking GitHub for the newest release, for the panel, which runs it at every open
+offline=
 json=
 # with --json, each check is a line of status, message, hint and details for the end; details
 # are extra lines, such as the firmware updates waiting, set by the check just before
@@ -48,13 +57,15 @@ percent_used() { df --output=pcent "$1" | tail -n 1 | tr -dc 0-9; }
 
 boot_time() { awk '/^btime/ { print $2 }' /proc/stat; }
 
-# files written on / since boot that the config doesn't keep, one per line
+# files written on / since boot that the config doesn't keep, one per line. With "all", every
+# one, for the previous boot's /, which only holds what that boot wrote.
 lost() {
-  local root=${EPHEMERAL_ROOT:-}
-  [[ $EUID -eq 0 || ${1:-} == quiet ]] || echo "Run it with sudo to see files only root can read." >&2
+  local root=${EPHEMERAL_ROOT:-} since=(-newermt "@$(boot_time)")
+  [[ ${1:-} != all ]] || since=()
+  [[ $EUID -eq 0 || -n ${1:-} ]] || echo "Run it with sudo to see files only root can read." >&2
   # kept files are mounted onto / one by one, so -xdev doesn't leave them out by itself
   # /.root-reset is the reset's own marker, written at every boot
-  find "$root/" -xdev -type f -newermt "@$(boot_time)" -not -path "$root/tmp/*" -not -path "$root/.root-reset" 2>/dev/null |
+  find "$root/" -xdev -type f "${since[@]}" -not -path "$root/tmp/*" -not -path "$root/.root-reset" 2>/dev/null |
     awk -v root="$root" -v list="$(cat "$root/etc/ephemeral/kept" 2>/dev/null)" '
       BEGIN { n = split(list, kept, "\n") }
       { p = substr($0, length(root) + 1)
@@ -68,13 +79,46 @@ dbx_empty() {
   [[ ! -e $dbx ]] || (($(stat -c %s "$dbx") < 76))
 }
 
+# The previous boot's /, kept by the reset until the next boot and never more than a day.
+# Mounted read-only, and only that subvolume.
+previous() {
+  # EPHEMERAL_ROOT is for the tests, where sudo is a fake that stays the same user
+  [[ $EUID -eq 0 || -n ${EPHEMERAL_ROOT:-} ]] || exec sudo "$0" previous "$@"
+  case ${1:-} in
+    "") [[ $# -le 1 ]] || usage_error ;;
+    copy) [[ $# -eq 3 ]] || usage_error ;;
+    *) usage_error ;;
+  esac
+  local top
+  top=$(mktemp -d -t ephemeral-previous.XXXXXX)
+  if ! mount -o ro,subvol=root-prev /dev/mapper/cryptroot "$top" 2>/dev/null; then
+    rmdir "$top"
+    die "there's no previous / to look in. It goes at the next boot, or a day after this one, and not at all with ephemeral.keepPreviousRoot = false."
+  fi
+  # expanded now: top is local, and the trap runs after the function has returned
+  # shellcheck disable=SC2064
+  trap "umount $(printf %q "$top"); rmdir $(printf %q "$top")" EXIT
+  if [[ -z ${1:-} ]]; then
+    EPHEMERAL_ROOT=$top lost all
+    return
+  fi
+  local from=$2 to=$3
+  [[ $from == /* && /$from/ != */../* ]] || die "give the path as it was on /, starting with / and without .."
+  [[ -e $top$from || -L $top$from ]] || die "$from isn't in the previous /"
+  [[ ! -e $to && ! -L $to ]] || die "$to is already there; give a place that isn't"
+  cp -a --reflink=auto "$top$from" "$to"
+  echo "Copied $from to $to, with its owner and mode."
+}
+
 fix_root_reset() {
   require_tty
   [[ $EUID -eq 0 ]] || exec sudo "$0" --fix-root-reset
   local top=/mnt/ephemeral-btrfs
   mkdir -p "$top"
   mount -o subvolid=5 /dev/mapper/cryptroot "$top"
-  trap 'umount "$top"; rmdir "$top"' EXIT
+  # expanded now: top is local, and the trap runs after the function has returned
+  # shellcheck disable=SC2064
+  trap "umount $(printf %q "$top"); rmdir $(printf %q "$top")" EXIT
   if [[ -e $top/root-blank ]]; then
     echo "root-blank is there, so that isn't what stopped the reset. journalctl -b -u rollback says what did."
     exit 1
@@ -323,13 +367,19 @@ case ${1:-} in
     esac
     exit 0
     ;;
+  previous)
+    shift
+    previous "$@"
+    exit 0
+    ;;
   --fix-root-reset)
     fix_root_reset
     exit 0
     ;;
   --json)
-    [[ $# -eq 1 ]] || usage_error
+    [[ $# -eq 1 || ($# -eq 2 && $2 == --offline) ]] || usage_error
     json=1
+    [[ $# -eq 1 ]] || offline=1
     # only the JSON goes to stdout; a check's stray output would break it
     exec 3>&1 >/dev/null
     ;;
@@ -344,6 +394,10 @@ if systemctl cat root-reset-check.service >/dev/null 2>&1; then
     failed) bad "/ wasn't wiped at this boot, so files outside the kept ones stay" "sudo ephemeral-doctor --fix-root-reset" ;;
     *) warn "/ hasn't been reset since this system was installed; it starts at the next boot" ;;
   esac
+  if [[ -e /run/ephemeral/previous-root ]]; then
+    previous_until=$(($(boot_time) + 86400))
+    ok "the previous boot's / is kept until the next boot, or about $(date -d "@$previous_until" '+%a %H:%M'); sudo ephemeral doctor previous lists it"
+  fi
 fi
 
 if findmnt /persist >/dev/null 2>&1; then
@@ -394,7 +448,8 @@ fi
 
 if [[ -r $flake/flake.nix ]]; then
   pinned=$(pinned_release "$flake")
-  latest=$(latest_release)
+  latest=
+  [[ -n $offline ]] || latest=$(latest_release)
   if [[ -z $pinned ]]; then
     ok "the config pins its own release of $(release_repo)"
   elif [[ -z $latest ]]; then
@@ -561,6 +616,8 @@ fi
 
 if [[ -n $json ]]; then
   printf '%s\n' "${findings[@]}" |
-    jq -s --argjson root "$((EUID == 0))" '{version: 1, complete: ($root == 1), healthy: (map(select(.status == "failure")) == []), checks: .}' >&3
+    jq -s --argjson root "$((EUID == 0))" --arg until "${previous_until:+$(date -Is -d "@$previous_until")}" \
+      '{version: 1, complete: ($root == 1), healthy: (map(select(.status == "failure")) == []),
+        previous_root_until: (if $until == "" then null else $until end), checks: .}' >&3
 fi
 exit $((failures > 0))

@@ -2,7 +2,7 @@
 
 Start with `ephemeral doctor`, which checks the machine and prints the command that fixes each problem it finds. It exits 1 when one of them is a failure rather than a warning. Some checks, such as the TPM slot and the LUKS header backup, only run with `sudo`.
 
-`ephemeral doctor --json` runs the same checks for a script. In version 1 it prints `version`, `complete` (false without sudo), `healthy` (false when a check failed) and `checks`, each with `status` (`ok`, `warning` or `failure`), `message`, `hint` (the command or advice, or null) and `details` (extra lines, such as the firmware updates waiting). The messages are the same sentences as without `--json`, so match on `status`, not on the wording.
+`ephemeral doctor --json` runs the same checks for a script; `--json --offline` leaves out looking up the newest release, which needs the network. In version 1 it prints `version`, `complete` (false without sudo), `healthy` (false when a check failed), `previous_root_until` (when the [previous boot's `/`](persistence.md#after-a-reboot) goes at the latest, or null when there isn't one) and `checks`, each with `status` (`ok`, `warning` or `failure`), `message`, `hint` (the command or advice, or null) and `details` (extra lines, such as the firmware updates waiting). The messages are the same sentences as without `--json`, so match on `status`, not on the wording.
 
 **A rebuild broke something.** Go back to the system before it:
 
