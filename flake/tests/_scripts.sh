@@ -291,6 +291,19 @@ if grep -q 'the thing changed' "$work/out" && ! grep -q '^  - old' "$work/out" &
   pass "update shows the changelog since the pinned release, and names a new major version in the question"
 else fail "update's changelog"; fi
 
+# further behind than CHANGELOG.md goes: HISTORY.md, after it, has the rest
+flake_at v4.0.0
+fake curl '
+case $* in
+  *CHANGELOG.md*) printf "# Changelog\n\n## 6.0.0\n\n- six\n" ;;
+  *HISTORY.md*) printf "# History\n\n## 5.0.0\n\n### Breaking\n\n- five\n\n## 4.0.0\n\n- four\n" ;;
+  *) printf "{\"tag_name\": \"%s\"}\n" "$FAKE_LATEST" ;;
+esac'
+FAKE_LATEST=v6.0.0 on_tty 'n\n' bash "$update" || true
+if grep -q '^  - six' "$work/out" && grep -q '^  - five' "$work/out" && ! grep -q '^  - four' "$work/out" && ! grep -q 'History' "$work/out"; then
+  pass "update reads HISTORY.md after CHANGELOG.md, for a machine further behind"
+else fail "update's changelog with HISTORY.md: $(head -c 300 "$work/out")"; fi
+
 user=$(id -un)
 password_file() {
   mkdir -p "$ROOT/persist/passwords"
@@ -554,13 +567,22 @@ else fail "doctor: a waiting firmware update"; fi
 status=0
 FAKE_FW='{"Devices": [{"Name": "System Firmware", "Plugin": "uefi_capsule", "Version": "2.16.0", "Releases": [{"Version": "2.19.0"}]}]}' \
   USER=alice EPHEMERAL_ROOT=$sb FLAKE_DIR=$work/flake FAKE_OFFLINE=1 bash "$doctor" --json >"$work/out" 2>/dev/null || status=$?
-if ((status == 1)) && jq -e '.version == 1 and .healthy == false and
+if ((status == 1)) && jq -e '.version == 1 and .healthy == false and .previous_root_until == null and
   any(.checks[]; .status == "failure" and (.message | contains("Secure Boot is off"))) and
   any(.checks[]; .status == "warning" and .details == ["System Firmware 2.16.0 → 2.19.0"] and
     (.hint | split("\n") | length) == 2) and
   all(.checks[]; .status == "ok" or .status == "warning" or .status == "failure")' "$work/out" >/dev/null; then
   pass "doctor --json: only JSON on stdout, with each check's status, hint and details, and exit 1 on a failure"
 else fail "doctor --json (exit $status): $(head -c 300 "$work/out")"; fi
+# --offline: a newer release out there isn't looked up; the pin is said without comparing
+status=0
+FAKE_LATEST=v99.0.0 USER=alice EPHEMERAL_ROOT=$sb FLAKE_DIR=$work/flake bash "$doctor" --json --offline >"$work/out" 2>/dev/null || status=$?
+code=0
+bash "$doctor" --offline >/dev/null 2>&1 || code=$?
+if ((status <= 1)) && jq -e 'any(.checks[]; .message | contains("not compared with the newest")) and
+  all(.checks[]; .message | contains("v99.0.0") | not)' "$work/out" >/dev/null && ((code == 2)); then
+  pass "doctor --json --offline: doesn't look up the newest release, and --offline alone is refused"
+else fail "doctor --json --offline (exit $status, $code): $(head -c 300 "$work/out")"; fi
 doctor_sb
 if grep -qF "no firmware updates waiting" "$work/out" && ! grep -qF "firmware updates are waiting" "$work/out"; then
   pass "doctor: no firmware updates is said so"
@@ -893,6 +915,39 @@ if EPHEMERAL_ROOT=$work/lroot bash "$doctor" lost --json >"$work/out" 2>&1 &&
   jq -e '.version == 1 and .paths == ["/etc/new.conf"] and (.complete | type == "boolean") and (.since | length > 0)' "$work/out" >/dev/null; then
   pass "doctor lost --json: what's written outside the kept folders and /tmp since boot, without the reset marker"
 else fail "doctor lost --json: $(head -c 300 "$work/out")"; fi
+
+# previous: the reset's kept root, mounted by a fake mount that copies $FAKE_PREV in; only what that
+# boot wrote outside the kept folders is listed, and copy won't overwrite or leave the root
+rm -rf "$work/prev" && mkdir -p "$work/prev/etc/ephemeral" "$work/prev/var/lib/kept" "$work/prev/var/lib/app"
+printf '/etc/ephemeral/\n/var/lib/kept/\n' >"$work/prev/etc/ephemeral/kept"
+echo lost-state >"$work/prev/var/lib/app/state"
+: >"$work/prev/var/lib/kept/db"
+: >"$work/prev/.root-reset"
+touch -d '2001-01-01' "$work/prev/var/lib/app/state"
+fake mount '[[ "$1 $2 $3" == "-o ro,subvol=root-prev /dev/mapper/cryptroot" && -n ${FAKE_PREV:-} ]] || exit 32; cp -a "$FAKE_PREV/." "$4"'
+fake umount 'find "$1" -mindepth 1 -delete'
+cp "$doctor" "$work/doctor-x" && chmod +x "$work/doctor-x"
+if EPHEMERAL_ROOT=$work/unused FAKE_PREV=$work/prev "$work/doctor-x" previous >"$work/out" 2>&1 && [[ $(<"$work/out") == /var/lib/app/state ]]; then
+  pass "doctor previous: lists every file the previous boot wrote outside the kept folders, however old"
+else fail "doctor previous: $(head -c 300 "$work/out")"; fi
+rm -f "$work/got"
+if EPHEMERAL_ROOT=$work/unused FAKE_PREV=$work/prev "$work/doctor-x" previous copy /var/lib/app/state "$work/got" >"$work/out" 2>&1 &&
+  [[ $(<"$work/got") == lost-state ]]; then
+  pass "doctor previous copy: copies a file out of the previous /"
+else fail "doctor previous copy: $(head -c 300 "$work/out")"; fi
+code=0
+EPHEMERAL_ROOT=$work/unused FAKE_PREV=$work/prev "$work/doctor-x" previous copy /var/lib/app/state "$work/got" >"$work/out" 2>&1 || code=$?
+code2=0
+EPHEMERAL_ROOT=$work/unused FAKE_PREV=$work/prev "$work/doctor-x" previous copy /var/lib/../../../etc/passwd "$work/got2" >"$work/out2" 2>&1 || code2=$?
+code3=0
+EPHEMERAL_ROOT=$work/unused "$work/doctor-x" previous >"$work/out3" 2>&1 || code3=$?
+code4=0
+EPHEMERAL_ROOT=$work/unused "$work/doctor-x" previous copy /x >"$work/out4" 2>&1 || code4=$?
+if ((code == 1)) && grep -q "already there" "$work/out" && ((code2 == 1)) && [[ ! -e $work/got2 ]] &&
+  ((code3 == 1)) && grep -q "no previous /" "$work/out3" && ((code4 == 2)); then
+  pass "doctor previous: won't overwrite, won't leave the previous /, says when there's none, and wants both paths"
+else fail "doctor previous refusals: $code $code2 $code3 $code4 $(head -c 200 "$work/out3")"; fi
+rm "$fakes/mount" "$fakes/umount"
 
 fake findmnt 'case "$2 $FAKE_FSTYPE" in FSTYPE*) echo "$FAKE_FSTYPE" ;; SOURCE*) echo "$FAKE_SOURCE" ;; esac'
 fake cryptsetup 'echo "  device:  /dev/fake-luks"'

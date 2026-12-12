@@ -80,6 +80,17 @@ sudo ephemeral doctor lost
 
 `ephemeral doctor kept` prints the list of kept paths alone.
 
+### After a reboot
+
+The previous boot's `/` isn't deleted straight away. It stays until the next boot, and never more than a day after this one, counting time asleep, so a file that should have been kept can still be got back:
+
+```bash
+sudo ephemeral doctor previous
+sudo ephemeral doctor previous copy /var/lib/something/state.db ~/state.db
+```
+
+The first lists what that boot wrote outside the kept paths. The second copies a file or folder out with its owner and mode, to a place that doesn't exist yet. Then keep the path, as below, so it isn't lost again. `ephemeral doctor` says until when the previous `/` is there. To have `/` deleted at every boot instead, as before 6.10.0, put `ephemeral.keepPreviousRoot = false;` in [your own modules](customizing.md#your-own-modules).
+
 None of these change anything. Adding a path to what's kept is up to you, as below.
 
 ### For scripts

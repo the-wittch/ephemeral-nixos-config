@@ -7,7 +7,12 @@ let
 in
 {
   perSystem =
-    { lib, pkgs, ... }:
+    {
+      lib,
+      pkgs,
+      self',
+      ...
+    }:
     let
       installed = inputs.nixpkgs.lib.nixosSystem {
         modules = [
@@ -21,6 +26,8 @@ in
               swapSize = "256M";
             };
             boot.consoleLogLevel = lib.mkForce 7;
+            # the base profile doesn't install the commands; previous is tested with it
+            environment.systemPackages = [ self'.legacyPackages.ephemeralTools.ephemeral-doctor ];
             # disko installs from a VM with no firmware variables to write, and boots the disk
             # with fresh ones. Limine still goes to its own folder, as on a real machine, so the
             # boot shows the fallback copy starts it.
@@ -146,6 +153,32 @@ in
                 machine.succeed("test -e /persist/persist-was-here")
                 machine.succeed("test -e /var/log/log-was-here")
                 machine.succeed("systemctl is-active --quiet root-reset-check.service")
+
+            with subtest("the previous boot's / stays until the next boot or a day, and doctor previous reads it"):
+                # the reboot above kept the boot before it, where /root-was-here was written
+                machine.succeed("test -e /run/ephemeral/previous-root")
+                listed = machine.succeed("ephemeral-doctor previous").splitlines()
+                assert "/root-was-here" in listed, listed
+                machine.succeed("ephemeral-doctor previous copy /root-was-here /persist/recovered && test -e /persist/recovered")
+                machine.fail("ephemeral-doctor previous copy /root-was-here /persist/recovered")
+                machine.succeed("touch /second-boot")
+                reboot()
+                listed = machine.succeed("ephemeral-doctor previous").splitlines()
+                assert "/second-boot" in listed and "/root-was-here" not in listed, listed
+                machine.succeed("systemctl start previous-root-cleanup.service")
+                top_level("test -e /mnt/btrfs/root-prev")
+                # a day later, as far as the cleanup can tell: it goes by the time since boot, which
+                # setting the clock doesn't change
+                machine.succeed(
+                    "mkdir -p /run/systemd/system/previous-root-cleanup.service.d"
+                    " && printf '[Service]\\nEnvironment=MAX_AGE=0\\n' > /run/systemd/system/previous-root-cleanup.service.d/test.conf"
+                    " && systemctl daemon-reload"
+                )
+                machine.succeed("systemctl start previous-root-cleanup.service")
+                machine.succeed("rm -r /run/systemd/system/previous-root-cleanup.service.d && systemctl daemon-reload")
+                top_level("test ! -e /mnt/btrfs/root-prev")
+                machine.fail("test -e /run/ephemeral/previous-root")
+                machine.fail("ephemeral-doctor previous")
 
             with subtest("a newly kept path keeps what was in it, and what's already on /persist stays"):
                 # as a rebuild leaves them: empty on /persist and not mounted yet, with what was

@@ -21,6 +21,7 @@ local keeping = nil -- the Wiped path whose keep.nix entry is showing
 local keepFolder = false -- the entry for its folder rather than the path itself
 local owners = {} -- stat of each path an entry was asked for
 local backup = nil -- the scheduled backup's state, from ephemeral persistence export
+local health = nil -- ephemeral-doctor --json: nil until read; then { loading } or the JSON, or { error }
 
 -- a whole list in one panel slows the shell for nothing; the terminal shows the rest
 local maxRows = 250
@@ -69,9 +70,11 @@ end
 
 local render
 
-local function readJson(argv, done)
+-- allowExit: the highest exit code that still comes with JSON, as ephemeral-doctor's 1 for a
+-- failed check
+local function readJson(argv, done, allowExit)
   local ok = noctalia.runAsync(argv, function(result)
-    if result.exitCode ~= 0 then
+    if result.exitCode < 0 or result.exitCode > (allowExit or 0) then
       done({ error = trim(result.stderr) ~= "" and trim(result.stderr) or tr("error.failed") })
       return
     end
@@ -89,6 +92,14 @@ local function loadLost()
     lost = data
     render()
   end)
+end
+
+local function loadHealth()
+  health = { loading = true }
+  readJson({ "ephemeral-doctor", "--json", "--offline" }, function(data)
+    health = data
+    render()
+  end, 1)
 end
 
 local function loadApps(keep)
@@ -334,6 +345,64 @@ local function snapshotsSection()
   return ui.column({ gap = 10 }, parts)
 end
 
+-- ephemeral doctor's checks, as the user: what isn't right, each with its hint, and a word when
+-- the ones that need root were left out. Running it fixes nothing; the hints say how.
+local healthGlyphs = { warning = { "alert-triangle", "tertiary" }, failure = { "alert-triangle", "error" } }
+
+local function healthSection()
+  local parts = { ui.label({ text = tr("health.title"), fontSize = 12, color = "primary" }) }
+  if not health or health.loading then
+    table.insert(parts, waiting(tr("health.loading")))
+    return ui.column({ gap = 10 }, parts)
+  end
+  if health.error or not health.checks then
+    table.insert(parts, failed(health.error or tr("error.failed")))
+    return ui.column({ gap = 10 }, parts)
+  end
+  local rows, passed = {}, 0
+  for i, check in ipairs(health.checks) do
+    local look = healthGlyphs[check.status]
+    if not look then
+      passed += 1
+    else
+      local text = { ui.label({ text = check.message, color = "on_surface", maxLines = 4 }) }
+      for _, line in ipairs(check.details or {}) do
+        table.insert(text, muted(line, { fontSize = 12, maxLines = 2 }))
+      end
+      if check.hint then
+        table.insert(text, muted(check.hint, { fontSize = 12, maxLines = 6 }))
+      end
+      table.insert(rows, ui.row({ key = "h:" .. i, gap = 8, align = "start" }, {
+        ui.glyph({ name = look[1], size = 14, color = look[2] }),
+        ui.column({ gap = 2, flexGrow = 1 }, text),
+      }))
+    end
+  end
+  if #rows == 0 then
+    table.insert(parts, ui.row({ gap = 8, align = "center" }, {
+      ui.glyph({ name = "circle-check", size = 14, color = "primary" }),
+      muted(tr("health.all_ok", { count = passed }), { flexGrow = 1 }),
+    }))
+  else
+    table.insert(parts, ui.column({ gap = 8 }, rows))
+    table.insert(parts, muted(tr("health.passed", { count = passed })))
+  end
+  if health.complete == false then
+    table.insert(parts, ui.row({ gap = 8, align = "center" }, {
+      ui.glyph({ name = "lock", size = 14, color = "tertiary" }),
+      muted(tr("health.incomplete"), { flexGrow = 1 }),
+    }))
+  end
+  table.insert(parts, ui.row({ gap = 8 }, {
+    ui.button({ text = tr("health.refresh"), glyph = "refresh", variant = "secondary", controlSize = "sm", onClick = function()
+      loadHealth()
+      render()
+    end }),
+    action(tr("health.all"), "stethoscope", "sudo ephemeral doctor"),
+  }))
+  return ui.column({ gap = 10 }, parts)
+end
+
 local desktopNames = { gnome = "GNOME", plasma = "Plasma", niri = "niri", umbriel = "Umbriel", none = "none" }
 
 local function systemTab()
@@ -381,10 +450,11 @@ local function systemTab()
   return ui.column({ gap = 16 }, {
     ui.column({ gap = 10 }, rows),
     ui.separator({}),
+    healthSection(),
+    ui.separator({}),
     muted(tr("system.explain")),
     ui.column({ gap = 8, align = "start" }, {
       action(tr("system.update"), "refresh", "ephemeral update", "primary"),
-      action(tr("system.doctor"), "stethoscope", "ephemeral doctor"),
       action(tr("system.list"), "history", "ephemeral update --list"),
     }),
     ui.separator({}),
@@ -539,6 +609,16 @@ local function lostTab()
     table.insert(children, ui.row({ gap = 8, align = "center" }, {
       ui.glyph({ name = "lock", size = 14, color = "tertiary" }),
       muted(tr("lost.incomplete"), { flexGrow = 1 }),
+    }))
+  end
+  -- reading it takes root, so it opens in a terminal
+  if health and health.previous_root_until then
+    table.insert(children, ui.column({ gap = 6 }, {
+      ui.row({ gap = 8, align = "start" }, {
+        ui.glyph({ name = "history", size = 14, color = "primary" }),
+        muted(tr("lost.previous", { ["until"] = string.gsub(health.previous_root_until, "T(%d+:%d+).*$", " %1") }), { maxLines = 4, flexGrow = 1 }),
+      }),
+      ui.row({ gap = 8 }, { action(tr("lost.previous_list"), "history", "sudo ephemeral doctor previous") }),
     }))
   end
   if #lost.paths == 0 then
@@ -817,6 +897,7 @@ function onOpen(context)
   -- read again at every open: a rebuild or a reboot may have changed all of it
   kept = readKept()
   loadLost()
+  loadHealth()
   loadApps()
   readJson({ "ephemeral", "persistence", "export", "/etc/ephemeral" }, function(data)
     backup = data.backup

@@ -51,7 +51,9 @@
     "rebuilt_hidden": "{count} more are caches, crash dumps and other files the system makes again, so not worth keeping.",
     "rebuilt_shown": "{count} of these are caches, crash dumps and other files the system makes again.",
     "rebuilt_show": "Show them",
-    "rebuilt_hide": "Hide them"
+    "rebuilt_hide": "Hide them",
+    "previous": "The previous boot's files are still on the disk until the next boot, or {until} at the latest, in case something there should have been kept.",
+    "previous_list": "List them"
   },
   "apps": {
     "loading": "Reading the app list…",
@@ -101,5 +103,14 @@
     "first": "The first snapshot comes within the hour.",
     "stale": "No snapshot since {when}, though they should be hourly. Check this machine says why.",
     "none": "No snapshot has been taken, though they should be hourly. Check this machine says why."
+  },
+  "health": {
+    "title": "Health",
+    "loading": "Checking this machine…",
+    "all_ok": "All {count} checks pass.",
+    "passed": "{count} other checks pass.",
+    "incomplete": "Some checks need root and were left out. Run all checks to see them too.",
+    "refresh": "Check again",
+    "all": "Run all checks"
   }
 }
