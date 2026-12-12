@@ -17,6 +17,7 @@ Breaking changes are listed first in each release, with what to do about them. R
 ### Fixed
 
 - `ephemeral doctor --fix-root-reset` exited with an error after making `root-blank`, and left the top of the disk mounted on `/mnt/ephemeral-btrfs` until the next reboot. The fix itself worked.
+- The welcome notice at the first login could fail, and show as a failed service, when the desktop's notifications came up more than 5 seconds after the session, as Noctalia can on niri and Umbriel. It now waits up to a minute for them, and otherwise tries again at the next login.
 
 ## 6.9.0
 
