@@ -2,6 +2,12 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 6.10.1
+
+### Changed
+
+- nixpkgs and the other inputs updated to 2026-12-15.
+
 ## 6.10.0
 
 ### Added
