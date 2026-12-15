@@ -57,6 +57,16 @@ percent_used() { df --output=pcent "$1" | tail -n 1 | tr -dc 0-9; }
 
 boot_time() { awk '/^btime/ { print $2 }' /proc/stat; }
 
+# a default route, IPv4 or IPv6, other than the kernel's unreachable one on lo
+has_route() {
+  local root=${EPHEMERAL_ROOT:-}
+  awk '$2 == "00000000" { found = 1 } END { exit !found }' "$root/proc/net/route" 2>/dev/null ||
+    awk '$1 == "00000000000000000000000000000000" && $2 == "00" && $10 != "lo" { found = 1 } END { exit !found }' \
+      "$root/proc/net/ipv6_route" 2>/dev/null
+}
+
+names_resolve() { timeout 6 getent ahosts api.github.com >/dev/null 2>&1; }
+
 # files written on / since boot that the config doesn't keep, one per line. With "all", every
 # one, for the previous boot's /, which only holds what that boot wrote.
 lost() {
@@ -452,6 +462,11 @@ if [[ -r $flake/flake.nix ]]; then
   [[ -n $offline ]] || latest=$(latest_release)
   if [[ -z $pinned ]]; then
     ok "the config pins its own release of $(release_repo)"
+  elif [[ -z $latest && -z $offline ]] && has_route && ! names_resolve; then
+    # only looked at when GitHub didn't answer, so a working machine asks nothing more
+    bad "the config is on $pinned, but names don't resolve though there's a network, so updates can't download anything" \
+      "ephemeral dns sets a new Control D id or turns it off, and ephemeral setup picks other DNS
+docs/troubleshooting.md has a way round it until the next boot"
   elif [[ -z $latest ]]; then
     ok "the config is on $pinned (offline, so not compared with the newest)"
   elif is_newer "$latest" "$pinned"; then

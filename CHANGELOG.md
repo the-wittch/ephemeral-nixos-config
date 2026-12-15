@@ -2,6 +2,19 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 6.10.1
+
+### Changed
+
+- nixpkgs updated to 2026-12-15.
+
+### Fixed
+
+- Syncthing Tray builds again. Qt 6.12.1 leaves passwords out of URLs in error messages, which broke one of its tests; this applies upstream's fix to the test until nixpkgs has it.
+- `ephemeral dns` puts a new Control D id in use straight away when Control D is already on, by restarting the resolver. Before, it said to run `ephemeral update`, which can't download anything while the old id doesn't answer.
+- `ephemeral doctor` says when there's a network but names don't resolve, so updates can't download, instead of calling the machine offline. It only looks when GitHub didn't answer.
+- [When something breaks](docs/troubleshooting.md) has a way to get names resolving again for one boot, so DNS can be changed with a rebuild.
+
 ## 6.10.0
 
 ### Added

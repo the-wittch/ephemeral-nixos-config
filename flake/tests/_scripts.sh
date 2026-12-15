@@ -583,6 +583,26 @@ if ((status <= 1)) && jq -e 'any(.checks[]; .message | contains("not compared wi
   all(.checks[]; .message | contains("v99.0.0") | not)' "$work/out" >/dev/null && ((code == 2)); then
   pass "doctor --json --offline: doesn't look up the newest release, and --offline alone is refused"
 else fail "doctor --json --offline (exit $status, $code): $(head -c 300 "$work/out")"; fi
+
+# doctor: online but no names, so updates can't download; offline is only said so
+mkdir -p "$sb/proc/net"
+printf 'Iface\tDestination\tGateway\nwlan0\t00000000\t0102A8C0\n' >"$sb/proc/net/route"
+fake getent 'exit 2'
+doctor_sb
+says_broken=no
+grep -qF "names don't resolve" "$work/out" && says_broken=yes
+printf 'Iface\tDestination\tGateway\n' >"$sb/proc/net/route"
+doctor_sb
+if [[ $says_broken == yes ]] && ! grep -qF "names don't resolve" "$work/out" && grep -qF "offline, so not compared" "$work/out"; then
+  pass "doctor: names that don't resolve with a network there are a failure, with no network it's only offline"
+else fail "doctor: DNS check (with a route: $says_broken)"; fi
+fake getent 'exit 0'
+printf 'Iface\tDestination\tGateway\nwlan0\t00000000\t0102A8C0\n' >"$sb/proc/net/route"
+doctor_sb
+if ! grep -qF "names don't resolve" "$work/out" && grep -qF "offline, so not compared" "$work/out"; then
+  pass "doctor: names that resolve while GitHub doesn't answer is only offline"
+else fail "doctor: DNS check with names resolving: $(head -c 600 "$work/out")"; fi
+rm "$fakes/getent" "$sb/proc/net/route"
 doctor_sb
 if grep -qF "no firmware updates waiting" "$work/out" && ! grep -qF "firmware updates are waiting" "$work/out"; then
   pass "doctor: no firmware updates is said so"
@@ -1089,6 +1109,39 @@ rm -rf "$fh/.local/share/notes"
 if from_flatpak && [[ ! -e $fh/.local/share/notes ]]; then
   pass "from Flatpak: an app's data is copied once, not again at every login"
 else fail "from Flatpak: the second run copied again: $(head -c 300 "$work/out")"; fi
+
+# dns: a new id for Control D that's already running is put in use by restarting the resolver,
+# since a rebuild would need the DNS that's broken; when it isn't running yet, it says to rebuild
+dns=$(tool controld-setup)
+fake gum 'case $1 in
+  choose) echo "Set resolver id" ;;
+  input) echo newid ;;
+  confirm) exit 0 ;;
+  style) shift; [[ -t 0 ]] || cat; printf "%s\n" "$*" ;;
+esac'
+for running in yes no; do
+  mkdir -p "$ROOT/persist/etc" && echo oldid >"$ROOT/persist/etc/controld-resolver"
+  flake_at v6.0.0
+  echo '{"useControlD": true}' >"$work/flake/settings.json"
+  if [[ $running == yes ]]; then
+    fake systemctl 'echo "systemctl $*" >>"$CALLS"'
+  else
+    fake systemctl '[[ $1 == cat ]] && exit 1; echo "systemctl $*" >>"$CALLS"'
+  fi
+  FLAKE_DIR=$work/flake on_tty '' bash "$dns" || true
+  restarted=no
+  grep -q "systemctl restart controld-resolver.service systemd-resolved.service" "$calls" && restarted=yes
+  told=no
+  if [[ $running == yes ]]; then
+    grep -q "no rebuild needed" "$work/out" && ! grep -q "ephemeral update" "$work/out" && told=yes
+  else
+    grep -q "ephemeral update" "$work/out" && told=yes
+  fi
+  if [[ $(<"$ROOT/persist/etc/controld-resolver") == newid && $restarted == "$running" && $told == yes ]]; then
+    pass "dns: a new id with Control D $([[ $running == yes ]] && echo "running is used at once" || echo "not running yet waits for a rebuild")"
+  else fail "dns, running=$running (restarted=$restarted): $(head -c 400 "$work/out")"; fi
+done
+rm "$fakes/systemctl" "$fakes/gum"
 
 if ((failures)); then
   echo "$failures failed" >&2

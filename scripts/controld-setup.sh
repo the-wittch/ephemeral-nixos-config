@@ -99,14 +99,25 @@ set_id() {
   set_flag "$SETTINGS" true
   set_existing_flag "$PASS_SETTINGS" true
   gum style --foreground "$colour_success" "Wrote $ID_FILE and enabled useControlD"
+  # Already on: the resolver reads the id when it starts, so a restart is enough, and it
+  # doesn't wait on a rebuild that would itself need working DNS
+  if systemctl cat controld-resolver.service >/dev/null 2>&1; then
+    sudo systemctl restart controld-resolver.service systemd-resolved.service
+    gum style --foreground "$colour_success" "In use now; no rebuild needed"
+    rebuild=
+  fi
 }
 
 disable_controld() {
+  # off only takes effect with a rebuild, which needs DNS; the troubleshooting doc has a way
+  # round it until the next boot
   gum confirm "Set useControlD = false? The id file stays." || return 0
   set_flag "$SETTINGS" false
   set_existing_flag "$PASS_SETTINGS" false
   gum style --foreground "$colour_success" "useControlD = false"
 }
+
+rebuild=1
 
 show_status
 echo
@@ -122,6 +133,8 @@ case $action in
   *) exit 0 ;;
 esac
 
+[[ -n $rebuild ]] || exit 0
 echo
 gum style --bold "Next:"
-gum style "  ephemeral-update"
+gum style "  ephemeral update"
+gum style "  (if names don't resolve now, so it can't download, docs/troubleshooting.md has a way round it)"
