@@ -107,6 +107,22 @@ sudo resolvectl dnsovertls "$(ip -o route get 1.1.1.1 | awk '{ print $5 }')" no
 
 That only lasts until the network reconnects. If it still doesn't load, run `ephemeral setup`, pick the network's DNS, and switch back once you're through.
 
+**Names don't resolve, and `ephemeral update` can't fix it, because it needs them too.** Most often a Control D id that was removed or replaced, or DNS servers that stopped answering; `ephemeral doctor` says when there's a network but no names. A new Control D id is the easy case: `ephemeral dns` puts it in use straight away, without a rebuild. Turning Control D off or picking other DNS takes a rebuild, so first give this boot a resolver that works, Quad9 over TLS here:
+
+```bash
+sudo mkdir -p /run/systemd/resolved.conf.d
+sudo tee /run/systemd/resolved.conf.d/zz-for-now.conf >/dev/null <<'EOF'
+[Resolve]
+DNS=
+DNS=9.9.9.9#dns.quad9.net 149.112.112.112#dns.quad9.net
+Domains=~.
+DNSOverTLS=yes
+EOF
+sudo systemctl restart systemd-resolved
+```
+
+Then change it with `ephemeral dns` or `ephemeral setup`, and run `ephemeral update`. The file is in memory and overrides any other DNS until the next boot, so reboot once the update is done.
+
 **A work VPN connects, but its internal names don't resolve.** Its DNS server is being asked over TLS, which it doesn't speak. `nmcli connection modify <vpn> connection.dns-over-tls no` lets that connection use it in plain DNS; see [Other VPNs](features.md#other-vpns-and-proxies).
 
 **A program says io_uring isn't permitted, or fails where it worked on other distributions.** io_uring is limited to root here, and most programs quietly fall back to ordinary reads and writes. For one that doesn't, `boot.kernel.sysctl."kernel.io_uring_disabled" = lib.mkForce 0;` in a module of your own turns it back on for everyone.

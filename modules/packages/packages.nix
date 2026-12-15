@@ -97,6 +97,7 @@ in
             curl
             findutils
             gawk
+            getent
             gnugrep
             gnused
             jq

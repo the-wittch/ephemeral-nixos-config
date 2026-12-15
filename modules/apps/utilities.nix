@@ -69,6 +69,18 @@
       description = "Syncthing's status and folders in the tray";
       package = "syncthingtray-minimal";
       default = true;
+      # Upstream's fix for its own test, which Qt 6.12.1 broke by leaving the password out of URLs in
+      # error messages (NixOS/nixpkgs#599673). Drop it once nixos-26.11 builds syncthingtray again;
+      # the build fails then, since the patch no longer applies.
+      nixos = {
+        nixpkgs.overlays = [
+          (_: prev: {
+            syncthingtray-minimal = prev.syncthingtray-minimal.overrideAttrs (old: {
+              patches = old.patches or [ ] ++ [ ./_syncthingtray-qt-6.12.1.patch ];
+            });
+          })
+        ];
+      };
     };
     p7zip = {
       label = "7-Zip";
