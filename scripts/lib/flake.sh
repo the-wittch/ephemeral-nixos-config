@@ -132,18 +132,25 @@ display_manager() {
   echo unknown
 }
 
-# <from> <to>: whether moving between two built systems needs a reboot. Switching to another
-# display manager live leaves the running one going without its user and state, and the screen
-# goes blank. Another desktop counts too, and so does a system it can't tell.
+# <from> <to>: whether moving between two built systems needs a reboot, with the reason in
+# reboot_reason. Switching to another display manager live leaves the running one going without
+# its user and state, and the screen goes blank. Another desktop counts too, and so does a system
+# it can't tell. So do new graphics drivers: apps on the GPU crash when /run/opengl-driver
+# changes under them (VS Code, Brave and Steam, Mesa 26.3.1 to 26.3.2).
 # shellcheck disable=SC2329 # not every command calls it
 needs_reboot() {
   local from to a b
+  reboot_reason="it changes the login screen or the desktop"
   from=$(display_manager "$1")
   to=$(display_manager "$2")
   [[ $from != "$to" || $from == unknown ]] && return 0
   a=$(cat "$1/etc/ephemeral/desktop" 2>/dev/null) || a=
   b=$(cat "$2/etc/ephemeral/desktop" 2>/dev/null) || b=
-  [[ -n $a && -n $b && $a != "$b" ]]
+  [[ -n $a && -n $b && $a != "$b" ]] && return 0
+  a=$(cat "$1/etc/tmpfiles.d/graphics-driver.conf" 2>/dev/null) || a=
+  b=$(cat "$2/etc/tmpfiles.d/graphics-driver.conf" 2>/dev/null) || b=
+  reboot_reason="it changes the graphics drivers, and apps using the GPU crash when that happens live"
+  [[ $a != "$b" ]]
 }
 
 # <flake ref> [nh options]: build the machine flake, then switch to it, or make it the system for
@@ -156,7 +163,7 @@ rebuild_system() {
   nh os build "$ref" --hostname nixos -o "$work/system" "$@"
   if needs_reboot "${EPHEMERAL_ROOT:-}/run/current-system" "$work/system"; then
     rm -rf "$work"
-    echo "This one changes the desktop, so it starts at the next boot rather than now."
+    echo "This one starts at the next boot rather than now, since $reboot_reason."
     nh os boot "$ref" --hostname nixos "$@"
     echo "Reboot to start it."
   else

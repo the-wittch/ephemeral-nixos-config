@@ -2,6 +2,12 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 6.10.2
+
+### Fixed
+
+- `ephemeral update` no longer crashes VS Code, Brave, Steam and other apps using the GPU when an update brings new graphics drivers. Swapping the drivers while those apps ran took them down, and the panel and sound restarting at the same time made it look like the whole desktop had crashed. Like a change of desktop, it now makes the new system the one for the next boot and asks you to reboot. `ephemeral update --previous` does the same when it goes back to other drivers.
+
 ## 6.10.1
 
 ### Changed

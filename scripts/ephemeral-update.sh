@@ -66,10 +66,11 @@ case $mode in
     n=$(previous_generation) || die "there's no earlier system to go back to"
     target=${EPHEMERAL_ROOT:-}/nix/var/nix/profiles/system-$n-link
     if needs_reboot "${EPHEMERAL_ROOT:-}/run/current-system" "$target"; then
-      # nh os rollback switches live, which would blank the screen across a change of desktop
+      # nh os rollback switches live, which needs_reboot says would go wrong
       sudo nix-env --profile /nix/var/nix/profiles/system --switch-generation "$n"
       sudo "$target/bin/switch-to-configuration" boot
-      echo "System $n has another desktop, so it starts at the next boot. Reboot to go back to it."
+      # shellcheck disable=SC2154 # set by needs_reboot
+      echo "System $n starts at the next boot, since going back to it ${reboot_reason#it }. Reboot to go back to it."
     else
       nh os rollback
       echo "Back on the system from before the last rebuild, config $(cat /etc/ephemeral/release 2>/dev/null || echo "from before v4.1.0")."

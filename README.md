@@ -77,7 +77,7 @@ Push it to a private repo. `settings.json` and `hardware-configuration.nix` are 
 ephemeral update
 ```
 
-It rebuilds from `/persist/etc/nixos` and switches to the result, with readable progress and a list of what changed at the end. When the desktop changes, say from GNOME to Umbriel, it makes the new system the one for the next boot instead and asks you to reboot, since the running login screen can't be swapped out from under you. `--previous` does the same when the system it goes back to has another desktop. The same command takes you back when something goes wrong:
+It rebuilds from `/persist/etc/nixos` and switches to the result, with readable progress and a list of what changed at the end. When the desktop changes, say from GNOME to Umbriel, it makes the new system the one for the next boot instead and asks you to reboot, since the running login screen can't be swapped out from under you. It does the same when the graphics drivers change, since apps using the GPU, such as browsers, VS Code and Steam, crash when their drivers are replaced while they run. `--previous` does the same when the system it goes back to has another desktop or other drivers. The same command takes you back when something goes wrong:
 
 | | |
 |---|---|

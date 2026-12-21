@@ -17,7 +17,8 @@ fake() {
 }
 fake curl '[[ -z ${FAKE_OFFLINE:-} ]] || exit 7; printf "{\"tag_name\": \"%s\"}\n" "$FAKE_LATEST"'
 # nh os build -o: with FAKE_NEW_DM set, the built system starts that display manager ("none" for
-# no unit), and with FAKE_NEW_DESKTOP it records that desktop
+# no unit), with FAKE_NEW_DESKTOP it records that desktop, and with FAKE_NEW_DRIVERS those
+# graphics drivers
 fake nh 'echo "nh $*" >>"$CALLS"
 if [[ "$1 $2" == "os build" && -n ${FAKE_NEW_DM:-} ]]; then
   args=("$@")
@@ -25,6 +26,7 @@ if [[ "$1 $2" == "os build" && -n ${FAKE_NEW_DM:-} ]]; then
   mkdir -p "$out/etc/systemd/system" "$out/etc/ephemeral"
   [[ $FAKE_NEW_DM == none ]] || printf "ExecStart=/nix/store/x-%s/bin/%s --config x\n" "$FAKE_NEW_DM" "$FAKE_NEW_DM" >"$out/etc/systemd/system/display-manager.service"
   [[ -z ${FAKE_NEW_DESKTOP:-} ]] || echo "$FAKE_NEW_DESKTOP" >"$out/etc/ephemeral/desktop"
+  [[ -z ${FAKE_NEW_DRIVERS:-} ]] || { mkdir -p "$out/etc/tmpfiles.d"; echo "L+ /run/opengl-driver - - - - $FAKE_NEW_DRIVERS" >"$out/etc/tmpfiles.d/graphics-driver.conf"; }
 fi
 exit 0'
 fake nix 'echo "nix $*" >>"$CALLS"'
@@ -170,7 +172,8 @@ if ! FAKE_LATEST=v4.0.0 on_tty '' bash "$update" && ! grep -q '^nh' "$calls" && 
   pass "update: a token in a git remote URL stops the rebuild"
 else fail "update: a git remote with a token in it was rebuilt into the store"; fi
 
-# a built system that starts $2 (gdm through a start script, as NixOS has it) for desktop $3
+# a built system that starts $2 (gdm through a start script, as NixOS has it) for desktop $3,
+# with graphics drivers $4
 system_at() {
   local s=$1
   mkdir -p "$s/etc/systemd/system" "$s/etc/ephemeral" "$s/bin"
@@ -183,6 +186,10 @@ system_at() {
     *) printf 'ExecStart=/nix/store/x-%s/bin/%s --config x\n' "$2" "$2" >"$s/etc/systemd/system/display-manager.service" ;;
   esac
   [[ -z ${3:-} ]] || echo "$3" >"$s/etc/ephemeral/desktop"
+  if [[ -n ${4:-} ]]; then
+    mkdir -p "$s/etc/tmpfiles.d"
+    echo "L+ /run/opengl-driver - - - - $4" >"$s/etc/tmpfiles.d/graphics-driver.conf"
+  fi
 }
 dms=$work/dms
 rm -rf "$dms"
@@ -214,13 +221,25 @@ if FAKE_OFFLINE=1 FAKE_NEW_DM=greetd FAKE_NEW_DESKTOP=umbriel EPHEMERAL_ROOT=$wo
   grep -q '^nh os boot' "$calls" && ! grep -q '^nh os switch' "$calls"; then
   pass "update: another desktop on the same display manager is built for the next boot too"
 else fail "update from niri to Umbriel: $(cat "$calls")"; fi
+# Umbriel to Umbriel with new Mesa: apps on the GPU would crash, so it waits for the next boot
+rm -rf "$work/live" && system_at "$work/live/run/current-system" greetd umbriel /nix/store/x-graphics-drivers-1
+flake_at v4.0.0
+if FAKE_OFFLINE=1 FAKE_NEW_DM=greetd FAKE_NEW_DESKTOP=umbriel FAKE_NEW_DRIVERS=/nix/store/x-graphics-drivers-2 EPHEMERAL_ROOT=$work/live on_tty '' bash "$update" &&
+  grep -q '^nh os boot' "$calls" && ! grep -q '^nh os switch' "$calls" && grep -q 'graphics drivers' "$work/out"; then
+  pass "update: new graphics drivers are built for the next boot"
+else fail "update with new graphics drivers: $(cat "$calls") $(tail -c 300 "$work/out")"; fi
+flake_at v4.0.0
+if FAKE_OFFLINE=1 FAKE_NEW_DM=greetd FAKE_NEW_DESKTOP=umbriel FAKE_NEW_DRIVERS=/nix/store/x-graphics-drivers-1 EPHEMERAL_ROOT=$work/live on_tty '' bash "$update" &&
+  grep -q '^nh os switch' "$calls" && ! grep -q '^nh os boot' "$calls"; then
+  pass "update: the same graphics drivers switch live"
+else fail "update with the same graphics drivers: $(cat "$calls")"; fi
 
 # --previous across a change of desktop: system 1 had GNOME, 2 (running) has Umbriel
 fake nix-env 'echo "nix-env $*" >>"$CALLS"'
 prev() {
   rm -rf "$work/gens" && mkdir -p "$work/gens/nix/var/nix/profiles" "$work/gens/run"
-  system_at "$work/gens/sys1" "$1" "$2"
-  system_at "$work/gens/sys2" greetd umbriel
+  system_at "$work/gens/sys1" "$1" "$2" "${3:-}"
+  system_at "$work/gens/sys2" greetd umbriel "${4:-}"
   printf '#!%s\necho "switch-to-configuration $*" >>"$CALLS"\n' "$(command -v bash)" >"$work/gens/sys1/bin/switch-to-configuration"
   chmod +x "$work/gens/sys1/bin/switch-to-configuration"
   ln -s "$work/gens/sys1" "$work/gens/nix/var/nix/profiles/system-1-link"
@@ -237,6 +256,10 @@ else fail "update --previous across desktops: $(cat "$calls") $(tail -c 300 "$wo
 if prev greetd umbriel && grep -q '^nh os rollback' "$calls" && ! grep -q 'switch-to-configuration' "$calls"; then
   pass "update --previous to the same desktop rolls back live"
 else fail "update --previous on the same desktop: $(cat "$calls")"; fi
+if prev greetd umbriel /nix/store/x-graphics-drivers-1 /nix/store/x-graphics-drivers-2 &&
+  grep -q 'switch-to-configuration boot' "$calls" && ! grep -q '^nh os rollback' "$calls" && grep -q 'graphics drivers' "$work/out"; then
+  pass "update --previous to other graphics drivers makes it the system for the next boot"
+else fail "update --previous across graphics drivers: $(cat "$calls") $(tail -c 300 "$work/out")"; fi
 
 flake_at v4.0.0
 printf -- '-----BEGIN OPENSSH %s-----\n' 'PRIVATE KEY' >"$work/flake/notes.txt"
