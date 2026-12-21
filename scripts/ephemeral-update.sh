@@ -72,7 +72,7 @@ case $mode in
   previous)
     n=$(previous_generation) || die "there's no earlier system to go back to"
     target=${EPHEMERAL_ROOT:-}/nix/var/nix/profiles/system-$n-link
-    if needs_reboot "${EPHEMERAL_ROOT:-}/run/current-system" "$target" && ((!switch_now)); then
+    if needs_reboot "${EPHEMERAL_ROOT:-}/run/current-system" "$target" && ((! switch_now)); then
       # nh os rollback switches live, which needs_reboot says would go wrong
       sudo nix-env --profile /nix/var/nix/profiles/system --switch-generation "$n"
       sudo "$target/bin/switch-to-configuration" boot
