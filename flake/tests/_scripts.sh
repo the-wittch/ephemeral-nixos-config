@@ -8,7 +8,7 @@ work=$(mktemp -d)
 fakes=$work/bin
 mkdir -p "$fakes"
 calls=$work/calls
-export CALLS=$calls ROOT=$work/root
+export CALLS=$calls ROOT=$work/root KERNELS=$work/kernels
 export PATH=$fakes:$PATH
 
 fake() {
@@ -17,8 +17,8 @@ fake() {
 }
 fake curl '[[ -z ${FAKE_OFFLINE:-} ]] || exit 7; printf "{\"tag_name\": \"%s\"}\n" "$FAKE_LATEST"'
 # nh os build -o: with FAKE_NEW_DM set, the built system starts that display manager ("none" for
-# no unit), with FAKE_NEW_DESKTOP it records that desktop, and with FAKE_NEW_DRIVERS those
-# graphics drivers
+# no unit), with FAKE_NEW_DESKTOP it records that desktop, with FAKE_NEW_DRIVERS those graphics
+# drivers, with FAKE_NEW_BUILD that nixpkgs build and with FAKE_NEW_KERNEL that kernel
 fake nh 'echo "nh $*" >>"$CALLS"
 if [[ "$1 $2" == "os build" && -n ${FAKE_NEW_DM:-} ]]; then
   args=("$@")
@@ -27,6 +27,8 @@ if [[ "$1 $2" == "os build" && -n ${FAKE_NEW_DM:-} ]]; then
   [[ $FAKE_NEW_DM == none ]] || printf "ExecStart=/nix/store/x-%s/bin/%s --config x\n" "$FAKE_NEW_DM" "$FAKE_NEW_DM" >"$out/etc/systemd/system/display-manager.service"
   [[ -z ${FAKE_NEW_DESKTOP:-} ]] || echo "$FAKE_NEW_DESKTOP" >"$out/etc/ephemeral/desktop"
   [[ -z ${FAKE_NEW_DRIVERS:-} ]] || { mkdir -p "$out/etc/tmpfiles.d"; echo "L+ /run/opengl-driver - - - - $FAKE_NEW_DRIVERS" >"$out/etc/tmpfiles.d/graphics-driver.conf"; }
+  [[ -z ${FAKE_NEW_BUILD:-} ]] || printf "BUILD_ID=\"%s\"\n" "$FAKE_NEW_BUILD" >"$out/etc/os-release"
+  [[ -z ${FAKE_NEW_KERNEL:-} ]] || { mkdir -p "$KERNELS"; touch "$KERNELS/$FAKE_NEW_KERNEL"; ln -s "$KERNELS/$FAKE_NEW_KERNEL" "$out/kernel"; }
 fi
 exit 0'
 fake nix 'echo "nix $*" >>"$CALLS"'
@@ -173,7 +175,7 @@ if ! FAKE_LATEST=v4.0.0 on_tty '' bash "$update" && ! grep -q '^nh' "$calls" && 
 else fail "update: a git remote with a token in it was rebuilt into the store"; fi
 
 # a built system that starts $2 (gdm through a start script, as NixOS has it) for desktop $3,
-# with graphics drivers $4
+# with graphics drivers $4, nixpkgs build $5 and kernel $6
 system_at() {
   local s=$1
   mkdir -p "$s/etc/systemd/system" "$s/etc/ephemeral" "$s/bin"
@@ -189,6 +191,11 @@ system_at() {
   if [[ -n ${4:-} ]]; then
     mkdir -p "$s/etc/tmpfiles.d"
     echo "L+ /run/opengl-driver - - - - $4" >"$s/etc/tmpfiles.d/graphics-driver.conf"
+  fi
+  [[ -z ${5:-} ]] || printf 'BUILD_ID="%s"\n' "$5" >"$s/etc/os-release"
+  if [[ -n ${6:-} ]]; then
+    mkdir -p "$KERNELS" && touch "$KERNELS/$6"
+    ln -s "$KERNELS/$6" "$s/kernel"
   fi
 }
 dms=$work/dms
@@ -233,13 +240,49 @@ if FAKE_OFFLINE=1 FAKE_NEW_DM=greetd FAKE_NEW_DESKTOP=umbriel FAKE_NEW_DRIVERS=/
   grep -q '^nh os switch' "$calls" && ! grep -q '^nh os boot' "$calls"; then
   pass "update: the same graphics drivers switch live"
 else fail "update with the same graphics drivers: $(cat "$calls")"; fi
+# a new nixpkgs on a desktop waits for the next boot, unless --now; a server switches live
+rm -rf "$work/live" && system_at "$work/live/run/current-system" greetd umbriel "" 26.11.1.aaa
+flake_at v4.0.0
+if FAKE_OFFLINE=1 FAKE_NEW_DM=greetd FAKE_NEW_DESKTOP=umbriel FAKE_NEW_BUILD=26.11.2.bbb EPHEMERAL_ROOT=$work/live on_tty '' bash "$update" &&
+  grep -q '^nh os boot' "$calls" && ! grep -q '^nh os switch' "$calls" && grep -q 'updates nixpkgs' "$work/out" && grep -q 'ephemeral-update --now' "$work/out"; then
+  pass "update: a new nixpkgs on a desktop is built for the next boot"
+else fail "update with a new nixpkgs on a desktop: $(cat "$calls") $(tail -c 300 "$work/out")"; fi
+flake_at v4.0.0
+if FAKE_OFFLINE=1 FAKE_NEW_DM=greetd FAKE_NEW_DESKTOP=umbriel FAKE_NEW_BUILD=26.11.2.bbb EPHEMERAL_ROOT=$work/live on_tty '' bash "$update" --now &&
+  grep -q '^nh os switch' "$calls" && ! grep -q '^nh os boot' "$calls" && grep -q 'Switching now as asked' "$work/out"; then
+  pass "update --now switches live across a new nixpkgs, and says what may break"
+else fail "update --now: $(cat "$calls") $(tail -c 300 "$work/out")"; fi
+flake_at v4.0.0
+if FAKE_OFFLINE=1 FAKE_NEW_DM=greetd FAKE_NEW_DESKTOP=umbriel FAKE_NEW_BUILD=26.11.1.aaa EPHEMERAL_ROOT=$work/live on_tty '' bash "$update" &&
+  grep -q '^nh os switch' "$calls" && ! grep -q '^nh os boot' "$calls"; then
+  pass "update: a config change on the same nixpkgs switches live"
+else fail "update on the same nixpkgs: $(cat "$calls")"; fi
+rm -rf "$work/live" && system_at "$work/live/run/current-system" none none "" 26.11.1.aaa
+flake_at v4.0.0
+if FAKE_OFFLINE=1 FAKE_NEW_DM=none FAKE_NEW_DESKTOP=none FAKE_NEW_BUILD=26.11.2.bbb EPHEMERAL_ROOT=$work/live on_tty '' bash "$update" &&
+  grep -q '^nh os switch' "$calls" && ! grep -q '^nh os boot' "$calls"; then
+  pass "update: a new nixpkgs on a server without a desktop switches live"
+else fail "update with a new nixpkgs on a server: $(cat "$calls")"; fi
+# a live switch can't change the running kernel, so it says when a new one waits for a reboot
+rm -rf "$work/live" && system_at "$work/live/run/current-system" none none "" "" linux-1
+ln -s current-system "$work/live/run/booted-system"
+flake_at v4.0.0
+if FAKE_OFFLINE=1 FAKE_NEW_DM=none FAKE_NEW_DESKTOP=none FAKE_NEW_KERNEL=linux-2 EPHEMERAL_ROOT=$work/live on_tty '' bash "$update" &&
+  grep -q '^nh os switch' "$calls" && grep -q 'new kernel starts at the next reboot' "$work/out"; then
+  pass "update: a live switch to a new kernel says it starts at the next reboot"
+else fail "update with a new kernel: $(cat "$calls") $(tail -c 300 "$work/out")"; fi
+flake_at v4.0.0
+if FAKE_OFFLINE=1 FAKE_NEW_DM=none FAKE_NEW_DESKTOP=none FAKE_NEW_KERNEL=linux-1 EPHEMERAL_ROOT=$work/live on_tty '' bash "$update" &&
+  ! grep -q 'new kernel' "$work/out"; then
+  pass "update: the same kernel isn't mentioned"
+else fail "update with the same kernel: $(tail -c 300 "$work/out")"; fi
 
 # --previous across a change of desktop: system 1 had GNOME, 2 (running) has Umbriel
 fake nix-env 'echo "nix-env $*" >>"$CALLS"'
 prev() {
   rm -rf "$work/gens" && mkdir -p "$work/gens/nix/var/nix/profiles" "$work/gens/run"
-  system_at "$work/gens/sys1" "$1" "$2" "${3:-}"
-  system_at "$work/gens/sys2" greetd umbriel "${4:-}"
+  system_at "$work/gens/sys1" "$1" "$2" "${3:-}" "${5:-}"
+  system_at "$work/gens/sys2" greetd umbriel "${4:-}" "${6:-}"
   printf '#!%s\necho "switch-to-configuration $*" >>"$CALLS"\n' "$(command -v bash)" >"$work/gens/sys1/bin/switch-to-configuration"
   chmod +x "$work/gens/sys1/bin/switch-to-configuration"
   ln -s "$work/gens/sys1" "$work/gens/nix/var/nix/profiles/system-1-link"
@@ -247,7 +290,7 @@ prev() {
   ln -s system-2-link "$work/gens/nix/var/nix/profiles/system"
   ln -s "$work/gens/sys2" "$work/gens/run/current-system"
   : >"$calls"
-  EPHEMERAL_ROOT=$work/gens bash "$update" --previous >"$work/out" 2>&1
+  EPHEMERAL_ROOT=$work/gens bash "$update" ${PREV_NOW:+--now} --previous >"$work/out" 2>&1
 }
 if prev gdm gnome && grep -q 'nix-env --profile /nix/var/nix/profiles/system --switch-generation 1' "$calls" &&
   grep -q 'switch-to-configuration boot' "$calls" && ! grep -q '^nh os rollback' "$calls"; then
@@ -260,6 +303,14 @@ if prev greetd umbriel /nix/store/x-graphics-drivers-1 /nix/store/x-graphics-dri
   grep -q 'switch-to-configuration boot' "$calls" && ! grep -q '^nh os rollback' "$calls" && grep -q 'graphics drivers' "$work/out"; then
   pass "update --previous to other graphics drivers makes it the system for the next boot"
 else fail "update --previous across graphics drivers: $(cat "$calls") $(tail -c 300 "$work/out")"; fi
+if prev greetd umbriel "" "" 26.11.1.aaa 26.11.2.bbb && grep -q 'switch-to-configuration boot' "$calls" &&
+  ! grep -q '^nh os rollback' "$calls" && grep -q 'updates nixpkgs' "$work/out"; then
+  pass "update --previous to another nixpkgs on a desktop makes it the system for the next boot"
+else fail "update --previous across nixpkgs: $(cat "$calls") $(tail -c 300 "$work/out")"; fi
+if PREV_NOW=1 prev greetd umbriel "" "" 26.11.1.aaa 26.11.2.bbb && grep -q '^nh os rollback' "$calls" &&
+  ! grep -q 'switch-to-configuration' "$calls"; then
+  pass "update --now --previous rolls back live across nixpkgs"
+else fail "update --now --previous: $(cat "$calls")"; fi
 
 flake_at v4.0.0
 printf -- '-----BEGIN OPENSSH %s-----\n' 'PRIVATE KEY' >"$work/flake/notes.txt"

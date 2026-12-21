@@ -136,10 +136,12 @@ display_manager() {
 # reboot_reason. Switching to another display manager live leaves the running one going without
 # its user and state, and the screen goes blank. Another desktop counts too, and so does a system
 # it can't tell. So do new graphics drivers: apps on the GPU crash when /run/opengl-driver
-# changes under them (VS Code, Brave and Steam, Mesa 26.3.1 to 26.3.2).
+# changes under them (VS Code, Brave and Steam, Mesa 26.3.1 to 26.3.2). With a desktop, so does
+# a new nixpkgs: it brings glibc, PAM, Qt and Mesa together, and apps already open crash on
+# them, or a locked screen can't check the password.
 # shellcheck disable=SC2329 # not every command calls it
 needs_reboot() {
-  local from to a b
+  local from to a b desktop
   reboot_reason="it changes the login screen or the desktop"
   from=$(display_manager "$1")
   to=$(display_manager "$2")
@@ -147,28 +149,52 @@ needs_reboot() {
   a=$(cat "$1/etc/ephemeral/desktop" 2>/dev/null) || a=
   b=$(cat "$2/etc/ephemeral/desktop" 2>/dev/null) || b=
   [[ -n $a && -n $b && $a != "$b" ]] && return 0
+  [[ $b == none ]] && desktop=0 || desktop=1
   a=$(cat "$1/etc/tmpfiles.d/graphics-driver.conf" 2>/dev/null) || a=
   b=$(cat "$2/etc/tmpfiles.d/graphics-driver.conf" 2>/dev/null) || b=
   reboot_reason="it changes the graphics drivers, and apps using the GPU crash when that happens live"
+  [[ $a != "$b" ]] && return 0
+  ((desktop)) || return 1
+  a=$(nixpkgs_build "$1")
+  b=$(nixpkgs_build "$2")
+  reboot_reason="it updates nixpkgs, and apps already open can crash, or a locked screen fail to unlock, when the libraries under them change"
   [[ $a != "$b" ]]
 }
 
+# nixpkgs' version and commit a built system came from, as in 26.11.20261213.93e159b
+# shellcheck disable=SC2329 # not every command calls it
+nixpkgs_build() {
+  sed -n 's/^BUILD_ID="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$1/etc/os-release" 2>/dev/null || true
+}
+
 # <flake ref> [nh options]: build the machine flake, then switch to it, or make it the system for
-# the next boot when switching live would blank the screen
+# the next boot when needs_reboot says switching live would go wrong. switch_now=1 (--now)
+# switches anyway.
 # shellcheck disable=SC2329 # not every command calls it
 rebuild_system() {
-  local ref=$1 work
+  local ref=$1 work kernel booted
   shift
   work=$(mktemp -d)
   nh os build "$ref" --hostname nixos -o "$work/system" "$@"
+  kernel=$(readlink -f "$work/system/kernel" 2>/dev/null) || kernel=
   if needs_reboot "${EPHEMERAL_ROOT:-}/run/current-system" "$work/system"; then
-    rm -rf "$work"
-    echo "This one starts at the next boot rather than now, since $reboot_reason."
-    nh os boot "$ref" --hostname nixos "$@"
-    echo "Reboot to start it."
-  else
-    rm -rf "$work"
-    nh os switch "$ref" --hostname nixos "$@"
+    if [[ ${switch_now:-} == 1 ]]; then
+      echo "Switching now as asked, though $reboot_reason. If something stops working, reboot."
+    else
+      rm -rf "$work"
+      echo "This one starts at the next boot rather than now, since $reboot_reason."
+      echo "To switch now anyway: ephemeral-update --now"
+      nh os boot "$ref" --hostname nixos "$@"
+      echo "Reboot to start it."
+      return 0
+    fi
+  fi
+  rm -rf "$work"
+  nh os switch "$ref" --hostname nixos "$@"
+  # a switch never changes the running kernel
+  booted=$(readlink -f "${EPHEMERAL_ROOT:-}/run/booted-system/kernel" 2>/dev/null) || booted=
+  if [[ -n $kernel && -n $booted && $kernel != "$booted" ]]; then
+    echo "The new kernel starts at the next reboot; until then this one keeps running."
   fi
 }
 

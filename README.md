@@ -77,11 +77,12 @@ Push it to a private repo. `settings.json` and `hardware-configuration.nix` are 
 ephemeral update
 ```
 
-It rebuilds from `/persist/etc/nixos` and switches to the result, with readable progress and a list of what changed at the end. When the desktop changes, say from GNOME to Umbriel, it makes the new system the one for the next boot instead and asks you to reboot, since the running login screen can't be swapped out from under you. It does the same when the graphics drivers change, since apps using the GPU, such as browsers, VS Code and Steam, crash when their drivers are replaced while they run. `--previous` does the same when the system it goes back to has another desktop or other drivers. The same command takes you back when something goes wrong:
+It rebuilds from `/persist/etc/nixos` and switches to the result, with readable progress and a list of what changed at the end. When the desktop changes, say from GNOME to Umbriel, it makes the new system the one for the next boot instead and asks you to reboot, since the running login screen can't be swapped out from under you. It does the same when the graphics drivers change, and on a machine with a desktop when nixpkgs changes, as it does in the weekly releases: glibc, PAM, Qt and Mesa come with it, and apps that are already open, such as browsers, VS Code and Steam, crash when those change under them, or a locked screen can't check your password. Changes to your own config and config-only releases still switch straight away, and so does everything on a server without a desktop. `--previous` waits for the next boot in the same cases, and `--now` switches straight away regardless. When a switch brings a new kernel, it says so; the running kernel only changes at a reboot. The same command takes you back when something goes wrong:
 
 | | |
 |---|---|
 | `ephemeral update --check` | build a change without switching to it, to see whether it works |
+| `ephemeral update --now` | switch straight away, even when it would wait for the next boot; apps that are open may crash |
 | `ephemeral update --previous` | go back to the system before the last rebuild |
 | `ephemeral update --list` | the systems you can go back to, with their dates and config releases |
 | `ephemeral update --as-installed` | the system exactly as it was installed; your files stay |
@@ -124,7 +125,7 @@ and update it with `nix flake update nixpkgs --flake /persist/etc/nixos`. That c
 
 | command | its own name | what |
 |---------|--------------|------|
-| `ephemeral update` | `ephemeral-update` | rebuild after a change and get new releases; `--check`, `--previous`, `--list` and `--as-installed` as above |
+| `ephemeral update` | `ephemeral-update` | rebuild after a change and get new releases; `--check`, `--now`, `--previous`, `--list` and `--as-installed` as above |
 | `ephemeral doctor` | `ephemeral-doctor` | check the machine and say how to fix what isn't right |
 | `ephemeral persistence` | `ephemeral-doctor persistence` | what survives a reboot and what's backed up: an explorer in a terminal, and `inspect <path>`, `audit` and `export` |
 | `ephemeral setup` | `ephemeral-setup` | switch between the full system and the small install, and turn the main options on or off |

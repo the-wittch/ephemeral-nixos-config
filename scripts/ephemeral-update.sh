@@ -8,7 +8,7 @@ repo=$(release_repo)
 
 usage() {
   cat <<'USAGE'
-ephemeral-update [--check | --previous | --as-installed | --list | --notify]
+ephemeral-update [--now] [--check | --previous | --as-installed | --list | --notify]
 
 With no option: offer a newer release if there is one, then rebuild from
 /persist/etc/nixos and switch to it.
@@ -19,10 +19,17 @@ With no option: offer a newer release if there is one, then rebuild from
   --list          the systems you can go back to, with their dates and releases
   --notify        show a desktop notification when a newer release is out, once per release;
                   a daily timer runs it
+  --now           switch straight away even when it would wait for the next boot, such as
+                  after a nixpkgs update on a desktop; apps that are open may crash
 USAGE
 }
 
 mode=switch
+switch_now=0
+if [[ ${1:-} == --now ]]; then
+  switch_now=1
+  shift
+fi
 case ${1:-} in
   -h | --help)
     usage
@@ -65,7 +72,7 @@ case $mode in
   previous)
     n=$(previous_generation) || die "there's no earlier system to go back to"
     target=${EPHEMERAL_ROOT:-}/nix/var/nix/profiles/system-$n-link
-    if needs_reboot "${EPHEMERAL_ROOT:-}/run/current-system" "$target"; then
+    if needs_reboot "${EPHEMERAL_ROOT:-}/run/current-system" "$target" && ((! switch_now)); then
       # nh os rollback switches live, which needs_reboot says would go wrong
       sudo nix-env --profile /nix/var/nix/profiles/system --switch-generation "$n"
       sudo "$target/bin/switch-to-configuration" boot
