@@ -148,7 +148,7 @@ in
           ];
         };
         ephemeral-update = {
-          description = "rebuild after a change and get new releases; also --check, --previous, --list, --as-installed and --notify";
+          description = "rebuild after a change and get new releases; also --check, --now, --previous, --list, --as-installed and --notify";
           words = [ "update" ];
           minimal = true;
           deps = [

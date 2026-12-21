@@ -2,6 +2,17 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 6.10.3
+
+### Changed
+
+- On a machine with a desktop, `ephemeral update` now waits for the next boot whenever nixpkgs changes, as it does in the weekly releases. A new nixpkgs brings new glibc, PAM, Qt and Mesa at once, and switching to them live can crash apps that are already open or leave a locked screen unable to check your password. Changes to your own config and config-only releases still switch straight away, and servers without a desktop switch as before. `ephemeral update --previous` waits in the same cases.
+
+### Added
+
+- `ephemeral update --now` switches straight away even when it would otherwise wait for the next boot.
+- After a live switch that brings a new kernel, `ephemeral update` says the kernel starts at the next reboot. A switch never changes the running kernel.
+
 ## 6.10.2
 
 ### Fixed
