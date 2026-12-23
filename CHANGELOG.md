@@ -7,6 +7,7 @@ Breaking changes are listed first in each release, with what to do about them. R
 ### Changed
 
 - nixpkgs and the other inputs updated to 2026-12-21.
+- Syncthing Tray builds from nixpkgs again, so the patch that fixed its tests is gone.
 
 ## 6.10.3
 
