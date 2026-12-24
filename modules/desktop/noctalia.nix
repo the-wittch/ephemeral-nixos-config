@@ -200,6 +200,9 @@ in
             "session"
           ];
           shell.greeter_sync.auto_sync = false;
+          # off by default, and niri and Umbriel have no other agent, so GParted and other pkexec apps
+          # failed with "No authentication agent found"
+          shell.polkit_agent = true;
           # Noctalia's idle lock is off by default; Plasma and GNOME lock after a few idle minutes
           lockscreen = {
             enabled = true;

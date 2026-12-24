@@ -2,6 +2,12 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 6.10.5
+
+### Fixed
+
+- On niri and Umbriel, apps that ask for your password to run as root, such as GParted, now get a password prompt. Noctalia's own authentication agent was off, and nothing else answered, so they failed with "No authentication agent found".
+
 ## 6.10.4
 
 ### Changed
