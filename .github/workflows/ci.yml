@@ -91,7 +91,7 @@ jobs:
           cd "$RUNNER_TEMP/installer"
           printf '{"username": "alice"}\n' >settings.json
           cp hardware-configuration.example.nix hardware-configuration.nix
-          for attr in checks.x86_64-linux.install checks.x86_64-linux.iso-eval packages.x86_64-linux.installer; do
+          for attr in checks.x86_64-linux.contract checks.x86_64-linux.install checks.x86_64-linux.iso-eval packages.x86_64-linux.installer; do
             nix eval --raw "path:$PWD#$attr.drvPath" --override-input ephemeral "path:$GITHUB_WORKSPACE" >/dev/null
           done
 

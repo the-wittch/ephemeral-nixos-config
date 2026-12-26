@@ -46,16 +46,22 @@ jobs:
           last=$(git describe --tags --abbrev=0 --match 'v*.*.*')
           IFS=. read -r major minor patch <<<"${last#v}"
           next="v$major.$minor.$((patch + 1))"
-          if git ls-remote --exit-code origin "refs/heads/release/$next" >/dev/null; then
-            echo "release/$next is already open"
+          # release.sh labels its PRs boot-test; one open means a release is going out by hand,
+          # and this one would take the same version. Open for a week, it's stuck, this workflow's
+          # own included. The monthly inputs PR has the label too, but isn't a release.
+          open=$(gh pr list --base main --state open --label boot-test --json number,headRefName,createdAt \
+            -q '[.[] | select(.headRefName | startswith("inputs/") | not)] | min_by(.createdAt) // empty
+              | "\(.number) \(now - (.createdAt | fromdate) > 6 * 86400)"')
+          if [[ $open == *true ]]; then
+            echo "::error::#${open% *} has been open for a week, so no nixpkgs update goes out. Fix it, or close it and delete its branch, then run this again."
+            exit 1
+          elif [[ -n $open ]]; then
+            echo "::notice::#${open% *} is releasing by hand; next week's run picks up nixpkgs"
             exit 0
           fi
-          # release.sh labels its PRs boot-test; one open means a release is going out by hand,
-          # and this one would take the same version
-          busy=$(gh pr list --base main --state open --label boot-test --json number -q '.[].number' | head -n 1)
-          if [[ -n $busy ]]; then
-            echo "::notice::#$busy is releasing by hand; next week's run picks up nixpkgs"
-            exit 0
+          if git ls-remote --exit-code origin "refs/heads/release/$next" >/dev/null; then
+            echo "::error::release/$next is there without an open PR, so no nixpkgs update goes out. Delete the branch, then run this again."
+            exit 1
           fi
           # Once nixpkgs has branched off, unstable gets changes the stable release never will,
           # so shipping it would make the move to stable a downgrade

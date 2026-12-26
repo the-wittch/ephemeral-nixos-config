@@ -24,7 +24,13 @@ fi
 
 checks=path:.#checks.x86_64-linux
 drvs=()
-for check in $(nix eval --raw "$checks" --apply 'c: builtins.concatStringsSep " " (builtins.attrNames c)'); do
+# on its own line: a failure inside the for wouldn't stop the script, and nothing would be checked
+names=$(nix eval --raw "$checks" --apply 'c: builtins.concatStringsSep " " (builtins.attrNames c)')
+[[ -n $names ]] || {
+  echo "error: $checks has no checks in it" >&2
+  exit 1
+}
+for check in $names; do
   # only NixOS tests have a driver
   # shellcheck disable=SC2016
   out=$(nix eval --raw "$checks.$check" --apply 'd: "${d.drvPath} ${if d ? driver then "vm" else "build"}"')
