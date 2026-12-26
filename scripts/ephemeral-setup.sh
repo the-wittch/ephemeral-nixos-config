@@ -26,13 +26,10 @@ flake=$(require_flake)
 refuse_secret_files "$flake"
 
 SETTINGS=$(settings_json "$flake")
-if flake_needs_owner "$flake"; then
-  gum confirm "$flake belongs to root. Make it yours, so it can be edited and kept in git?" ||
-    die "nothing changed"
-  sudo chown -R "$USER": "$flake"
-fi
+own_flake "$flake"
 
-get() { jq -r --arg k "$1" '.[$k] // empty' "$SETTINGS"; }
+# false is a value here, so it's told apart from a setting that isn't there
+get() { jq -r --arg k "$1" '.[$k] | if . == null then empty else . end' "$SETTINGS"; }
 
 gum style --bold --foreground "$colour_accent" "Ephemeral Nix setup"
 echo
@@ -63,10 +60,7 @@ if [[ $profile == full ]]; then
   done
   preselect=()
   if ((${#selected[@]})); then
-    preselect=(--selected "$(
-      IFS=,
-      echo "${selected[*]}"
-    )")
+    preselect=(--selected "$(gum_selected "${selected[@]}")")
   fi
   out=$(printf '%s\n' "${rows[@]}" |
     gum choose --no-limit --header "Options: x to tick, enter when done" "${preselect[@]}") || exit 0
@@ -124,7 +118,7 @@ if tpm_present && [[ $(get secureBoot) == true ]] && secure_boot_on; then
     current=$unlock_tpm
   fi
   picked=$(printf '%s\n' "${choices[@]}" |
-    gum choose --header "Unlocking the disk at boot" --selected "$current") || exit 0
+    gum choose --header "Unlocking the disk at boot" --selected "$(gum_selected "$current")") || exit 0
   case $picked in
     "$unlock_tpm")
       [[ $tpm == true ]] || tpm_action=enroll
@@ -146,8 +140,10 @@ fi
 # only offered where the firmware lets the kernel set it
 limit=$(get batteryChargeLimit)
 limit_set=false
-if compgen -G "${EPHEMERAL_ROOT:-}/sys/class/power_supply/BAT*/charge_control_end_threshold" >/dev/null; then
-  limit_set=true
+for threshold in "${EPHEMERAL_ROOT:-}"/sys/class/power_supply/BAT*/charge_control_end_threshold; do
+  if [[ -e $threshold ]]; then limit_set=true; fi
+done
+if [[ $limit_set == true ]]; then
   full_charge="Charge to 100%"
   at80="Stop at 80%, which is easier on the battery"
   at60="Stop at 60%, for a laptop that's nearly always plugged in"
@@ -162,7 +158,7 @@ if compgen -G "${EPHEMERAL_ROOT:-}/sys/class/power_supply/BAT*/charge_control_en
       ;;
   esac
   picked=$(printf '%s\n' "${choices[@]}" |
-    gum choose --header "Battery charging" --selected "$current") || exit 0
+    gum choose --header "Battery charging" --selected "$(gum_selected "$current")") || exit 0
   case $picked in
     "$full_charge") limit= ;;
     "$at80") limit=80 ;;

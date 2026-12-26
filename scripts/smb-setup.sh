@@ -30,6 +30,7 @@ flake=$(require_flake)
 SHARES_JSON="$flake/smb-shares.json"
 CREDS_DIR=/persist/etc/smb
 LIST_FILE="$CREDS_DIR/shares.list"
+own_flake "$flake"
 
 ensure_dirs() {
   sudo mkdir -p "$CREDS_DIR"

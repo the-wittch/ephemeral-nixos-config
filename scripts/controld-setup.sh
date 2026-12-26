@@ -119,6 +119,7 @@ disable_controld() {
 
 rebuild=1
 
+own_flake "$flake"
 show_status
 echo
 

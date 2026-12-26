@@ -142,6 +142,9 @@ in
                 machine.succeed("systemctl is-active --quiet tailscaled.service")
                 machine.succeed("findmnt -n /var/lib/tailscale")
                 machine.succeed("systemctl is-active --quiet smartd.service || systemctl show -p Result smartd.service | grep -qx Result=success")
+                # without -M exec a failing disk only reaches the journal
+                conf = machine.succeed("systemctl cat smartd.service | grep -oE '/nix/store/[^ ]*smartd.conf' | head -n 1").strip()
+                machine.succeed(f"grep -q '^DEVICESCAN.* -M exec ' {conf}")
 
             with subtest("the snowflake is the default user picture, and a chosen one stays"):
                 machine.succeed("file /persist/var/lib/AccountsService/icons/alice | grep -q 'PNG image data, 512 x 512'")

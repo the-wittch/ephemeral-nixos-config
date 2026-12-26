@@ -21,7 +21,8 @@ let
       && c.boot.loader.limine.secureBoot.enable
       && lib.elem "tpm2-device=auto" c.boot.initrd.luks.devices.cryptroot.crypttabExtraOpts
       && c.services.borgmatic.enable
-      && c.services.opensnitch.rules.borgmatic-ssh.operator.list != [ ];
+      && c.services.opensnitch.rules.borgmatic-ssh.operator.list != [ ]
+      && c.services.opensnitch.rules.release-check.enabled;
     feat-laptop =
       c:
       c.services.fprintd.enable

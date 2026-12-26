@@ -52,6 +52,11 @@ fail() {
   failures=$((failures + 1))
 }
 
+# scripts/lib on its own: runs the code with every library loaded, as the commands get them
+lib() {
+  bash -c "set -euo pipefail; $(cat "$PRELUDE"); $1" >"$work/out" 2>&1 </dev/null
+}
+
 tool() {
   {
     cat "$PRELUDE" "$SCRIPTS/$1.sh"
@@ -83,6 +88,31 @@ FAKE_LATEST=v4.0.1 on_tty 'y\n' bash "$update" || true
 if [[ $(pinned) == v4.0.1 ]] && grep -q 'nix flake update ephemeral' "$calls" && grep -q '^nh os switch' "$calls"; then
   pass "update: a newer release is offered, and yes moves the pin, updates the lock and rebuilds"
 else fail "update: moving to a newer release"; fi
+
+# a move that fails, in the lock update or the build, leaves the flake as it was and says so
+for step in nix nh; do
+  flake_at v4.0.0
+  printf 'old lock\n' >"$work/flake/flake.lock"
+  cp "$fakes/$step" "$work/fake-$step"
+  fake "$step" 'echo "$(basename "$0") $*" >>"$CALLS"; [[ $(basename "$0") == nh ]] || echo new >"$FLAKE_DIR/flake.lock"; exit 1'
+  code=0
+  FAKE_LATEST=v4.0.1 on_tty 'y\n' bash "$update" || code=$?
+  if ((code)) && [[ $(pinned) == v4.0.0 && $(<"$work/flake/flake.lock") == "old lock" ]] && grep -q 'stays on v4.0.0' "$work/out"; then
+    pass "update: a move that fails in $step puts the release and the lock back"
+  else fail "update: a move that fails in $step ($code): $(tail -c 300 "$work/out")"; fi
+  mv "$work/fake-$step" "$fakes/$step"
+done
+# the new system is in, and only something after it failed: the pin has to stay with it
+flake_at v4.0.0
+rm -rf "$work/moved" && mkdir -p "$work/moved/nix/var/nix/profiles" "$work/moved/run"
+mkdir "$work/moved/sys1" "$work/moved/sys2" && ln -s "$work/moved/sys1" "$work/moved/nix/var/nix/profiles/system"
+cp "$fakes/nh" "$work/fake-nh"
+fake nh '[[ $2 == build ]] || { ln -sfn "$EPHEMERAL_ROOT/sys2" "$EPHEMERAL_ROOT/nix/var/nix/profiles/system"; exit 1; }'
+FAKE_LATEST=v4.0.1 EPHEMERAL_ROOT=$work/moved on_tty 'y\n' bash "$update" || true
+mv "$work/fake-nh" "$fakes/nh"
+if [[ $(pinned) == v4.0.1 ]] && grep -q 'v4.0.1 is installed, but' "$work/out"; then
+  pass "update: once the new system is in, a failure after it keeps the new release"
+else fail "update: a failure after the switch: $(tail -c 300 "$work/out")"; fi
 
 flake_at v4.0.0
 FAKE_LATEST=v4.0.1 on_tty 'n\n' bash "$update" || true
@@ -263,6 +293,30 @@ if FAKE_OFFLINE=1 FAKE_NEW_DM=none FAKE_NEW_DESKTOP=none FAKE_NEW_BUILD=26.11.2.
   grep -q '^nh os switch' "$calls" && ! grep -q '^nh os boot' "$calls"; then
   pass "update: a new nixpkgs on a server without a desktop switches live"
 else fail "update with a new nixpkgs on a server: $(cat "$calls")"; fi
+# a path kept from now on: with something in it the switch waits, or an empty folder would cover it
+kept_in() { # <system> <kind:path>...
+  local s=$1
+  shift
+  printf '%s\n' "$@" | jq -Rn '{entries: [inputs | split(":") | {kind: .[0], path: .[1]}]}' >"$s/etc/ephemeral/kept.json"
+}
+newly() { lib "EPHEMERAL_ROOT='$work/keep' needs_reboot '$work/keep/a' '$work/keep/b' && [[ \$reboot_reason == *'$1'* ]]"; }
+rm -rf "$work/keep" && system_at "$work/keep/a" none none && system_at "$work/keep/b" none none
+mkdir -p "$work/keep/var/lib/"{app,empty,old} "$work/keep/home/alice/x" "$work/keep/etc"
+touch "$work/keep/var/lib/app/state.db" "$work/keep/var/lib/old/f" "$work/keep/home/alice/x/f" "$work/keep/etc/none"
+echo x >"$work/keep/etc/some"
+kept_in "$work/keep/a" directory:/var/lib/old
+kept_in "$work/keep/b" directory:/var/lib/old directory:/var/lib/empty directory:/var/lib/gone directory:/home/alice/x file:/etc/none
+live=no
+newly "" || live=yes
+kept_in "$work/keep/b" directory:/var/lib/old directory:/var/lib/app
+waits=no
+newly /var/lib/app && waits=yes
+kept_in "$work/keep/b" directory:/var/lib/old file:/etc/some
+newly /etc/some || waits=no
+if [[ $live == yes && $waits == yes ]]; then
+  pass "update: keeping a path with something in it waits for the next boot; an empty, missing or already kept one doesn't"
+else fail "update: newly kept paths (live=$live waits=$waits): $(cat "$work/out")"; fi
+
 # a live switch can't change the running kernel, so it says when a new one waits for a reboot
 rm -rf "$work/live" && system_at "$work/live/run/current-system" none none "" "" linux-1
 ln -s current-system "$work/live/run/booted-system"
@@ -726,10 +780,50 @@ if [[ $(jq -r 'keys[]' "$work/frompass/settings.from-pass.json" 2>/dev/null | so
   pass "settings-from-pass: copies every key the loader takes from the Pass item"
 else fail "settings-from-pass: wrote $(cat "$work/frompass/settings.from-pass.json" 2>/dev/null || cat "$work/out")"; fi
 
-# scripts/lib on its own: runs the code with every library loaded, as the commands get them
-lib() {
-  bash -c "set -euo pipefail; $(cat "$PRELUDE"); $1" >"$work/out" 2>&1 </dev/null
-}
+before=$(<"$work/frompass/settings.from-pass.json")
+fake pass-cli 'echo "not logged in" >&2; exit 1'
+code=0
+FLAKE_DIR=$work/frompass bash "$frompass" >"$work/out" 2>&1 || code=$?
+if ((code == 1)) && [[ $(<"$work/frompass/settings.from-pass.json") == "$before" ]] && grep -q 'pass-cli login' "$work/out"; then
+  pass "settings-from-pass: when Proton Pass can't be read, the file stays as it was"
+else fail "settings-from-pass logged out exited $code: $(cat "$work/out")"; fi
+
+# setup with enter at every menu saves what was there. This gum reads --selected as the real one
+# does: split at commas, apart from escaped ones, and the first row when nothing matches.
+fake gum 'case $1 in
+  choose)
+    sel= many=
+    while (($#)); do
+      case $1 in --selected) sel=$2; shift ;; --no-limit) many=1 ;; esac
+      shift
+    done
+    mapfile -t rows
+    sel=${sel//\\,/$(printf "\001")}
+    IFS=, read -ra want <<<"$sel"
+    want=("${want[@]//$(printf "\001")/,}")
+    hit=()
+    for r in "${rows[@]}"; do for w in "${want[@]}"; do [[ $r != "$w" ]] || hit+=("$r"); done; done
+    [[ -n $many ]] || hit=("${hit[0]:-${rows[0]}}")
+    ((${#hit[@]} == 0)) || printf "%s\n" "${hit[@]}"
+    ;;
+  confirm) exit 1 ;;
+esac'
+setup=$(tool ephemeral-setup)
+battery=$work/battery/sys/class/power_supply/BAT1
+mkdir -p "$battery" && : >"$battery/charge_control_end_threshold"
+for snitch in true false; do
+  for dns in quad9 none; do
+    flake_at v6.0.0
+    jq -n --arg dns "$dns" --argjson snitch "$snitch" '{username: "alice", profile: "full", extras: true,
+      useOpenSnitch: $snitch, usePassSshAgent: false, encryptedDns: $dns, batteryChargeLimit: 80,
+      tpmUnlock: false, useControlD: false}' >"$work/flake/settings.json"
+    want=$(jq -S . "$work/flake/settings.json")
+    EPHEMERAL_ROOT=$work/battery on_tty '' bash "$setup" || true
+    if [[ $(jq -S . "$work/flake/settings.json") == "$want" ]] && grep -q '^Saved' "$work/out"; then
+      pass "setup: enter at every menu keeps the settings (DNS $dns, OpenSnitch $snitch)"
+    else fail "setup changed the settings (DNS $dns, OpenSnitch $snitch): $(jq -c . "$work/flake/settings.json") $(tail -c 300 "$work/out")"; fi
+  done
+done
 
 fake gum 'cat >"$FAKE_MENU"; printf "%s\n" "$FAKE_PICK"'
 if FAKE_MENU=$work/menu lib 'export FAKE_PICK=${menu_label["encryptedDns/quad9"]}; [[ $(pick_setting encryptedDns DNS none none quad9) == quad9 ]]' &&
@@ -863,11 +957,25 @@ fake systemctl '[[ $1 == is-failed ]] && exit "${FAKE_FAILED:-1}"; [[ $1 == is-a
 nokey=$(doctor_bk "passphrase or SSH key is missing")
 echo x >"$bk/persist/etc/borg/ssh_key"
 echo x >"$bk/persist/etc/borg/passphrase"
-fine=$(doctor_bk "scheduled backups are on$")
 failed=$(FAKE_FAILED=0 doctor_bk "the last scheduled backup failed")
-if ((nokey == 1 && fine == 1 && failed == 1)); then
-  pass "doctor: scheduled backups without their passphrase, working, and after a failed run"
-else fail "doctor: scheduled backups ($nokey $fine $failed)"; fi
+fake journalctl '[[ $* == *MESSAGE_ID=7ad2d189f7e94e70a38c781354912448* && -n ${FAKE_LAST:-} ]] || exit 0
+echo "$(date -d "$FAKE_LAST" +%Y-%m-%dT%H:%M:%S%z) host systemd[1]: borgmatic.service: Deactivated successfully."'
+never=$(doctor_bk "none has finished yet")
+fine=$(FAKE_LAST="5 hours ago" doctor_bk "scheduled backups are on, and the last one finished")
+old=$(FAKE_LAST="9 days ago" doctor_bk "the last scheduled backup finished 9 days ago")
+if ((nokey == 1 && failed == 1 && never == 1 && fine == 1 && old == 1)); then
+  pass "doctor: scheduled backups without their passphrase, failed, never run, working, and too long ago"
+else fail "doctor: scheduled backups ($nokey $failed $never $fine $old)"; fi
+mkdir -p "$bk/run/current-system/etc"
+printf 'BUILD_ID="26.11.%s.abc"
+' "$(date -d '40 days ago' +%Y%m%d)" >"$bk/run/current-system/etc/os-release"
+old=$(doctor_bk "packages are from .* 40 days ago")
+printf 'BUILD_ID="26.11.%s.abc"
+' "$(date -d '10 days ago' +%Y%m%d)" >"$bk/run/current-system/etc/os-release"
+new=$(doctor_bk "packages are from")
+if ((old == 1 && new == 0)); then
+  pass "doctor: packages older than a month are pointed out, whatever the newest release is"
+else fail "doctor: old packages ($old $new)"; fi
 off=$(doctor_bk "Flatpak")
 mkdir -p "$bk/etc/systemd/user"
 : >"$bk/etc/systemd/user/flatpak-update.timer"
@@ -1062,18 +1170,25 @@ printf '<snapshot><num>2</num><date>2026-11-20 10:00:00</date></snapshot>\n' >"$
 printf 'now\n' >"$live"
 fake gum 'cat >"$FAKE_MENU"; sed -n "${FAKE_LINE:-1}p" "$FAKE_MENU"'
 FAKE_MENU=$work/menu on_tty 'y\n' bash "$restore" /home/alice/notes.txt || true
-aside=$(compgen -G "$live.before-restore-*" || true)
+aside=$(find "${live%/*}" -name 'notes.txt.before-restore-*')
 if [[ $(<"$live") == "from 2" && -n $aside && $(<"$aside") == now ]] &&
   [[ $(wc -l <"$work/menu") == 2 ]] && grep -q '^2  ' "$work/menu" && ! grep -q '^3' "$work/menu"; then
   pass "restore: offers only the snapshots that have it, newest first, and keeps what was there aside"
 else fail "restore: $(cat "$work/out")"; fi
 FAKE_MENU=$work/menu FAKE_LINE=2 on_tty 'n\n' bash "$restore" /home/alice/notes.txt || true
-if [[ $(<"$live") == "from 2" && $(compgen -G "$live.before-restore-*" | wc -l) == 1 ]]; then
+if [[ $(<"$live") == "from 2" && $(find "${live%/*}" -name 'notes.txt.before-restore-*' | wc -l) == 1 ]]; then
   pass "restore: saying no changes nothing"
 else fail "restore after no: $(cat "$work/out")"; fi
 if ! on_tty 'y\n' bash "$restore" /etc/passwd && grep -q "isn't in /home or on /persist" "$work/out"; then
   pass "restore: refuses a path that isn't kept"
 else fail "restore outside /persist: $(cat "$work/out")"; fi
+# a kept system folder is a mount, so putting it back only shows after a reboot
+mkdir -p "$snaps/2/snapshot/var/lib/bluetooth" "$ROOT/persist/var/lib/bluetooth"
+FAKE_MENU=$work/menu FAKE_FSTYPE=btrfs on_tty 'y
+' bash "$restore" /persist/var/lib/bluetooth || true
+if grep -q 'until you reboot' "$work/out"; then
+  pass "restore: a kept system folder says it's used after a reboot"
+else fail "restore of a mounted folder: $(cat "$work/out")"; fi
 rm "$fakes/gum"
 
 # every command: --help works, an unknown option is refused before anything runs, and the ones

@@ -61,9 +61,15 @@ if sudo test -e "/persist/$rel" || sudo test -L "/persist/$rel"; then
 fi
 ask "Restore it?" || exit 0
 
+# a kept system folder is mounted where it's used, and the mount follows the folder that's moved
+mounted=
+[[ $rel == home/* ]] || ! findmnt "/$rel" >/dev/null 2>&1 || mounted=1
 if sudo test -e "/persist/$rel" || sudo test -L "/persist/$rel"; then
   sudo mv -- "/persist/$rel" "$aside"
 fi
 # -a keeps the owner and permissions it had, so a file in your home folder is still yours
 sudo cp -a -- "$snapshots/$n/snapshot/$rel" "/persist/$rel"
 echo "Restored $target from snapshot $n."
+if [[ -n $mounted ]]; then
+  echo "The system keeps using the old one until you reboot. Do that now, and don't delete $shown before."
+fi

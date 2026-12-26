@@ -399,6 +399,14 @@ persist_facts() {
     | [$order[0][] | $by[.] // {path: ., exists: "unknown", type: null, owner: null, group: null, mode: null, link: null}]'
 }
 
+# when the last scheduled backup finished, from the journal, or nothing
+# shellcheck disable=SC2329 # only ephemeral-doctor calls it
+last_backup() {
+  # systemd's "Deactivated successfully". A job's "done" would also count a run skipped on battery.
+  journalctl -q -u borgmatic.service MESSAGE_ID=7ad2d189f7e94e70a38c781354912448 \
+    -n 1 -o short-iso 2>/dev/null | awk 'NR == 1 { print $1 }' || true
+}
+
 # the last scheduled backup, as systemd and borgmatic recorded it; nothing is assumed
 # shellcheck disable=SC2329 # only ephemeral-doctor calls it
 persist_backup_status() {
@@ -409,9 +417,7 @@ persist_backup_status() {
     return
   fi
   result=$(systemctl show -p Result --value borgmatic.service 2>/dev/null) || result=""
-  # a oneshot's job is "done" once it has run to the end without failing
-  last=$(journalctl -q -u borgmatic.service MESSAGE_ID=39f53479d3a045ac8e11786248231fbf JOB_RESULT=done \
-    -n 1 -o short-iso 2>/dev/null | awk 'NR == 1 { print $1 }') || last=""
+  last=$(last_backup)
   # borgmatic writes these when a check passes
   check=$(find "$root/var/lib/borgmatic/checks" -type f -printf '%TY-%Tm-%Td %f\n' 2>/dev/null | sort | tail -n 1) || check=""
   jq -n --argjson asRoot "$asroot" --arg result "$result" --arg last "$last" --arg check "$check" \

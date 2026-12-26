@@ -108,6 +108,16 @@ in
                   assert machine.succeed("cat /etc/machine-id").strip() == machine_id, "the machine id changed"
                   got = machine.succeed("systemd-creds decrypt --name=t /persist/t.cred -").strip()
                   assert got == "old-secret", f"a credential from ${pin.tag} no longer decrypts: {got!r}"
+                  machine.succeed("echo new > /persist/newer-marker")
+                  machine.shutdown()
+
+              with subtest("${pin.tag} boots again on what this code wrote, as from the boot menu"):
+                  old.start()
+                  is_clean(old, "${pin.tag} again")
+                  old.succeed("grep -qx new /persist/newer-marker && grep -qx kept /home/alice/upgrade-marker")
+                  assert old.succeed("cat /etc/machine-id").strip() == machine_id, "the machine id changed"
+                  # the driver only stops the test's own nodes, and waits for this one
+                  old.shutdown()
             '';
           };
 
@@ -145,7 +155,7 @@ in
                   machine.succeed("grep -qx kept /persist/upgrade-marker")
                   machine.succeed("grep -qx kept /home/alice/upgrade-marker")
 
-              with subtest("switch back to ${pin.tag}, as the boot menu's previous entry would"):
+              with subtest("switch back to ${pin.tag}, as ephemeral update --previous does"):
                   machine.succeed("/run/booted-system/bin/switch-to-configuration test >&2")
                   assert machine.succeed("readlink -f /run/current-system").strip() == machine.succeed("readlink -f /run/booted-system").strip()
                   is_clean("after switching back")

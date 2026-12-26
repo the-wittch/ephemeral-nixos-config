@@ -129,6 +129,24 @@ changes_between() {
     awk -v stop="## ${1#v}" '/^# / { on = 0; next } /^## [0-9]/ { if ($0 == stop) exit; on = 1 } on' || true
 }
 
+# the running system and the one the next boot starts
+system_now() {
+  readlink -f "${EPHEMERAL_ROOT:-}/run/current-system" "${EPHEMERAL_ROOT:-}/nix/var/nix/profiles/system" || true
+}
+
+# A move that fails puts the flake back on the release the machine still runs, or it would say it's
+# on the newest one. Not once the new system is in: then only something after it failed.
+undo_move() {
+  if [[ $(system_now) == "$before" ]]; then
+    write_flake_file "$flake/flake.nix" "$(stat -c %a "$flake/flake.nix")" <"$saved/flake.nix"
+    write_flake_file "$flake/flake.lock" "$(stat -c %a "$flake/flake.lock")" <"$saved/flake.lock"
+    echo "The move to $latest failed, so this machine stays on $pinned. To try again: ephemeral-update" >&2
+  else
+    echo "$latest is installed, but something failed while switching to it; see above. To go back: ephemeral-update --previous" >&2
+  fi
+  rm -rf "$saved"
+}
+
 pinned=$(pinned_release "$flake")
 latest=
 # offline, or GitHub slow to answer: latest is empty, and the release already pinned is rebuilt
@@ -152,15 +170,19 @@ if is_newer "$latest" "$pinned"; then
     question="Move to $latest, a new major version?"
   fi
   if ask "$question"; then
+    before=$(system_now)
+    saved=$(mktemp -d)
+    cp "$flake/flake.nix" "$flake/flake.lock" "$saved"
+    trap undo_move EXIT
     as_owner sed -i "s#\"github:$repo/$pinned\"#\"github:$repo/$latest\"#" "$flake/flake.nix"
     as_owner nix flake update ephemeral --flake "path:$flake"
-    trap 'echo "The rebuild failed on $latest. To go back, set the tag in $flake/flake.nix to $pinned, then run: nix flake update ephemeral --flake path:$flake && ephemeral-update" >&2' ERR
   fi
 fi
 
 make_initrd_ssh_key
 rebuild_system "path:${flake}" "$@"
-trap - ERR
+trap - EXIT
+[[ -z ${saved:-} ]] || rm -rf "$saved"
 echo "If something's wrong now: ephemeral-update --previous, or pick the previous entry in the boot menu."
 
 asked=${XDG_STATE_HOME:-$HOME/.local/state}/ephemeral/apps-asked

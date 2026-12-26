@@ -87,7 +87,8 @@ let
     && check (
       ok
       // {
-        keyboardLayout = "us,de";
+        keyboardLayout = "latam,de";
+        keyboardVariant = ",T3";
         diskDevice = "/dev/disk/by-id/nvme-x";
         sshKeys = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeTestKey alice@laptop" ];
         encryptedDns = "custom";

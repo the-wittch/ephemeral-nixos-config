@@ -35,6 +35,15 @@ valid_controld_id() {
   [[ $1 =~ ^${controld_id_re}$ ]]
 }
 
+# The rows a gum menu starts on, for --selected. gum splits that at commas, so one inside a row
+# is escaped; without it nothing matches and the menu starts on its first row.
+# shellcheck disable=SC2329
+gum_selected() {
+  local IFS=,
+  local -a rows=("${@//,/\\,}")
+  printf '%s' "${rows[*]}"
+}
+
 # A gum menu of the values given for a setting, shown as they're named in
 # modules/settings/_choices.nix; prints the value picked. Args: setting, header, current value,
 # then the values in order.
@@ -43,7 +52,7 @@ pick_setting() {
   local key=$1 header=$2 current=$3 v picked
   shift 3
   picked=$(for v in "$@"; do printf '%s\n' "${menu_label["$key/$v"]}"; done |
-    gum choose --header "$header" --selected "${menu_label["$key/$current"]:-}") || return 1
+    gum choose --header "$header" --selected "$(gum_selected "${menu_label["$key/$current"]:-}")") || return 1
   for v in "$@"; do
     [[ $picked == "${menu_label["$key/$v"]}" ]] && printf '%s\n' "$v"
   done

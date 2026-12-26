@@ -7,7 +7,8 @@
         pkgs.runCommand "scripts-behaviour"
           {
             nativeBuildInputs = with pkgs; [
-              bash
+              # what the commands run with; the interactive one has builtins this one doesn't
+              bashNonInteractive
               coreutils
               findutils
               gawk

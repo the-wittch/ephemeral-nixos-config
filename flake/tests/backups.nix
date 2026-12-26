@@ -35,7 +35,11 @@ in
                 path = "ssh://borg@storage/./repo";
               }
             ];
-            environment.systemPackages = [ config.legacyPackages.ephemeralTools.backup-setup ];
+            environment.systemPackages = [
+              config.legacyPackages.ephemeralTools.backup-setup
+              config.legacyPackages.ephemeralTools.ephemeral-doctor
+              pkgs.jq
+            ];
             boot.consoleLogLevel = lib.mkForce 7;
           };
 
@@ -111,6 +115,19 @@ in
               ]:
                   assert left not in listed, f"{left} is in the backup"
               storage.succeed("test -d /home/borg/repo/data")
+
+          with subtest("the last backup is the one that ran, not one skipped as on battery"):
+              last = "ephemeral-doctor persistence --json --path / | jq -r .backup.last_success"
+              ran = machine.succeed(last).strip()
+              assert ran != "null", "the finished backup isn't seen"
+              machine.succeed(
+                  "sleep 2; mkdir -p /run/systemd/system/borgmatic.service.d",
+                  "printf '[Unit]\\nConditionPathExists=/nonexistent\\n' > /run/systemd/system/borgmatic.service.d/skip.conf",
+                  "systemctl daemon-reload && systemctl start borgmatic.service",
+              )
+              assert machine.succeed("systemctl show -p ConditionResult --value borgmatic.service").strip() == "no"
+              assert machine.succeed(last).strip() == ran, "a skipped run counted as a backup"
+              machine.succeed("rm -r /run/systemd/system/borgmatic.service.d && systemctl daemon-reload")
 
           with subtest("the documented restore brings a folder back with its owner and mode, and a damaged repository fails its check"):
               # the two commands docs/backup.md gives

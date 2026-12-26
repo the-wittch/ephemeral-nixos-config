@@ -2,7 +2,7 @@
 # when a newer release is out, once per release. One request to GitHub a day; it installs
 # nothing. systemctl --user mask ephemeral-update-notify.timer turns it off.
 {
-  flake.modules.nixos.graphical = {
+  flake.modules.nixos.graphical = { pkgs, ... }: {
     systemd.user.services.ephemeral-update-notify = {
       description = "Say when a newer Ephemeral Nix release is out";
       # it needs the session's bus for the notification
@@ -18,6 +18,31 @@
         OnStartupSec = "10min";
         OnUnitActiveSec = "1d";
         RandomizedDelaySec = "1h";
+      };
+    };
+    # the check gives up after 5 seconds, long before anyone answers OpenSnitch's prompt
+    services.opensnitch.rules.release-check = {
+      name = "release-check";
+      enabled = true;
+      action = "allow";
+      duration = "always";
+      operator = {
+        type = "list";
+        operand = "list";
+        list = [
+          {
+            type = "simple";
+            sensitive = false;
+            operand = "process.path";
+            data = "${pkgs.curl}/bin/curl";
+          }
+          {
+            type = "simple";
+            sensitive = false;
+            operand = "dest.host";
+            data = "api.github.com";
+          }
+        ];
       };
     };
   };

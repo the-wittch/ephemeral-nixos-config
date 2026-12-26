@@ -37,7 +37,8 @@
           ];
           description = ''
             Borg pattern lines read before the built-in ones in backup-patterns.lst: an R line
-            backs up another area, and a + line keeps something the built-in lines leave out.
+            backs up another area. For one inside a folder the built-in lines leave out, add a
+            + line for it as well.
           '';
         };
         schedule = lib.mkOption {

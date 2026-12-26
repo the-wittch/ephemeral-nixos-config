@@ -8,7 +8,9 @@
         "nodev0"
       ];
       notifications = {
-        wall.enable = false;
+        # nixpkgs only runs its notify script, the desktop's part included, when mail, wall or x11
+        # is on; wall reaches a server's SSH sessions too
+        wall.enable = true;
         x11.enable = false;
         systembus-notify.enable = true;
       };

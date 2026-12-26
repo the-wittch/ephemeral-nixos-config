@@ -172,10 +172,7 @@ pick_category() {
 
   local -a preselect=()
   if ((${#selected[@]})); then
-    preselect=(--selected "$(
-      IFS=,
-      echo "${selected[*]}"
-    )")
+    preselect=(--selected "$(gum_selected "${selected[@]}")")
   fi
   out=$(printf '%s\n' "${rows[@]}" |
     gum choose --no-limit --height 20 --header "$category: x to tick, enter when done" "${preselect[@]}") || return 0

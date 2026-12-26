@@ -49,6 +49,15 @@ flake_needs_owner() {
   return 1
 }
 
+# for the commands that write into the flake, before they change anything else
+# shellcheck disable=SC2329 # not every command calls it
+own_flake() {
+  flake_needs_owner "$1" || return 0
+  ask "$1 belongs to root. Make it yours, so it can be edited and kept in git?" ||
+    die "$1 belongs to root, so nothing was changed. To make it yours: sudo chown -R $USER: $1"
+  sudo chown -R "$USER": "$1"
+}
+
 # Replaces <dest> with standard input, as one rename, so it's never half written. With sudo only
 # when the folder or file still belongs to root.
 # shellcheck disable=SC2329 # not every command calls it
@@ -132,16 +141,41 @@ display_manager() {
   echo unknown
 }
 
+# <from> <to>: the first path the second system keeps and the first doesn't, if there's something in
+# it now. Switching live mounts an empty folder from /persist over it; at the next boot what's in it
+# is copied across first. /home is kept from the install on, so it isn't looked at there either.
+# shellcheck disable=SC2329 # not every command calls it
+newly_kept() {
+  local from=$1/etc/ephemeral/kept.json to=$2/etc/ephemeral/kept.json kind path
+  local -a filled
+  [[ -r $from && -r $to ]] || return 1
+  while IFS=$'\t' read -r kind path; do
+    filled=(-mindepth 1)
+    [[ $kind == directory ]] || filled=(-type f -size +0)
+    if [[ -n $(sudo find "${EPHEMERAL_ROOT:-}$path" -maxdepth 1 "${filled[@]}" -print -quit 2>/dev/null) ]]; then
+      printf '%s\n' "$path"
+      return 0
+    fi
+  done < <(jq -r --slurpfile old "$from" '([$old[0].entries[].path]) as $had | .entries[]
+    | select(.path as $p | $had | index($p) | not) | select(.path | startswith("/home/") | not)
+    | [.kind, .path] | @tsv' "$to")
+  return 1
+}
+
 # <from> <to>: whether moving between two built systems needs a reboot, with the reason in
 # reboot_reason. Switching to another display manager live leaves the running one going without
 # its user and state, and the screen goes blank. Another desktop counts too, and so does a system
 # it can't tell. So do new graphics drivers: apps on the GPU crash when /run/opengl-driver
 # changes under them (VS Code, Brave and Steam, Mesa 26.3.1 to 26.3.2). With a desktop, so does
 # a new nixpkgs: it brings glibc, PAM, Qt and Mesa together, and apps already open crash on
-# them, or a locked screen can't check the password.
+# them, or a locked screen can't check the password. And so does keeping a path with files in it.
 # shellcheck disable=SC2329 # not every command calls it
 needs_reboot() {
   local from to a b desktop
+  if a=$(newly_kept "$1" "$2"); then
+    reboot_reason="it keeps $a from now on, and what's in there now is copied to /persist at the next boot"
+    return 0
+  fi
   reboot_reason="it changes the login screen or the desktop"
   from=$(display_manager "$1")
   to=$(display_manager "$2")

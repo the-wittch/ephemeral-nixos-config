@@ -68,6 +68,10 @@ for key in "${pass_keys[@]}"; do
 done
 
 resolver=$(get_field controldResolver || true)
+if ((found == 0)) && [[ -z $resolver ]]; then
+  die "nothing could be read from $ITEM in the $VAULT vault, so $OUT is as it was. Check that pass-cli is logged in (pass-cli login) and that the item is there"
+fi
+own_flake "$REPO_ROOT"
 if [[ -n ${resolver:-} ]]; then
   if ! valid_controld_id "$resolver"; then
     echo "  ! controldResolver has unexpected characters" >&2

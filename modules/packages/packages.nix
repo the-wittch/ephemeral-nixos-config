@@ -219,6 +219,7 @@ in
             findutils
             gnused
             gum
+            util-linux
           ];
         };
         luks-header-backup = {

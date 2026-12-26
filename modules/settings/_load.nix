@@ -53,8 +53,7 @@ let
     if (merged.desktop or "") == "handheld" then
       throw ''
         The handheld desktop was taken out in v6.0.0 while it's reworked.
-        Set desktop to plasma, gnome or niri in settings.json, or stay on v5.6.0 by keeping that
-        tag in flake.nix.
+        Set desktop to plasma, gnome or niri in settings.json.
       ''
     else if (merged.controldResolver or "") != "" then
       throw ''

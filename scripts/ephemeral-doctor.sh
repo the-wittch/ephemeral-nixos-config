@@ -413,7 +413,8 @@ fi
 if findmnt /persist >/dev/null 2>&1; then
   used=$(percent_used /persist)
   if ((used >= 90)); then
-    bad "/persist is $used% full" "ephemeral-doctor kept, and sudo du -sh /persist/var/lib/* to see what's using it"
+    bad "/persist is $used% full" "sudo du -xsh /persist/home/* /persist/var/lib/* shows what's using it
+snapshots hold deleted files for up to 4 weeks: docs/troubleshooting.md, under \"The disk is full\", has how to free them"
   else
     ok "/persist is mounted, $used% used"
   fi
@@ -473,6 +474,15 @@ docs/troubleshooting.md has a way round it until the next boot"
     warn "the config is on $pinned; $latest is out" "ephemeral-update"
   else
     ok "the config is on $pinned, the newest release"
+  fi
+  # whatever the newest release is: if releases stop, this is what notices
+  built=$(nixpkgs_build "${EPHEMERAL_ROOT:-}/run/current-system" | sed -nE 's/^[0-9]+\.[0-9]+\.([0-9]{8})\..*/\1/p')
+  if [[ -n $built ]]; then
+    age=$((($(date +%s) - $(date -d "$built" +%s)) / 86400))
+    if ((age > 30)); then
+      warn "the running system's packages are from $(date -d "$built" +%F), $age days ago, so newer security fixes are missing" \
+        "ephemeral-update, and a reboot if it asks for one"
+    fi
   fi
   secrets=$(secret_files "$flake")
   if [[ -n $secrets ]]; then
@@ -582,14 +592,20 @@ fi
 if [[ -e ${EPHEMERAL_ROOT:-}/etc/borgmatic/config.yaml ]]; then
   # shellcheck disable=SC2154 # backup_dir comes from the prelude
   borg_dir=${EPHEMERAL_ROOT:-}$backup_dir
-  if [[ ! -x $borg_dir ]]; then
-    ok "scheduled backups are on (sudo ephemeral-doctor checks their passphrase and key)"
-  elif [[ ! -s $borg_dir/passphrase || ! -s $borg_dir/ssh_key ]]; then
+  last=$(last_backup)
+  if [[ -x $borg_dir ]] && [[ ! -s $borg_dir/passphrase || ! -s $borg_dir/ssh_key ]]; then
     bad "scheduled backups are on, but their passphrase or SSH key is missing, so they can't run" "backup-setup"
   elif systemctl is-failed --quiet borgmatic.service 2>/dev/null; then
     warn "the last scheduled backup failed" "journalctl -u borgmatic"
+  elif [[ -z $last ]]; then
+    warn "scheduled backups are on, but none has finished yet" "sudo systemctl start borgmatic, plugged in; journalctl -u borgmatic says how it went"
   else
-    ok "scheduled backups are on"
+    age=$((($(date +%s) - $(date -d "$last" +%s)) / 86400))
+    if ((age >= 3)); then
+      warn "the last scheduled backup finished $age days ago; they're skipped on battery" "sudo systemctl start borgmatic, plugged in"
+    else
+      ok "scheduled backups are on, and the last one finished $(date -d "$last" '+%a %F %H:%M')"
+    fi
   fi
 fi
 
