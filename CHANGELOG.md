@@ -2,6 +2,27 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 6.10.6
+
+### Changed
+
+- `ephemeral update` waits for the next boot when the config keeps a path that has files in it already. Switching live put an empty folder over them until the reboot, and if a program wrote to it before then, the old files weren't copied to `/persist`.
+- When moving to a new release fails, `ephemeral update` puts `flake.nix` and `flake.lock` back, so the machine stays on the release it runs. Before, it was left pinned to the new one, and `ephemeral doctor` said it was on the newest release.
+- `ephemeral doctor` says when the last scheduled backup finished and warns when that's three days ago or more, or never. It also warns when the running system's packages are over a month old, whatever the newest release is.
+- `ephemeral shares`, `ephemeral dns` and `ephemeral pass settings` offer to make the config folder yours first, as `ephemeral setup` does. They used to stop half way when it still belonged to root.
+- After restoring a kept system folder, such as `/persist/var/lib/bluetooth`, `ephemeral snapshot restore` says it takes a reboot.
+
+### Fixed
+
+- `ephemeral setup` shows your current choices again. Pressing enter through it could turn off encrypted DNS and the extra shell tools, and turn OpenSnitch back on. If you've run it before, check `encryptedDns`, `extras` and `useOpenSnitch` in `settings.json`.
+- `ephemeral setup` offers the battery charge limit on laptops that have one. The question never came up.
+- A failing disk now shows a notification. smartd noticed it, but only wrote it to the journal.
+- A scheduled backup skipped on battery no longer counts as the last finished one in `ephemeral persistence` and the Ephemeral panel.
+- `ephemeral pass settings` leaves `settings.from-pass.json` as it was when Proton Pass can't be read. It used to write an empty one.
+- OpenSnitch lets the daily check for a new release through. It gave up before anyone could answer the prompt.
+- The Latin American keyboard layout (`latam`) and variants with capitals, such as German `T3`, are accepted.
+- [Backups](docs/backup.md) is right about what isn't in a backup, how to add it, and how to get everything back after a reinstall, also with only the Borg repository. [When something breaks](docs/troubleshooting.md) covers a full disk.
+
 ## 6.10.5
 
 ### Fixed

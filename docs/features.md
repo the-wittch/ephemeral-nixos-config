@@ -10,7 +10,7 @@ To bring back a file or folder as it was:
 ephemeral snapshot restore ~/path/to/file
 ```
 
-It lists the snapshots that have it, with their dates, and puts back the one you pick. What's there now is moved aside first, to `<name>.before-restore-<time>`, so the restore can be undone. It works for your home folder and anything on `/persist`; for another kept path, give where it's kept, such as `/persist/var/lib/bluetooth`. `sudo snapper -c persist list` shows every snapshot.
+It lists the snapshots that have it, with their dates, and puts back the one you pick. What's there now is moved aside first, to `<name>.before-restore-<time>`, so the restore can be undone. It works for your home folder and anything on `/persist`; for another kept path, give where it's kept, such as `/persist/var/lib/bluetooth`, and reboot afterwards, since the system keeps using the old one until then. `sudo snapper -c persist list` shows every snapshot.
 
 On the full system with niri or Umbriel, right-click a file or folder in the file manager and choose **Scripts → Restore from a snapshot**, or right-click a folder's empty space to restore that folder; the restore opens in a terminal. The System tab of the [Ephemeral panel](appearance.md#niri-and-umbriel) also has a box for the path, shows when the last snapshot was taken, and warns when they've stopped.
 

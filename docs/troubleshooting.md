@@ -22,6 +22,17 @@ Your own config in `/persist/etc/nixos` is untouched, so a plain `ephemeral upda
 
 **You deleted or broke a file in your home folder.** Copy it back from a snapshot; see [Snapshots](features.md#snapshots).
 
+**The disk is full.** `/persist`, `/nix` and the swap file share one disk. Deleting files in your home folder doesn't free anything at first, since the hourly snapshots hold them for up to four weeks. See what's big, then delete the older snapshots by their numbers, and old systems:
+
+```bash
+sudo du -xsh /persist/home/* /persist/var/lib/*
+sudo snapper -c persist list
+sudo snapper -c persist delete 120-140
+sudo nix-collect-garbage --delete-older-than 14d
+```
+
+A deleted snapshot can't be brought back, and neither can files that were only in it.
+
 **The graphical login doesn't come up.** Press Ctrl+Alt+F3 for a text console, log in, and look at `journalctl -b -p err`. Rolling back as above is usually the quickest fix.
 
 **The firmware refuses to start the machine after you turned Secure Boot on**, or after a reinstall. Turn Secure Boot off in the firmware setup and it starts again. Then `ephemeral doctor` says what's missing; the steps are in [Secure Boot](security.md#secure-boot).
