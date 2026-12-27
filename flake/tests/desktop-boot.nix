@@ -55,7 +55,6 @@ let
         };
 
       testScript = ''
-        import json
         from datetime import timedelta
 
         def boot_is_clean(boot):
@@ -89,6 +88,7 @@ let
             machine.screenshot("session")
 
         with subtest("the dates of the snapshots, which the panel reads as alice"):
+            import json
             machine.succeed("systemctl start snapper-timeline.service")
             # the timeline service returns before the snapshot exists
             machine.wait_until_succeeds("snapper -c persist --csvout list --columns number | tail -n 1 | grep -qvx 0", timeout=timedelta(seconds=30))
