@@ -887,7 +887,6 @@ if grep -q -- '--vault-name other ' "$calls"; then
   pass "ssh-pubs-from-pass: PASS_SSH_VAULT still wins"
 else fail "ssh-pubs-from-pass: PASS_SSH_VAULT"; fi
 
-frompass=$(tool settings-from-pass)
 mkdir -p "$work/pubout/github.pub"
 fake pass-cli 'case $2 in list) echo "[{\"title\": \"github\"}]" ;; *) echo "ssh-ed25519 AAAAC3Nza a" ;; esac'
 code=0
@@ -897,76 +896,6 @@ if ((code == 1)) && ! grep -q '^OK' "$work/out" && FLAKE_DIR=$work/pubs bash "$p
   [[ $(<"$work/pubout/github.pub") == "ssh-ed25519 AAAAC3Nza a" ]]; then
   pass "ssh-pubs-from-pass: a key it can't write isn't called OK"
 else fail "ssh-pubs-from-pass to a folder exited $code: $(cat "$work/out")"; fi
-
-# The Pass item, as files in $FIELDS. FAIL is "all", or a field whose read goes wrong although the item
-# has it; a field that isn't there fails the same way, as with the real one.
-# Like a login, the item has an empty username of its own.
-fake pass-cli '[[ ${FAIL:-} != all ]] || { echo "not logged in" >&2; exit 1; }
-if [[ $* == *"--output json"* ]]; then
-  cd "$FIELDS" && jq -n "{item: {content: {title: \"nixos-settings\", username: \"\", extra_fields: [\$ARGS.positional[] | {name: ., content: {Text: \"x\"}}]}}}" --args *
-else
-  key=${3##*/}
-  [[ $key != "${FAIL:-}" ]] && cat "$FIELDS/$key" 2>/dev/null
-fi'
-mkdir -p "$work/frompass" "$work/fields" "$ROOT/persist/etc"
-: >"$work/frompass/flake.nix"
-printf '{"username": "alice", "usePassSettings": true}\n' >"$work/frompass/settings.json"
-copied=$work/frompass/settings.from-pass.json
-resolver=$ROOT/persist/etc/controld-resolver
-echo oldid >"$resolver"
-field() { printf '%s\r\n' "$2" >"$work/fields/$1"; }
-field hostname box
-field username alice
-field diskDevice /dev/nvme1n1
-field swapSize 8G
-field timeZone Europe/Berlin
-field desktop niri
-from_pass() {
-  code=0
-  FIELDS=$work/fields FLAKE_DIR=$work/frompass bash "$frompass" >"$work/out" 2>&1 || code=$?
-}
-from_pass
-want=$(bash -c "$(cat "$PRELUDE")"'; printf "%s\n" "${pass_keys[@]}"' | sort)
-if ((code == 0)) && [[ $(jq -r 'keys[]' "$copied" | sort) == "$want" && $(jq -r .hostname "$copied") == box ]] &&
-  [[ $(<"$resolver") == oldid && $(stat -c %a "$copied") == 600 ]]; then
-  pass "settings-from-pass: copies every key the loader takes from the Pass item"
-else fail "settings-from-pass: wrote $(cat "$copied" "$work/out")"; fi
-
-before=$(<"$copied")
-field controldResolver newid
-unchanged() { ((code == 1)) && [[ $(<"$copied") == "$before" && $(<"$resolver") == oldid ]]; }
-FAIL=all from_pass
-if unchanged && grep -q 'pass-cli login' "$work/out"; then
-  pass "settings-from-pass: when Proton Pass can't be read, the file stays as it was"
-else fail "settings-from-pass logged out exited $code: $(cat "$work/out")"; fi
-for key in timeZone controldResolver; do
-  FAIL=$key from_pass
-  if unchanged && grep -q "$key is in nixos-settings but couldn't be read" "$work/out"; then
-    pass "settings-from-pass: a $key that can't be read isn't taken for one that's gone"
-  else fail "settings-from-pass without $key exited $code: $(cat "$copied" "$work/out")"; fi
-done
-for bad in "swapSize lots" "diskDevice /dev/../etc" "desktop kde" "controldResolver a;b"; do
-  mv "$work/fields/${bad%% *}" "$work/field"
-  field "${bad%% *}" "${bad#* }"
-  from_pass
-  mv "$work/field" "$work/fields/${bad%% *}"
-  if unchanged && grep -q "${bad%% *} in nixos-settings" "$work/out"; then
-    pass "settings-from-pass: ${bad#* } for ${bad%% *} changes nothing"
-  else fail "settings-from-pass with $bad exited $code: $(cat "$copied" "$work/out")"; fi
-done
-rm "$work/fields/timeZone"
-field swapSize ''
-from_pass
-if ((code == 0)) && [[ $(jq -r 'keys | join(" ")' "$copied") == "desktop diskDevice hostname useControlD username" && $(<"$resolver") == newid ]]; then
-  pass "settings-from-pass: a field that's gone from the item, or empty, goes from the file too"
-else fail "settings-from-pass after deleting a field exited $code: $(cat "$copied" "$work/out")"; fi
-before=$(<"$copied")
-echo oldid >"$resolver"
-rm "$work"/fields/*
-FIELDS=$work/fields FLAKE_DIR=$work/frompass bash "$frompass" >"$work/out" 2>&1 && code=0 || code=1
-if unchanged && grep -q 'none of the fields' "$work/out"; then
-  pass "settings-from-pass: an item without any of the fields changes nothing"
-else fail "settings-from-pass with an empty item exited $code: $(cat "$copied" "$work/out")"; fi
 
 # setup with nothing changed in its form saves what was there. This stands in for `ephemeral
 # --screen form`: it asks the command for its questions, fills in $ANSWERS, checks them as the screen
@@ -1034,6 +963,8 @@ done <<'CONFS'
 {"username": "alice", "profile": "minimal", "extras": true, "useOpenSnitch": false, "useControlD": true}
 {"username": "alice", "useOpenSnitch": true, "encryptedDns": "quad9", "batteryChargeLimit": 80}
 {"username": "alice", "useOpenSnitch": false, "encryptedDns": "none", "batteryChargeLimit": null}
+{"username": "alice", "encryptedDns": "controld", "batteryChargeLimit": 72}
+{"username": "alice", "profile": "minimal", "encryptedDns": "controld"}
 {"username": "alice", "useControlD": true, "batteryChargeLimit": 72, "extras": false, "laptop": true}
 {"username": "alice", "encryptedDns": "custom", "customDns": ["194.242.2.2#dns.mullvad.net", "2a07:e340::2#dns.mullvad.net"]}
 {"username": "alice", "keyboardLayout": "us,de", "keyboardVariant": ",nodeadkeys", "timeZone": "Europe/Berlin", "locale": "de_DE.UTF-8"}
@@ -1058,7 +989,23 @@ setup_says '{"username": "alice", "profile": "minimal"}' $'Desktop=^niri\nTime z
 setup_says '{"username": "alice", "keyboardVariant": "nodeadkeys"}' 'Keyboard variant=' \
   '{"username":"alice","keyboardVariant":""}' "a keyboard variant can be emptied"
 setup_says '{"username": "alice", "useControlD": true}' 'DNS=^Quad9' \
-  '{"username":"alice","useControlD":false,"encryptedDns":"quad9"}' "another DNS turns Control D off"
+  '{"username":"alice","encryptedDns":"quad9"}' "another DNS turns Control D off"
+setup_says '{"username": "alice", "encryptedDns": "controld"}' 'DNS=^The network' \
+  '{"username":"alice","encryptedDns":"none"}' "and so does the network's"
+# useControlD is from before 7.0.0: whatever is saved puts it where it is now, and the DNS stays the same
+setup_says '{"username": "alice", "useControlD": true}' 'Tailscale=on' \
+  '{"username":"alice","encryptedDns":"controld","useTailscale":true}' "saving moves an old useControlD"
+setup_says '{"username": "alice", "useControlD": false, "encryptedDns": "quad9"}' 'Tailscale=on' \
+  '{"username":"alice","encryptedDns":"quad9","useTailscale":true}' "and one that's off goes"
+setup_says '{"username": "alice", "profile": "minimal", "useControlD": true, "encryptedDns": "quad9"}' 'Tailscale=on' \
+  '{"username":"alice","profile":"minimal","encryptedDns":"quad9","useTailscale":true}' "the small install keeps the DNS it used"
+setup_says '{"username": "alice", "encryptedDns": "controld"}' 'Profile=^Small' \
+  '{"username":"alice","encryptedDns":"controld","profile":"minimal"}' "Control D is kept for when the full system is back"
+# a rebuild refuses both, so leaving the form as it is settles it
+setup_says '{"username": "alice", "useControlD": true, "encryptedDns": "quad9"}' '' \
+  '{"username":"alice","encryptedDns":"controld"}' "Control D next to another DNS becomes Control D only"
+setup_says '{"username": "alice", "useControlD": true, "encryptedDns": "quad9"}' 'Profile=^Small' \
+  '{"username":"alice","encryptedDns":"quad9","profile":"minimal"}' "and the other one on the small install, which has no Control D"
 setup_says '{"username": "alice", "batteryChargeLimit": 80}' 'Battery=100%' '{"username":"alice"}' "charging to 100% takes the limit out"
 setup_says '{"username": "alice"}' 'Language=german' '{"username":"alice"}' "a language that isn't one is refused"
 setup_at '{"username": "alice", "desktop": "none", "server": true}'
@@ -1068,13 +1015,11 @@ if [[ $none == 0 ]] && grep -q "^OpenSnitch" "$work/rows" && ! grep -q '^None' "
   pass "setup: OpenSnitch isn't offered without a desktop, nor no desktop without a server"
 else fail "setup offered: $(cat "$work/rows")"; fi
 flake_at v6.0.0
-echo '{"username": "alice", "usePassSettings": true, "desktop": "gnome"}' >"$work/flake/settings.json"
-echo '{"desktop": "niri", "hostname": "box", "useOpenSnitch": false}' >"$work/flake/settings.from-pass.json"
-ANSWERS='Desktop=^Plasma' ROWS=/dev/null on_tty '' bash "$setup" || true
-if grep -q 'The desktop, niri, comes from Proton Pass' "$work/out" && [[ $(jq -r .desktop "$work/flake/settings.json") == gnome ]] &&
-  lib '[[ $(setting desktop) == niri && $(setting hostname) == box && $(setting useOpenSnitch) == true && $(setting server) == false && -z $(setting batteryChargeLimit) ]]'; then
-  pass "setup: a desktop that Proton Pass sets isn't asked about"
-else fail "setup with settings from Proton Pass: $(cat "$work/out")"; fi
+echo '{"username": "alice", "desktop": "niri", "hostname": "box"}' >"$work/flake/settings.json"
+echo '{"desktop": "gnome", "useOpenSnitch": false}' >"$work/flake/settings.from-pass.json"
+if lib '[[ $(setting desktop) == niri && $(setting hostname) == box && $(setting useOpenSnitch) == true && $(setting server) == false && -z $(setting batteryChargeLimit) ]]'; then
+  pass "lib: a setting is what settings.json has, or its default"
+else fail "lib: setting: $(cat "$work/out")"; fi
 
 # what the screen asks setup for: the questions, and what's wrong with a set of answers or what it
 # would change, with nothing saved by either
@@ -1110,7 +1055,7 @@ fake systemctl '[[ $1 == cat ]] && exit "${FAKE_CONTROLD:-1}"; echo "systemctl $
 : >"$calls"
 setup_at '{"username": "alice", "encryptedDns": "quad9"}' $'DNS=^Control D\nControl D resolver id= my-id '
 if [[ $(cat "$resolver") == my-id && $(stat -c %a "$resolver") == 600 && ! -s $calls ]] &&
-  [[ $(jq -c . "$work/flake/settings.json") == '{"username":"alice","encryptedDns":"none","useControlD":true}' ]] &&
+  [[ $(jq -c . "$work/flake/settings.json") == '{"username":"alice","encryptedDns":"controld"}' ]] &&
   ! grep -q my-id "$work/result"; then
   pass "setup: picking Control D saves its id, root-only, and turns the other DNS off"
 else fail "setup with Control D: $(jq -c . "$work/flake/settings.json") $(tail -c 300 "$work/out")"; fi
@@ -1785,7 +1730,7 @@ rm "$fakes/gum"
 fake gum 'exit 0'
 export CATALOG=$work/catalog.json
 for name in ephemeral-update ephemeral-doctor ephemeral-setup ephemeral-apps ephemeral-backup ephemeral-passwd \
-  ephemeral-report ephemeral-restore controld-setup smb-setup backup-setup luks-header-backup settings-from-pass ssh-pubs-from-pass; do
+  ephemeral-report ephemeral-restore controld-setup smb-setup backup-setup luks-header-backup ssh-pubs-from-pass; do
   cmd=$(tool "$name")
   if bash "$cmd" --help >"$work/out" 2>&1 </dev/null && [[ -s $work/out ]]; then
     pass "$name --help"
@@ -1808,7 +1753,7 @@ for args in "ephemeral-backup $work extra" "luks-header-backup $work/x extra" "b
   else fail "${words[0]} with an argument too many exited $code"; fi
 done
 # what's shown uses the names ephemeral --help lists
-old=$(grep -nE '(echo|die|warn|bad|ok|usage|style|ask) .*(ephemeral-(update|doctor|setup|apps|passwd|report|restore)|(backup|smb|controld)-setup|settings-from-pass|ssh-pubs-from-pass)' \
+old=$(grep -nE '(echo|die|warn|bad|ok|usage|style|ask) .*(ephemeral-(update|doctor|setup|apps|passwd|report|restore)|(backup|smb|controld)-setup|ssh-pubs-from-pass)' \
   "$SCRIPTS"/*.sh "$SCRIPTS"/lib/*.sh | grep -vE ':[0-9]+: *#' || true)
 if [[ -z $old ]]; then
   pass "messages name the commands as ephemeral lists them"
@@ -1841,7 +1786,7 @@ else fail "report with a broken settings.json: $(cat "$work/out")"; fi
 if ! grep -qiE 'abc123xyz|aa:bb:cc|S6XYZ' "$work/out" && grep -q 'by-id/nvme-<serial> at 12:34:56' "$work/out"; then
   pass "report: a Control D id, a MAC address and a drive's serial number in the logs are left out"
 else fail "report's logs: $(tail -n 5 "$work/out")"; fi
-# the desktop: running now, and after the next rebuild, whichever file it comes from or neither
+# the desktop: running now, and after the next rebuild, from settings.json or the default
 mkdir -p "$work/dflake" "$work/droot/etc/ephemeral"
 : >"$work/dflake/flake.nix"
 echo gnome >"$work/droot/etc/ephemeral/desktop"
@@ -1849,26 +1794,19 @@ cat >"$work/dcatalog.json" <<'EOF'
 {"k": {"label": "K", "category": "System", "desktops": ["plasma"]}, "n": {"label": "N", "category": "System", "desktops": ["niri"]},
  "g": {"label": "G", "category": "System", "desktops": ["gnome"]}}
 EOF
-desktops() { # <settings.json> <settings.from-pass.json>
+desktops() { # <settings.json>
   echo "$1" >"$work/dflake/settings.json"
-  rm -f "$work/dflake/settings.from-pass.json"
-  [[ -z $2 ]] || echo "$2" >"$work/dflake/settings.from-pass.json"
   offered=$(CATALOG=$work/dcatalog.json FLAKE_DIR=$work/dflake EPHEMERAL_ROOT=$work/droot bash "$(tool ephemeral-apps)" list --json 2>"$work/err" </dev/null | jq -r '.apps[].id' | paste -sd ' ')
   FLAKE_DIR=$work/dflake EPHEMERAL_ROOT=$work/droot bash "$(tool ephemeral-report)" >"$work/out" 2>/dev/null </dev/null || true
 }
-desktops '{"username": "alice"}' ''
+desktops '{"username": "alice"}'
 if [[ $offered == k ]] && grep -q 'for plasma, .*gnome is running now' "$work/err" && grep -qx -- '- desktop running: gnome; plasma after the next rebuild' "$work/out"; then
   pass "apps and report: without a desktop in settings.json, it's the default"
 else fail "apps and report without a desktop: $offered $(cat "$work/err") $(grep desktop "$work/out")"; fi
-desktops '{"username": "alice", "desktop": "gnome", "usePassSettings": true}' '{"desktop": "niri", "hostname": "somebox"}'
-if [[ $offered == n ]] && grep -q 'niri after the next rebuild' "$work/out" && grep -qx -- '- settings that come from Proton Pass: desktop, hostname' "$work/out" &&
-  ! grep -q somebox "$work/out"; then
-  pass "apps and report: the desktop Proton Pass sets counts, and the report has only the names of what it sets"
-else fail "apps and report with a desktop from Proton Pass: $offered $(cat "$work/out")"; fi
-desktops '{"username": "alice", "desktop": "gnome"}' '{"desktop": "niri"}'
-if [[ $offered == g && ! -s $work/err ]] && grep -qx -- '- desktop running: gnome' "$work/out" && ! grep -q 'Proton Pass' "$work/out"; then
-  pass "apps and report: a file from Proton Pass that isn't turned on doesn't count"
-else fail "apps and report with a file that's off: $offered $(cat "$work/err") $(grep desktop "$work/out")"; fi
+desktops '{"username": "alice", "desktop": "gnome"}'
+if [[ $offered == g && ! -s $work/err ]] && grep -qx -- '- desktop running: gnome' "$work/out"; then
+  pass "apps and report: the desktop that's running is said once"
+else fail "apps and report with the same desktop: $offered $(cat "$work/err") $(grep desktop "$work/out")"; fi
 mkdir -p "$work/stick"
 for name in ephemeral-setup ephemeral-apps ephemeral-passwd controld-setup smb-setup ephemeral-backup ephemeral-restore backup-setup; do
   args=()
@@ -1905,7 +1843,7 @@ else fail "backup save: $saved $(tail -c 300 "$work/out")"; fi
 # volume and a game's saves in front. The patterns' folders are moved to a made-up one.
 top=$work/borgtop
 saves=.local/share/Steam/steamapps/compatdata/123/pfx/drive_c/users/steamuser
-for f in home/alice/notes.txt home/alice/exports/db.sql persist/etc/nixos/settings.from-pass.json persist/etc/borg/passphrase \
+for f in home/alice/notes.txt home/alice/exports/db.sql persist/etc/nixos/smb-shares.json persist/etc/borg/passphrase \
   home/alice/.local/share/{Steam/userdata/1/save,containers/storage/volumes/db/_data/f,containers/storage/overlay/layer} \
   "home/alice/$saves/save.dat"; do
   mkdir -p "$top/${f%/*}" && echo x >"$top/$f"
@@ -1927,7 +1865,7 @@ taken() { # <archive> [a machine's own lines]...
 plain=$(taken plain)
 own=$(taken own "R /home/alice/.local/share/containers/storage/volumes" "+ home/alice/.local/share/containers/storage/volumes" \
   "R /home/alice/$saves" "+ home/alice/$saves")
-if [[ $plain == "home/alice/exports/db.sql home/alice/notes.txt persist/etc/nixos/settings.from-pass.json" ]]; then
+if [[ $plain == "home/alice/exports/db.sql home/alice/notes.txt persist/etc/nixos/smb-shares.json" ]]; then
   pass "backups: Steam's folder and Podman's volumes aren't in them, exports and the config are"
 else fail "backups took: $plain $(cat "$work/out")"; fi
 if [[ $own == "home/alice/.local/share/Steam/steamapps/compatdata/123/pfx/drive_c/users/steamuser/save.dat home/alice/.local/share/containers/storage/volumes/db/_data/f $plain" ]]; then
@@ -2334,6 +2272,20 @@ for running in yes no; do
   else fail "dns, running=$running (restarted=$restarted): $(head -c 400 "$work/out")"; fi
 done
 
+# turning it off leaves another DNS alone, whichever way it was on
+fake gum '[[ $1 != choose ]] || echo Disable; [[ $1 != style ]] || [[ -t 0 ]] || cat'
+while read -r had has; do
+  echo "$had" >"$work/flake/settings.json"
+  FLAKE_DIR=$work/flake on_tty '' bash "$dns" || true
+  if [[ $(jq -c . "$work/flake/settings.json") == "$has" ]]; then
+    pass "dns: turning Control D off makes $had $has"
+  else fail "dns, off, with $had: $(jq -c . "$work/flake/settings.json") $(head -c 400 "$work/out")"; fi
+done <<'OFF'
+{"encryptedDns":"controld"} {"encryptedDns":"none"}
+{"useControlD":true} {}
+{"useControlD":true,"encryptedDns":"quad9"} {"encryptedDns":"quad9"}
+OFF
+
 # --from-pass asks nothing, so it runs without a terminal, and changes nothing when Pass can't be read
 fake systemctl '[[ $1 == cat ]] && exit 1; echo "systemctl $*" >>"$CALLS"'
 fake pass-cli '[[ $3 == pass://Personal/nixos-settings/controldResolver ]] && echo passid'
@@ -2342,7 +2294,7 @@ flake_at v6.0.0
 echo '{"useControlD": false, "encryptedDns": "quad9"}' >"$work/flake/settings.json"
 FLAKE_DIR=$work/flake bash "$dns" --from-pass >"$work/out" 2>&1 </dev/null || true
 if [[ $(<"$ROOT/persist/etc/controld-resolver") == passid ]] &&
-  [[ $(jq -c '[.useControlD, .encryptedDns]' "$work/flake/settings.json") == '[true,"none"]' ]]; then
+  [[ $(jq -c . "$work/flake/settings.json") == '{"encryptedDns":"controld"}' ]]; then
   pass "dns --from-pass: writes the id from Proton Pass and turns Control D on"
 else fail "dns --from-pass: $(head -c 400 "$work/out")"; fi
 echo '{"useControlD": false}' >"$work/flake/settings.json"

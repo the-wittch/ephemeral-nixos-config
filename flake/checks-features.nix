@@ -18,6 +18,8 @@ let
       c.hardware.nvidia.open
       && c.services.tailscale.enable
       && c.fileSystems ? "/mnt/files"
+      # its settings.json has the useControlD from before 7.0.0
+      && c.systemd.services ? controld-resolver
       && c.boot.loader.limine.secureBoot.enable
       && lib.elem "tpm2-device=auto" c.boot.initrd.luks.devices.cryptroot.crypttabExtraOpts
       && c.services.borgmatic.enable
@@ -37,7 +39,12 @@ let
       && c.services.resolved.settings.Resolve.DNSOverTLS == "yes"
       && c.services.resolved.settings.Resolve.FallbackDNS == ""
       && lib.elem "9.9.9.9#dns.quad9.net" c.services.resolved.settings.Resolve.DNS;
-    feat-network = c: c.services.tailscale.enable && !c.services.opensnitch.enable;
+    feat-network =
+      c:
+      c.services.tailscale.enable
+      && !c.services.opensnitch.enable
+      && c.services.resolved.enable
+      && c.systemd.services ? controld-resolver;
     feat-nvidia-legacy = c: !c.hardware.nvidia.open && c.services.xserver.videoDrivers == [ "nvidia" ];
     feat-nvidia-open = c: c.hardware.nvidia.open;
     feat-pass =

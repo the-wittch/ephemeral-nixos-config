@@ -46,7 +46,7 @@ var titles = map[string]string{
 	"persistence": "What survives a reboot", "backup save": "Save settings and secrets for a reinstall",
 	"backup setup": "Scheduled backups", "backup header": "Copy the LUKS header",
 	"snapshot restore": "Restore from a snapshot", "password": "Change the login password",
-	"shares": "SMB shares", "dns": "Control D", "pass settings": "Settings from Proton Pass",
+	"shares": "SMB shares", "dns": "Control D",
 	"pass ssh-keys": "SSH keys from Proton Pass", "report": "Details for a bug report",
 }
 

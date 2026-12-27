@@ -110,12 +110,17 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         timeout-minutes: 20
         run: .github/eval-checks.sh
-      # the installer pins a release of this repo; a change that would break it shows here, not on Tuesday
+      # The installer pins a release of this repo; a change that would break it shows here, not on
+      # Tuesday. A major version can need changes on both sides: until the installer's are merged,
+      # they're on a branch there named after it, such as v7.
       - name: installer still evaluates
         if: steps.changes.outputs.code == 'true'
         timeout-minutes: 10
         run: |
-          git clone -q --depth 1 https://github.com/the-wittch/ephemeral-nixos.git "$RUNNER_TEMP/installer"
+          installer=https://github.com/the-wittch/ephemeral-nixos.git
+          major=$(sed -nE '/^## [0-9]/{s/^## ([0-9]+)\..*/v\1/p;q}' CHANGELOG.md)
+          branch=$(git ls-remote "$installer" "refs/heads/$major")
+          git clone -q --depth 1 ${branch:+--branch "$major"} "$installer" "$RUNNER_TEMP/installer"
           cd "$RUNNER_TEMP/installer"
           printf '{"username": "alice"}\n' >settings.json
           cp hardware-configuration.example.nix hardware-configuration.nix

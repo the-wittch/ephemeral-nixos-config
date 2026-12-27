@@ -2,6 +2,13 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 7.0.0
+
+### Breaking
+
+- `usePassSettings` and `ephemeral pass settings` are gone, and `settings.from-pass.json` isn't read any more. If you used it, copy its values into `settings.json`, take out `usePassSettings`, `passSettingsVault` and `passSettingsItem`, and delete the file. Where `usePassSettings` is on and the file has a value that `settings.json` doesn't, the update stops and lists what to copy, and the running system stays as it is; otherwise the rebuild gives a warning. The Proton Pass SSH agent, `ephemeral pass ssh-keys` and `ephemeral dns --from-pass` stay as they are.
+- Control D is `"encryptedDns": "controld"` in `settings.json`, in place of `"useControlD": true`. A machine that has it on keeps it, with a warning until you change the line; the next save in `ephemeral setup` or `ephemeral dns` does that too. With another `encryptedDns` next to it the rebuild stops, as before. A module of yours that uses `ephemeral.settings.useControlD` needs `encryptedDns` in its place, as `useControlD` is no longer an option; neither are the three `ephemeral.settings` for Proton Pass above. Before you pin a release older than 7.0.0 again, put `useControlD` back: it doesn't know the new value.
+
 ## 6.12.0
 
 ### Changed

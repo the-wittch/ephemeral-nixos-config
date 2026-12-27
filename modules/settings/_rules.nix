@@ -5,7 +5,7 @@
 # through the settings-contract package of the release it pins.
 let
   choices = import ./_choices.nix;
-  values = key: map (c: c.value) (builtins.filter (c: !(c.useControlD or false)) choices.${key});
+  values = key: map (c: c.value) choices.${key};
   # these end up in shell scripts, such as the login environment
   vault = "[^\"$`\\\\[:cntrl:]]+";
 in
@@ -29,8 +29,6 @@ in
   # an SSH public key: its type, the key, and an optional comment without quotes, $, backticks or
   # backslashes, since the keys are written into sshd's files
   sshKeys = "(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\\.com|sk-ecdsa-sha2-nistp256@openssh\\.com) [A-Za-z0-9+/]+=*( [^\"$`\\\\[:cntrl:]]*)?";
-  passSettingsVault = vault;
-  passSettingsItem = vault;
   passSshVault = vault;
   # not a setting: the id goes in /persist/etc/controld-resolver, root-only
   controldResolver = "[A-Za-z0-9_-]+";

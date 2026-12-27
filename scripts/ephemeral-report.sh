@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 
-# shellcheck disable=SC2154 # pass_keys comes from the prelude
 set -euo pipefail
 
 usage() {
@@ -60,7 +59,7 @@ report() {
           if .key == "sshKeys" or .key == "customDns" then .value |= "\(length) given"
           elif .key | IN("desktop", "profile", "nvidia", "extras", "laptop", "fingerprint",
             "secureBoot", "tpmUnlock", "encryptedDns", "useControlD", "useTailscale", "server",
-            "useOpenSnitch", "flatpakUpdates", "usePassSettings", "usePassSshAgent", "locale",
+            "useOpenSnitch", "flatpakUpdates", "usePassSshAgent", "locale",
             "keyboardLayout", "keyboardVariant", "diskDevice", "swapSize") then .
           else empty end)
       | map("  - \(.key): \(.value)")
@@ -74,11 +73,6 @@ report() {
     echo "- desktop running: $running"
   else
     echo "- desktop running: $running; $next after the next rebuild"
-  fi
-  # which ones, not what they are
-  if [[ -f $flake/settings.from-pass.json && $(setting usePassSettings 2>/dev/null) == true ]]; then
-    jq -r '"- settings that come from Proton Pass: " + ([keys[] | select(IN($ARGS.positional[]))] | join(", "))' \
-      "$flake/settings.from-pass.json" --args "${pass_keys[@]}" useControlD || unreadable settings.from-pass.json
   fi
   if [[ -f $flake/apps.json ]]; then
     jq -r '"- apps: " + join(", ")' "$flake/apps.json" || unreadable apps.json

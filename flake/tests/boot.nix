@@ -39,7 +39,7 @@ in
               swapSize = "1G";
               timeZone = "UTC";
               desktop = "gnome";
-              useControlD = true;
+              encryptedDns = "controld";
             };
 
             boot.consoleLogLevel = lib.mkForce 7;

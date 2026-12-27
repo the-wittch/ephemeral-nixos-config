@@ -4,7 +4,6 @@
 { lib }:
 let
   rules = import ../settings/_rules.nix;
-  pass = import ../settings/_pass-keys.nix;
   choices = import ../settings/_choices.nix;
   initrdKey = import ../_initrd-ssh-key.nix;
   backup = import ../_backup.nix;
@@ -28,7 +27,6 @@ in
 + "backup_label_re=${lib.escapeShellArg backup.label}\n"
 + "backup_repo_re=${lib.escapeShellArg backup.repository}\n"
 + array "app_categories" categories
-+ array "pass_keys" pass
 # what each setting may be, as a rebuild checks it
 + "declare -A setting_re=(\n"
 + lib.concatStrings (

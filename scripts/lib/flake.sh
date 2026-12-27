@@ -31,29 +31,16 @@ settings_json() {
   die "missing $dir/settings.json"
 }
 
-# <setting>: what the next rebuild takes for it: from settings.json, or from Proton Pass's file where
-# that's merged over it, or else the default. A list has spaces between its entries; null is empty.
+# <setting>: what the next rebuild takes for it: from settings.json, or else the default. A list has
+# spaces between its entries; null is empty.
 # shellcheck disable=SC2154,SC2329 # from the prelude; not every command calls it
 setting() {
-  local dir file pass=/dev/null
-  dir=$(flake_dir)
-  file=$(settings_json "$dir") || exit 1
-  [[ ! -f $dir/settings.from-pass.json ]] || pass=$dir/settings.from-pass.json
+  local file
+  file=$(settings_json "$(flake_dir)") || exit 1
   # shellcheck disable=SC2016 # jq's variables
-  jq -r --arg k "$1" --argjson defaults "$settings_defaults" --slurpfile pass "$pass" '
-    (if .usePassSettings == true then $pass[0] // {} else {} end
-      | with_entries(select((.key | IN($ARGS.positional[])) or . == {key: "useControlD", value: true}))) as $over
-    | ($defaults + . + $over)[$k]
-    | if . == null then empty elif type == "array" then join(" ") else . end' "$file" --args "${pass_keys[@]}"
-}
-
-# <setting>: whether Proton Pass's file has the say on it
-# shellcheck disable=SC2329 # not every command calls it
-from_pass() {
-  local dir
-  dir=$(flake_dir)
-  [[ -f $dir/settings.from-pass.json && $(setting usePassSettings) == true ]] &&
-    jq -e --arg k "$1" 'has($k)' "$dir/settings.from-pass.json" >/dev/null
+  jq -r --arg k "$1" --argjson defaults "$settings_defaults" "$(dns_moved_jq)"'
+    ($defaults + dns_moved)[$k]
+    | if . == null then empty elif type == "array" then join(" ") else . end' "$file"
 }
 
 # the installer leaves the flake to root

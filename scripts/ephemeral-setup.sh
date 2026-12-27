@@ -32,20 +32,18 @@ fi
 
 # what the settings are read from. The screen reads them again for each check, so they have to be
 # the same at the end: what's saved is what the review showed.
-settings_now() {
-  cat "$SETTINGS"
-  [[ ! -e $flake/settings.from-pass.json ]] || cat "$flake/settings.from-pass.json"
-}
-settings_were=$(settings_now)
+settings_were=$(<"$SETTINGS")
 
 declare -A was=()
 for k in profile desktop server timeZone locale keyboardLayout keyboardVariant extras usePassSshAgent \
-  passSshVault useOpenSnitch useTailscale fingerprint encryptedDns useControlD customDns secureBoot \
+  passSshVault useOpenSnitch useTailscale fingerprint encryptedDns customDns secureBoot \
   tpmUnlock batteryChargeLimit; do
   was[$k]=$(setting "$k")
 done
-pass_controld=
-if [[ ${was[useControlD]} == true ]] && from_pass useControlD; then pass_controld=1; fi
+
+# the other DNS in a settings.json that has useControlD on too, which a rebuild refuses
+other_dns=$(jq -r 'select(.useControlD == true and (.profile // "full") != "minimal")
+  | .encryptedDns // "none" | select(IN("none", "controld") | not)' "$SETTINGS")
 
 declare -A label=(
   [profile]="Profile"
@@ -118,26 +116,18 @@ battery_offered() {
 # shellcheck disable=SC2016 # jq's variables
 questions() {
   local k more options
-  local -a desktops dns=() rows
+  local -a desktops rows
   local full='{"when": {"profile": ["full"]}}'
 
   form_field profile choice "${label[profile]}" "${was[profile]}" \
     "{\"options\": $(menu_options profile "${was[profile]}" "${menu_profile[@]}")}"
-  if from_pass desktop; then
-    form_note "The desktop, ${was[desktop]}, comes from Proton Pass. Change it there, then: ephemeral pass settings"
-  else
-    mapfile -t desktops < <(desktops_offered)
-    form_field desktop choice "${label[desktop]}" "${was[desktop]}" \
-      "{\"options\": $(menu_options desktop "${was[desktop]}" "${desktops[@]}")}"
-  fi
+  mapfile -t desktops < <(desktops_offered)
+  form_field desktop choice "${label[desktop]}" "${was[desktop]}" \
+    "{\"options\": $(menu_options desktop "${was[desktop]}" "${desktops[@]}")}"
 
   form_heading "Time zone, language and keyboard"
   for k in timeZone locale keyboardLayout keyboardVariant; do
-    if from_pass "$k"; then
-      form_note "The ${label[$k],,} comes from Proton Pass. Change it there, then: ephemeral pass settings"
-    else
-      form_field "$k" text "${label[$k]}" "${was[$k]}" "$(jq -nc --arg h "${like[$k]}" '{help: $h}')"
-    fi
+    form_field "$k" text "${label[$k]}" "${was[$k]}" "$(jq -nc --arg h "${like[$k]}" '{help: $h}')"
   done
 
   form_heading "Options"
@@ -145,11 +135,8 @@ questions() {
     more='{}'
     case $k in
       extras | usePassSshAgent) more=$full ;;
-      useOpenSnitch)
-        # OpenSnitch asks on the screen
-        if from_pass desktop && [[ ${was[desktop]} == none ]]; then continue; fi
-        more='{"when": {"profile": ["full"]}, "unless": {"desktop": ["none"]}}'
-        ;;
+      # OpenSnitch asks on the screen
+      useOpenSnitch) more='{"when": {"profile": ["full"]}, "unless": {"desktop": ["none"]}}' ;;
     esac
     form_field "$k" tick "${label[$k]}" "$([[ ${was[$k]} == true ]] && echo true || echo false)" "$more"
     [[ $k != usePassSshAgent ]] ||
@@ -158,19 +145,12 @@ questions() {
 
   form_heading "Network"
   # Control D needs the full profile
-  for k in "${menu_encryptedDns[@]}"; do [[ $k == controld ]] || dns+=("$k"); done
-  if [[ -n $pass_controld ]]; then
-    options=$(menu_options encryptedDns "${was[encryptedDns]}" "${dns[@]}")
-    form_note "Control D is on through Proton Pass, so the DNS isn't asked about here." "$full"
-    form_field dns choice "${label[dns]}" "${was[encryptedDns]}" "{\"options\": $options, \"unless\": {\"profile\": [\"full\"]}}"
-  else
-    options=$(menu_options encryptedDns "${was[encryptedDns]}" "${menu_encryptedDns[@]}" |
-      jq -c 'map(if .value == "controld" then .when = {profile: ["full"]} else . end)')
-    k=${was[encryptedDns]}
-    [[ ${was[useControlD]} != true ]] || k=controld
-    form_field dns choice "${label[dns]}" "$k" \
-      "$(jq -nc --argjson o "$options" --arg f "${was[encryptedDns]}" '{options: $o, fallback: $f}')"
-  fi
+  options=$(menu_options encryptedDns "${was[encryptedDns]}" "${menu_encryptedDns[@]}" |
+    jq -c 'map(if .value == "controld" then .when = {profile: ["full"]} else . end)')
+  k=${was[encryptedDns]}
+  [[ $k != controld ]] || k=${other_dns:-none}
+  form_field dns choice "${label[dns]}" "${was[encryptedDns]}" \
+    "$(jq -nc --argjson o "$options" --arg f "$k" '{options: $o, fallback: $f}')"
   form_field customDns text "${label[customDns]}" "${was[customDns]}" \
     '{"when": {"dns": ["custom"]}, "help": "address#name, separated by spaces, e.g. 194.242.2.2#dns.mullvad.net"}'
   more='{"when": {"dns": ["controld"]}, "placeholder": "your-resolver-id"}'
@@ -217,14 +197,14 @@ dns_new=
 
 # what the answers change, or what's wrong with them; the ones that weren't asked stay as they are
 weigh() {
-  local k v allowed profile=${given[profile]:-${was[profile]}} dns_was=${was[encryptedDns]} both=
+  local k v allowed profile=${given[profile]:-${was[profile]}} dns_was=${was[encryptedDns]}
   local -a list
 
   for k in profile desktop; do
     v=${given[$k]:-${was[$k]}}
     [[ $v != "${was[$k]}" ]] || continue
     if [[ $k == desktop ]]; then allowed=$(desktops_offered); else allowed=$(printf '%s\n' "${menu_profile[@]}"); fi
-    if from_pass "$k" || ! grep -qxF -- "$v" <<<"$allowed"; then
+    if ! grep -qxF -- "$v" <<<"$allowed"; then
       form_errors[$k]="'$v' isn't one of the choices here"
       continue
     fi
@@ -264,29 +244,19 @@ weigh() {
     form_change "Vault" "${was[passSshVault]}" "$v"
   fi
 
-  if [[ $profile == full && ${was[useControlD]} == true ]]; then
-    # only one of them can have the DNS, so a rebuild refuses both
-    [[ $dns_was == none ]] || both=1
-    dns_was=controld
-  fi
+  # on the small install Control D is ignored, so it's left alone there
+  if [[ $dns_was == controld && $profile != full ]]; then dns_was=${other_dns:-none}; fi
   v=${given[dns]:-}
   if [[ -n $v && $v != "$dns_was" && " ${menu_encryptedDns[*]} " != *" $v "* ]] || [[ $v == controld && $profile != full ]]; then
     form_errors[dns]="'$v' isn't one of the choices here"
   elif [[ -n $v ]]; then
     dns_new=$v
-    if [[ $v != "$dns_was" || -n $both ]]; then
-      if [[ $v == controld ]]; then
-        change_text encryptedDns none
-        change useControlD true
-      else
-        change_text encryptedDns "$v"
-        # on the small install Control D is ignored, so it's left alone there
-        if [[ ${was[useControlD]} == true && ($profile == full || $v != none) ]]; then change useControlD false; fi
-      fi
+    if [[ $v != "$dns_was" || -n $other_dns ]]; then
+      change_text encryptedDns "$v"
       if [[ $v != "$dns_was" ]]; then
         form_change DNS "$(name_of "encryptedDns/$dns_was")" "$(name_of "encryptedDns/$v")"
-      else
-        form_change DNS "Control D and $(name_of "encryptedDns/${was[encryptedDns]}")" "Control D only"
+      elif [[ $v == controld ]]; then
+        form_change DNS "Control D and $(name_of "encryptedDns/$other_dns")" "Control D only"
       fi
     fi
   fi
@@ -371,7 +341,7 @@ esac
 
 answers=$(ask_screen form)
 [[ -n $answers ]] || exit 0
-[[ $(settings_now) == "$settings_were" ]] ||
+[[ $(<"$SETTINGS") == "$settings_were" ]] ||
   die "$SETTINGS was changed while the questions were open, so nothing was saved. Run ephemeral setup again"
 read_answers "$answers"
 weigh
@@ -417,10 +387,10 @@ else
   [[ -w $SETTINGS ]] || die "$SETTINGS is not writable"
   lock_flake "$flake"
   # the disk's passphrase can take a while to be typed
-  [[ $(settings_now) == "$settings_were" ]] ||
+  [[ $(<"$SETTINGS") == "$settings_were" ]] ||
     die "$SETTINGS was changed meanwhile, so the settings weren't saved"
   # shellcheck disable=SC2016 # jq's variable
-  jq_edit_locked "$SETTINGS" --argjson new "$new" '. + $new
+  jq_edit_locked "$SETTINGS" --argjson new "$new" "$(dns_moved_jq)"' dns_moved + $new
     | if ($new | has("batteryChargeLimit")) and .batteryChargeLimit == null then del(.batteryChargeLimit) else . end'
   unlock_flake
   echo "Saved $SETTINGS"
@@ -448,7 +418,7 @@ if [[ $profile == full ]]; then
   if on usePassSshAgent; then
     echo "- Run pass-cli login if you haven't, then log out and back in once more."
   fi
-  if [[ $dns_new == controld || -n $pass_controld ]] && ! controld_id_there; then
+  if [[ $dns_new == controld ]] && ! controld_id_there; then
     echo "- Run ephemeral dns to enter your Control D resolver id."
   fi
 fi

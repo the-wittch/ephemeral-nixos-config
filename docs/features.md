@@ -59,7 +59,7 @@ It's strict: when the provider can't be reached over TLS, names don't resolve, r
 
 ## Control D
 
-For your own filtering rules, Control D gives you a resolver id. It's only on the full system, and can't be on together with `encryptedDns`.
+For your own filtering rules, Control D gives you a resolver id. It's only on the full system.
 
 Pick Control D under DNS in `ephemeral setup`, and give the id there. To change only that, or to turn it off:
 
@@ -68,7 +68,7 @@ ephemeral dns
 ephemeral update
 ```
 
-Either one stores your resolver id in `/persist/etc/controld-resolver` (root only, never in the Nix store) and sets `useControlD`. All DNS then goes over TLS to Control D, with no fallback servers. The id is part of the server name, `<id>-<hostname>.dns.controld.com`, which TLS sends unencrypted, so your network can see both. The hostname is how Control D tells your devices apart in its dashboard and logs; renaming the machine shows up there as a new device. It tells Control D which settings to use; it doesn't log you in.
+Either one stores your resolver id in `/persist/etc/controld-resolver` (root only, never in the Nix store) and sets `"encryptedDns": "controld"` in `settings.json`. All DNS then goes over TLS to Control D, with no fallback servers. The id is part of the server name, `<id>-<hostname>.dns.controld.com`, which TLS sends unencrypted, so your network can see both. The hostname is how Control D tells your devices apart in its dashboard and logs; renaming the machine shows up there as a new device. It tells Control D which settings to use; it doesn't log you in.
 
 With the id in Proton Pass, `ephemeral dns --from-pass` takes it from there and turns Control D on without asking anything. It reads `pass://Personal/nixos-settings/controldResolver`; give it another `pass://VAULT/ITEM/FIELD` if yours is somewhere else.
 
@@ -279,20 +279,9 @@ direnv allow
 
 ## Proton Pass
 
-The [SSH agent](#ssh-agent), the [Control D id](#control-d) and the [backup passphrase](backup.md) can each come from Proton Pass by themselves. `usePassSettings`, below, isn't needed for any of them and goes away in the next major version; put those values in `settings.json` instead.
+The [SSH agent](#ssh-agent), the [Control D id](#control-d) and the [backup passphrase](backup.md) can each come from Proton Pass.
 
-`ephemeral pass settings` reads an item (vault `passSettingsVault` and item `passSettingsItem`, by default `Personal` and `nixos-settings`) and writes `settings.from-pass.json`, which is merged over `settings.json` when `usePassSettings` is true. Fields it understands, and the only ones the rebuild takes from that file:
-
-- `hostname`, `username`, `diskDevice`, `swapSize`, `timeZone`, `desktop`
-- `controldResolver`, written to `/persist/etc/controld-resolver`; it also turns on `useControlD`
-
-```bash
-pass-cli login
-ephemeral pass settings
-ephemeral update
-```
-
-`ephemeral pass ssh-keys` writes the public half of each SSH key item in `passSshVault` to `~/.ssh/<title>.pub` (lowercased, with anything but letters, digits, `.`, `_` and `-` turned into `_`), for `IdentityFile` lines. It only opens SSH key items. `--list` shows what it would write. `PASS_SETTINGS_VAULT`, `PASS_SETTINGS_ITEM` and `PASS_SSH_VAULT` (or `--vault`) change where they look.
+`ephemeral pass ssh-keys` writes the public half of each SSH key item in `passSshVault` to `~/.ssh/<title>.pub` (lowercased, with anything but letters, digits, `.`, `_` and `-` turned into `_`), for `IdentityFile` lines. It only opens SSH key items. `--list` shows what it would write. `PASS_SSH_VAULT` (or `--vault`) changes where it looks.
 
 ### SSH agent
 

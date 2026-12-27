@@ -60,7 +60,6 @@
       description = "a plain desktop now; run ephemeral setup for the rest later";
     }
   ];
-  # Control D is in the same menu, but it's useControlD with encryptedDns left at none
   encryptedDns = [
     {
       value = "none";
@@ -86,7 +85,6 @@
       value = "controld";
       label = "Control D";
       description = "DNS over TLS to your own Control D resolver";
-      useControlD = true;
     }
     {
       value = "custom";

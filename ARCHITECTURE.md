@@ -27,7 +27,6 @@ Every fact the two repos share has one owner. The other side reads it from a rel
 |---|---|---|
 | the settings: names, rules, defaults | `modules/settings/_rules.nix` and `_schema.nix` | the rebuild; `controld.nix` and the helper commands, through `modules/packages/_prelude.nix`; exported for the installer as the `settings-contract` package and the `settings` output |
 | the menus: each value a desktop, driver, profile or DNS setting can have, in order, with its name and line | `modules/settings/_choices.nix`, which `_rules.nix` takes the allowed values from | `ephemeral-setup`, through the prelude; the installer's screens and plain prompts, through `settings-contract` |
-| what `settings-from-pass` copies from Proton Pass | `modules/settings/_pass-keys.nix` | the settings loader, which takes nothing else from that file, and `settings-from-pass`, through the prelude |
 | the wallpaper and the snowflake logo | `assets/wallpaper.svg` and `modules/branding/_logo.sh` | the desktops, the splash, fastfetch, and the installer, through the `wallpaper` and `welcome-logo` packages |
 | the colours and typefaces | `modules/branding/tokens.json`, from the website ([DESIGN.md](DESIGN.md)) | Stylix's scheme and fonts, the `gum` menus through the prelude, `scripts/ephemeral/internal/style` (tested against it), and the installer's screens and console, through the `design-tokens` package |
 | the app catalog: ids, labels, categories, defaults, desktops | `ephemeral.apps`, one file per category in `modules/apps/` | `ephemeral-apps`, `host-builder.nix`, and the installer, through the `app-catalog` package |
@@ -118,7 +117,7 @@ Encrypted DNS and Control D have no plaintext fallback: `boot` checks it with Co
 
 1. **One command per job.** `ephemeral-update` rebuilds, checks, rolls back and moves releases; `ephemeral-doctor` diagnoses. `ephemeral` is how a user reaches them, `ephemeral update` running `ephemeral-update` in its place with the same arguments, so it's one more name for each, never a second way of doing a job; it does nothing itself apart from displaying, and never adds sudo. Nothing tells a user to type `nixos-rebuild` or `path:` for an everyday job.
 2. **Every error says what to do next**, in plain words, with the command when there is one.
-3. **Commands say what they're about to change**, and in a terminal ask before a new release, going back to an older system, or touching the disk's keys. A plain `ephemeral update`, `ephemeral apps add` and `remove`, and `ephemeral pass settings` do what they're told straight away. Commands that only look don't need sudo.
+3. **Commands say what they're about to change**, and in a terminal ask before a new release, going back to an older system, or touching the disk's keys. A plain `ephemeral update`, and `ephemeral apps add` and `remove`, do what they're told straight away. Commands that only look don't need sudo.
 4. **`ephemeral-update` only offers a newer, well-formed release tag**, shows what changed, and names a new major version before asking.
 5. **Commands on the small install** are the ones a machine needs before it has the full system: update, doctor, setup, password, backup, report and the LUKS header backup.
 

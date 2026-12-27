@@ -20,7 +20,7 @@ The installer sets up the full system by default. Next to a plain desktop, it ad
 - Rebuilds through [nh](https://github.com/nix-community/nh), with a summary of what changed.
 - `,` to run any program once without installing it, and the package to install when a command isn't there.
 - Laptop extras (thermald, battery reporting, fingerprint login) when the hardware is there.
-- Optional NVIDIA drivers, Tailscale, encrypted DNS (Cloudflare, Quad9, AdGuard, Control D or your own servers), SMB mounts, and machine settings pulled from Proton Pass.
+- Optional NVIDIA drivers, Tailscale, encrypted DNS (Cloudflare, Quad9, AdGuard, Control D or your own servers) and SMB mounts.
 
 Apps come from `ephemeral apps`. It starts with an everyday set ticked (Firefox, VLC, 7-Zip, htop and a few more), and Steam, VS Code, Brave, Nerd Fonts and over 100 others are there to pick. `"extras": true` adds shell tools: atuin, fzf, bat, tealdeer, yazi, btop and fastfetch, which greets each new Ghostty window with the wallpaper's snowflake.
 
@@ -56,7 +56,7 @@ ephemeral setup
 
 It switches between the full system and the small install (`"profile": "full"` or `"minimal"`), asks for the desktop, the time zone, language and keyboard, the options you want (extras, OpenSnitch, the Proton Pass SSH agent, Tailscale, fingerprint login) and where DNS goes, then rebuilds. Enter keeps what's there, and only what you change is written to `settings.json`. After a small install, this is how you get the rest. Log out and back in when it's done.
 
-`extras`, `useControlD`, `usePassSshAgent`, the apps in `apps.json` and SMB shares only apply to the full system; on the small install the rebuild warns that they're ignored.
+`extras`, Control D, `usePassSshAgent`, the apps in `apps.json` and SMB shares only apply to the full system; on the small install the rebuild warns that they're ignored.
 
 To add or remove apps without touching Nix, run `ephemeral apps` and tick the ones you want. They're saved to `apps.json` and installed at the next rebuild.
 
@@ -138,7 +138,6 @@ and update it with `nix flake update nixpkgs --flake /persist/etc/nixos`. That c
 | `ephemeral report` | `ephemeral-report` | system details to paste into a bug report |
 | `ephemeral dns` | `controld-setup` | set or turn off the Control D resolver id |
 | `ephemeral shares` | `smb-setup` | add or remove SMB shares |
-| `ephemeral pass settings` | `settings-from-pass` | pull settings from Proton Pass |
 | `ephemeral pass ssh-keys` | `ssh-pubs-from-pass` | write SSH public keys from Proton Pass to `~/.ssh` |
 
 Each runs the command on the right, with its own options, questions and exit code, and the names on the right work as before. Most of them ask what to do; `--help` on one shows its options. The small install has `update`, `doctor`, `persistence`, `setup`, `password`, `backup save`, `backup setup`, `backup header` and `report`; the others say so, and that `ephemeral setup` adds them.

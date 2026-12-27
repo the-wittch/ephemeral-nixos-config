@@ -255,8 +255,7 @@ func help(e Env, w io.Writer) {
 	fmt.Fprintln(w, `
 --help on any of them shows its options, as in ephemeral update --help. In a terminal, a new
 release and going back to an older system are asked about first; a plain update rebuilds, and
-apps add, apps remove and pass settings save, straight away. The ones that only look don't
-need sudo. Each also has its own name, such as ephemeral-update, which works as before.`)
+apps add and apps remove save, straight away. The ones that only look don't need sudo. Each also has its own name, such as ephemeral-update, which works as before.`)
 }
 
 func groupHelp(w io.Writer, word string, g []commands.Command) {
