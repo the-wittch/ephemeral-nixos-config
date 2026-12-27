@@ -1,7 +1,7 @@
 { lib, ... }:
 {
   perSystem =
-    { pkgs, ... }:
+    { config, pkgs, ... }:
     {
       checks.scripts-behaviour =
         pkgs.runCommand "scripts-behaviour"
@@ -27,6 +27,8 @@
             APP_RULE = ../../tests/app-rule.json;
             INSTALL_FLATPAKS = ../../modules/apps/_install-flatpaks.sh;
             FROM_FLATPAK = ../../modules/apps/_from-flatpak.sh;
+            # the real one, for the screens; the rest of the tests have a fake
+            EPHEMERAL_PROGRAM = lib.getExe' config.packages.ephemeral "ephemeral";
             # what packages.nix puts in front of every command
             PRELUDE = pkgs.writeText "prelude.sh" (import ../../modules/packages/_prelude.nix { inherit lib; });
           }

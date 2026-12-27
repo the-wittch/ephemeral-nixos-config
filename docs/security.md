@@ -84,7 +84,7 @@ Each secret has its own way to change it:
 - **TPM PIN**: `ephemeral setup`, and pick the option that enrolls the PIN again. It asks for the passphrase, then the new PIN twice.
 - **The machine's SSH host key**, with SSH turned on: `sudo rm /persist/etc/ssh/ssh_host_*` and `sudo systemctl restart sshd`, which makes new ones. Computers that connect to this one then warn that the key changed, until you remove the old one from their `known_hosts`.
 - **Your own SSH keys**: in Proton Pass, if you use the [SSH agent](features.md#ssh-agent); otherwise the files in `~/.ssh`. Replace the public half wherever it's authorized, `sshKeys` on a server included.
-- **The Control D id and SMB passwords**: `ephemeral dns` and `ephemeral shares`.
+- **The Control D id and SMB passwords**: `ephemeral dns`, or `ephemeral setup`, and `ephemeral shares`.
 - **Syncthing's web page password**: `rm /persist/etc/syncthing/gui-password`, then `sudo systemctl restart syncthing-gui-password syncthing-init` makes a new one.
 - **The scheduled backups' passphrase**: `sudo borgmatic key change-passphrase` changes it in each repository, then write the new one to `/persist/etc/borg/passphrase` with `sudo tee`. Their SSH key: remove `/persist/etc/borg/ssh_key*`, run `ephemeral backup setup` for a new one, and replace the old one where it's authorized.
 - **Secure Boot keys**: only worth replacing if they leaked. That means Setup Mode again and new keys, as in [Secure Boot](#secure-boot), and the old ones stay in the snapshots until those expire.

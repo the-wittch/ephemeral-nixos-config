@@ -140,18 +140,25 @@ let
         modules = [ { ephemeral.settings.useTailscale = lib.mkForce true; } ];
       }).config.warnings;
   # GNOME and Plasma come with one; without any, GParted and other pkexec apps can't ask for a password
-  noPolkitAgent = lib.filter (
-    desktop:
-    let
-      c = config.flake.nixosConfigurations."${desktop}-full".config;
-      settings = c.home-manager.users.${c.ephemeral.settings.username}.programs.noctalia.settings or { };
-    in
-    !(
-      c.services.desktopManager.gnome.enable
-      || c.services.desktopManager.plasma6.enable
-      || settings.shell.polkit_agent or false
-    )
-  ) desktops;
+  noPolkitAgent =
+    lib.filter
+      (
+        name:
+        let
+          c = config.flake.nixosConfigurations.${name}.config;
+        in
+        !(
+          c.services.desktopManager.gnome.enable
+          || c.services.desktopManager.plasma6.enable
+          || (c.programs.noctalia.enable && c.environment.etc ? "xdg/noctalia/ephemeral.toml")
+        )
+      )
+      (
+        lib.concatMap (desktop: [
+          "${desktop}-full"
+          "${desktop}-minimal"
+        ]) desktops
+      );
   # docs/customizing.md says anything with an option can be turned off, the theme included
   withoutStylix = lib.concatMapStrings (
     desktop:

@@ -6,13 +6,18 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sort"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
 	"ephemeral/internal/commands"
+	"ephemeral/internal/keys"
+	"ephemeral/internal/screen"
 	"ephemeral/internal/style"
-	tea "github.com/charmbracelet/bubbletea"
 )
 
 type item struct {
@@ -184,22 +189,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case shownMsg:
 		m.outTitle, m.scroll, m.running = msg.title, 0, ""
 		m.output = strings.Split(strings.TrimRight(msg.out, "\n"), "\n")
+		for i, l := range m.output {
+			m.output[i] = untab(l)
+		}
 		if msg.err != nil {
 			m.output = append(m.output, "", "("+msg.err.Error()+")")
 		}
-	case tea.KeyMsg:
-		return m.key(msg)
+	case tea.KeyPressMsg:
+		return m.key(keys.Plain(msg))
+	case tea.PasteMsg:
+		if m.asking != nil {
+			m.typed += msg.Content
+		}
 	}
 	return m, nil
 }
 
-func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
-	if k.Type == tea.KeyCtrlC {
+func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if k.String() == "ctrl+c" {
 		return m, tea.Quit
 	}
 	if m.asking != nil {
-		switch k.Type {
-		case tea.KeyEsc:
+		switch k.Code {
+		case tea.KeyEscape:
 			m.asking, m.typed = nil, ""
 		case tea.KeyEnter:
 			it, arg := m.asking, strings.TrimSpace(m.typed)
@@ -211,10 +223,8 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if r := []rune(m.typed); len(r) > 0 {
 				m.typed = string(r[:len(r)-1])
 			}
-		case tea.KeySpace:
-			m.typed += " "
-		case tea.KeyRunes:
-			m.typed += string(k.Runes)
+		default:
+			m.typed += k.Text
 		}
 		return m, nil
 	}
@@ -228,7 +238,7 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.scroll = min(max(0, len(m.output)-m.bodyHeight()), m.scroll+1)
 		case "pgup":
 			m.scroll = max(0, m.scroll-m.bodyHeight())
-		case "pgdown", " ":
+		case "pgdown", "space":
 			m.scroll = min(max(0, len(m.output)-m.bodyHeight()), m.scroll+m.bodyHeight())
 		}
 		return m, nil
@@ -275,6 +285,16 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// untab puts spaces for tabs, which Bubble Tea leaves out
+func untab(line string) string {
+	parts := strings.Split(line, "\t")
+	out := parts[0]
+	for _, p := range parts[1:] {
+		out += strings.Repeat(" ", 8-ansi.StringWidth(out)%8) + p
+	}
+	return out
+}
+
 var sDim = style.MutedS
 
 func fit(s string, w int) string { return style.Fit(s, w) }
@@ -282,7 +302,15 @@ func fit(s string, w int) string { return style.Fit(s, w) }
 // the header takes two lines and the footer one
 func (m Model) bodyHeight() int { return max(m.height-3, 1) }
 
-func (m Model) View() string {
+func (m Model) View() tea.View {
+	v := tea.NewView(m.screen())
+	v.AltScreen = true
+	// ctrl+c works on a layout without Latin letters too
+	v.KeyboardEnhancements.ReportAlternateKeys = true
+	return v
+}
+
+func (m Model) screen() string {
 	var body []string
 	screen := "menu"
 	footer := style.Keys(m.width, "↑↓", "move", "enter", "open", "?", "help", "q", "quit")
@@ -359,6 +387,8 @@ func (m Model) View() string {
 // ExecRunner gives the terminal to the command with Bubble Tea's ExecProcess.
 func ExecRunner(argv []string, pause bool, done func(error) tea.Msg) tea.Cmd {
 	cmd := exec.Command(argv[0], argv[1:]...)
+	// it needs the terminal, which the screen's own output isn't always
+	cmd.Stdout = os.Stdout
 	if !pause {
 		return tea.ExecProcess(cmd, done)
 	}
@@ -371,8 +401,12 @@ type pausing struct {
 }
 
 func (p *pausing) SetStdin(r io.Reader)  { p.cmd.Stdin = r }
-func (p *pausing) SetStdout(w io.Writer) { p.cmd.Stdout = w }
 func (p *pausing) SetStderr(w io.Writer) { p.cmd.Stderr = w }
+func (p *pausing) SetStdout(w io.Writer) {
+	if p.cmd.Stdout == nil {
+		p.cmd.Stdout = w
+	}
+}
 
 func (p *pausing) Run() error {
 	err := p.cmd.Run()
@@ -388,7 +422,7 @@ func waitForEnter(in io.Reader, out io.Writer, err error) {
 	if err != nil {
 		msg = fmt.Sprintf("It stopped with an error (%v). %s", err, msg)
 	}
-	fmt.Fprint(out, "\n"+sDim.Render(msg)+" ")
+	fmt.Fprint(style.Out(out), "\n"+sDim.Render(msg)+" ")
 	_, _ = bufio.NewReader(in).ReadString('\n')
 }
 
@@ -402,6 +436,6 @@ func ExecCapture(argv []string) (string, error) {
 }
 
 func Run(cs []commands.Command, self, release string, lookPath func(string) (string, error)) error {
-	_, err := tea.NewProgram(New(cs, self, release, lookPath, ExecRunner, ExecCapture), tea.WithAltScreen()).Run()
+	_, err := screen.Run(New(cs, self, release, lookPath, ExecRunner, ExecCapture))
 	return err
 }

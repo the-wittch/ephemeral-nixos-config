@@ -9,8 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 )
 
 func luminance(hex string) float64 {
@@ -36,7 +37,7 @@ func contrast(a, b string) float64 {
 // text in these colours has to be readable: 4.5:1, WCAG's for ordinary text, on the site's
 // background and on white; faint and unknown are for what's secondary, so 3:1
 func TestEveryColourThatCarriesTextCanBeRead(t *testing.T) {
-	for name, c := range map[string]lipgloss.CompleteAdaptiveColor{
+	for name, c := range map[string]Token{
 		"muted": Muted, "brand-primary": BrandPrimary, "brand-secondary": BrandSecondary,
 		"brand-highlight": BrandHighlight, "success": Success, "warning": Warning, "critical": Critical,
 		"faint": Faint,
@@ -119,6 +120,31 @@ func TestLightOrDarkComesFromTheEnvironmentNotAQuery(t *testing.T) {
 	}
 }
 
+func TestColoursFollowTheTerminal(t *testing.T) {
+	// the tests' own output isn't a terminal
+	was := termenv.DefaultOutput()
+	termenv.SetDefaultOutput(termenv.NewOutput(os.Stdout, termenv.WithTTY(true)))
+	defer termenv.SetDefaultOutput(was)
+	for _, c := range []struct {
+		term, colorterm, noColor string
+		want                     colorprofile.Profile
+	}{
+		{"linux", "", "", colorprofile.ANSI},
+		{"xterm-256color", "", "", colorprofile.ANSI256},
+		{"xterm-256color", "truecolor", "", colorprofile.TrueColor},
+		{"vt220", "", "", colorprofile.NoTTY},
+		{"linux", "", "1", colorprofile.NoTTY},
+		{"xterm-256color", "truecolor", "yes", colorprofile.NoTTY},
+	} {
+		t.Setenv("TERM", c.term)
+		t.Setenv("COLORTERM", c.colorterm)
+		t.Setenv("NO_COLOR", c.noColor)
+		if got := terminalProfile(); got != c.want {
+			t.Errorf("TERM=%s COLORTERM=%s NO_COLOR=%s: %v, want %v", c.term, c.colorterm, c.noColor, got, c.want)
+		}
+	}
+}
+
 // the token file the desktop's theme and the installer are built from; the build passes its path
 func TestTheColoursAreTheTokenFiles(t *testing.T) {
 	path := os.Getenv("EPHEMERAL_TOKENS")
@@ -136,7 +162,7 @@ func TestTheColoursAreTheTokenFiles(t *testing.T) {
 	if err := json.Unmarshal(raw, &tokens); err != nil {
 		t.Fatal(err)
 	}
-	ours := map[string]lipgloss.CompleteAdaptiveColor{
+	ours := map[string]Token{
 		"muted": Muted, "faint": Faint, "line": Line, "surfaceSelected": SurfaceSelected,
 		"brandPrimary": BrandPrimary, "brandSecondary": BrandSecondary, "brandHighlight": BrandHighlight,
 		"success": Success, "warning": Warning, "critical": Critical,

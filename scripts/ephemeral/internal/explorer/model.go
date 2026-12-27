@@ -4,7 +4,9 @@ import (
 	"path"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
+
+	"ephemeral/internal/keys"
 )
 
 type node struct {
@@ -228,16 +230,32 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.goStep()
 		}
 		return m, nil
-	case tea.KeyMsg:
-		return m.key(msg)
+	case tea.KeyPressMsg:
+		return m.key(keys.Plain(msg))
+	case tea.PasteMsg:
+		if m.mode != browsing {
+			m.typed += msg.Content
+			m.search()
+		}
 	}
 	return m, nil
 }
 
-func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+// search shows what matches so far, while the name is typed
+func (m *model) search() {
+	if m.mode == searching {
+		m.query = m.typed
+		m.clamp()
+	}
+}
+
+func (m model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.mode != browsing {
-		switch k.Type {
-		case tea.KeyEsc:
+		if k.String() == "ctrl+c" {
+			return m, tea.Quit
+		}
+		switch k.Code {
+		case tea.KeyEscape:
 			if m.mode == searching {
 				m.query = ""
 			}
@@ -258,22 +276,15 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if r := []rune(m.typed); len(r) > 0 {
 				m.typed = string(r[:len(r)-1])
 			}
-		case tea.KeyRunes:
-			m.typed += string(k.Runes)
-		case tea.KeySpace:
-			m.typed += " "
-		case tea.KeyCtrlC:
-			return m, tea.Quit
+		default:
+			m.typed += k.Text
 		}
-		if m.mode == searching {
-			m.query = m.typed
-			m.clamp()
-		}
+		m.search()
 		return m, nil
 	}
 	if m.help {
 		m.help = false
-		if k.String() == "q" || k.Type == tea.KeyCtrlC {
+		if k.String() == "q" || k.String() == "ctrl+c" {
 			return m, tea.Quit
 		}
 		return m, nil
@@ -310,7 +321,7 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		} else if n.parent != nil {
 			m.selectNode(n.parent)
 		}
-	case " ":
+	case "space":
 		if n.expanded && n != m.root {
 			n.expanded = false
 		} else if cmd := m.expand(n); cmd != nil {

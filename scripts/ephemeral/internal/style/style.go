@@ -4,20 +4,63 @@
 package style
 
 import (
+	"image/color"
+	"io"
 	"os"
 	"strconv"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 )
+
+// Profile is the colours the terminal gets, by termenv's rules. Bubble Tea has its own, but they
+// also colour a vt220, start tmux info, and take only some values of NO_COLOR.
+var Profile = terminalProfile()
+
+func terminalProfile() colorprofile.Profile {
+	switch termenv.EnvColorProfile() {
+	case termenv.TrueColor:
+		return colorprofile.TrueColor
+	case termenv.ANSI256:
+		return colorprofile.ANSI256
+	case termenv.ANSI:
+		return colorprofile.ANSI
+	}
+	return colorprofile.NoTTY
+}
+
+// Out is w without the styles the terminal doesn't get, for what's printed outside the screens;
+// Bubble Tea does it for those.
+func Out(w io.Writer) io.Writer { return &colorprofile.Writer{Forward: w, Profile: Profile} }
+
+// Shades is one colour, for each number of colours a terminal has.
+type Shades struct{ TrueColor, ANSI256, ANSI string }
+
+func (s Shades) pick() color.Color {
+	return lipgloss.Complete(Profile)(lipgloss.Color(s.ANSI), lipgloss.Color(s.ANSI256), lipgloss.Color(s.TrueColor))
+}
+
+// Token is a colour on a dark and on a light background. Lip Gloss has types like these two in
+// its compat package, which asks the terminal for its background when it's imported.
+type Token struct{ Dark, Light Shades }
+
+// Color is the token on this terminal.
+func (t Token) Color() color.Color {
+	if darkBackground {
+		return t.Dark.pick()
+	}
+	return t.Light.pick()
+}
 
 // a token: the site's value in true colour, the installer's 256- and 16-colour slots for the
 // same hue, and a darker one for light terminals
-func token(dark, light, c256, c16 string) lipgloss.CompleteAdaptiveColor {
-	return lipgloss.CompleteAdaptiveColor{
-		Dark:  lipgloss.CompleteColor{TrueColor: dark, ANSI256: c256, ANSI: c16},
-		Light: lipgloss.CompleteColor{TrueColor: light, ANSI256: c256, ANSI: c16},
+func token(dark, light, c256, c16 string) Token {
+	return Token{
+		Dark:  Shades{TrueColor: dark, ANSI256: c256, ANSI: c16},
+		Light: Shades{TrueColor: light, ANSI256: c256, ANSI: c16},
 	}
 }
 
@@ -40,14 +83,14 @@ var gradient = []string{"#c084fc", "#a855f7", "#8b5cf6", "#6366f1", "#3b82f6", "
 
 var (
 	Bold     = lipgloss.NewStyle().Bold(true)
-	MutedS   = lipgloss.NewStyle().Foreground(Muted)
-	FaintS   = lipgloss.NewStyle().Foreground(Faint)
-	LineS    = lipgloss.NewStyle().Foreground(Line)
-	KeyS     = lipgloss.NewStyle().Foreground(BrandPrimary)
-	Selected = lipgloss.NewStyle().Background(SurfaceSelected).Bold(true)
-	ErrorS   = lipgloss.NewStyle().Foreground(Critical)
-	WarnS    = lipgloss.NewStyle().Foreground(Warning)
-	OKS      = lipgloss.NewStyle().Foreground(Success)
+	MutedS   = lipgloss.NewStyle().Foreground(Muted.Color())
+	FaintS   = lipgloss.NewStyle().Foreground(Faint.Color())
+	LineS    = lipgloss.NewStyle().Foreground(Line.Color())
+	KeyS     = lipgloss.NewStyle().Foreground(BrandPrimary.Color())
+	Selected = lipgloss.NewStyle().Background(SurfaceSelected.Color()).Bold(true)
+	ErrorS   = lipgloss.NewStyle().Foreground(Critical.Color())
+	WarnS    = lipgloss.NewStyle().Foreground(Warning.Color())
+	OKS      = lipgloss.NewStyle().Foreground(Success.Color())
 )
 
 // Glyphs: the Linux console's fonts lack most of the rich set, as the installer found
@@ -78,11 +121,11 @@ type Class struct {
 // Classes are the persistence classes, each with its glyph, its word and its colour.
 func Classes() map[string]Class {
 	return map[string]Class{
-		"persistent": {G.Persistent, "PERSISTENT", lipgloss.NewStyle().Foreground(BrandPrimary)},
-		"ephemeral":  {G.Ephemeral, "EPHEMERAL", lipgloss.NewStyle().Foreground(Muted)},
-		"mixed":      {G.Mixed, "MIXED", lipgloss.NewStyle().Foreground(BrandSecondary)},
-		"unknown":    {G.Unknown, "UNKNOWN", lipgloss.NewStyle().Foreground(Unknown)},
-		"unverified": {G.Unverified, "UNVERIFIED", lipgloss.NewStyle().Foreground(Critical)},
+		"persistent": {G.Persistent, "PERSISTENT", lipgloss.NewStyle().Foreground(BrandPrimary.Color())},
+		"ephemeral":  {G.Ephemeral, "EPHEMERAL", lipgloss.NewStyle().Foreground(Muted.Color())},
+		"mixed":      {G.Mixed, "MIXED", lipgloss.NewStyle().Foreground(BrandSecondary.Color())},
+		"unknown":    {G.Unknown, "UNKNOWN", lipgloss.NewStyle().Foreground(Unknown.Color())},
+		"unverified": {G.Unverified, "UNVERIFIED", lipgloss.NewStyle().Foreground(Critical.Color())},
 	}
 }
 
@@ -99,7 +142,7 @@ func Wordmark() string {
 	n := len(word) - 1
 	for i, r := range word {
 		c := gradient[i*(len(gradient)-1)/n]
-		b.WriteString(lipgloss.NewStyle().Bold(true).Foreground(lipgloss.CompleteColor{TrueColor: c, ANSI256: "183", ANSI: "5"}).Render(string(r)))
+		b.WriteString(lipgloss.NewStyle().Bold(true).Foreground(Shades{TrueColor: c, ANSI256: "183", ANSI: "5"}.pick()).Render(string(r)))
 	}
 	return b.String()
 }
@@ -154,11 +197,6 @@ func dark(theme, colorfgbg string) bool {
 	return true
 }
 
-// Light or dark is decided here, without asking the terminal: asking (OSC 11) waits five seconds
-// on one that doesn't answer, as the Linux console doesn't. Bubble Tea v1 asks in its own init
-// unless it's already decided, and this init runs first: since Go 1.21 packages initialise in
-// import path order once their imports have, "ephemeral/..." sorts before "github.com/...", and
-// what this imports, Bubble Tea imports too. The module path is "ephemeral" for that reason.
-func init() {
-	lipgloss.SetHasDarkBackground(dark(os.Getenv("EPHEMERAL_THEME"), os.Getenv("COLORFGBG")))
-}
+// Light or dark is decided from the environment, without asking the terminal (OSC 11): the Linux
+// console doesn't answer.
+var darkBackground = dark(os.Getenv("EPHEMERAL_THEME"), os.Getenv("COLORFGBG"))

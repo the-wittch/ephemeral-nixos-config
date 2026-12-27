@@ -25,6 +25,14 @@ in
         recommendedServices.enable = true;
       };
       services.displayManager.noctalia-greeter.enable = true;
+
+      # Off by default, and niri and Umbriel have no other agent, so GParted and other pkexec apps
+      # failed with "No authentication agent found". Noctalia reads this before your own settings, on
+      # the small install too, which has no Home Manager to write them.
+      environment.etc."xdg/noctalia/ephemeral.toml".source =
+        (pkgs.formats.toml { }).generate "noctalia-ephemeral.toml"
+          { shell.polkit_agent = true; };
+
       # the greeter writes its state there, as the module's own tmpfiles rule sets it up
       preservation.preserveAt."/persist".directories = [
         {
@@ -201,9 +209,6 @@ in
             "session"
           ];
           shell.greeter_sync.auto_sync = false;
-          # off by default, and niri and Umbriel have no other agent, so GParted and other pkexec apps
-          # failed with "No authentication agent found"
-          shell.polkit_agent = true;
           # Noctalia's idle lock is off by default; Plasma and GNOME lock after a few idle minutes
           lockscreen = {
             enabled = true;

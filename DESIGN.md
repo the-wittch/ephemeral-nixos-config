@@ -9,8 +9,8 @@ The website, [ephemeral-nix.sh](https://ephemeral-nix.sh), is where the look com
 | interface | how it gets them |
 |---|---|
 | the desktop: GTK, Qt, GNOME Shell, Noctalia and its login screen, Luciole, terminals, the console | `modules/stylix.nix` builds a base16 scheme from the file, the accent in `base0D` |
-| the `ephemeral` command | `scripts/ephemeral/internal/style`; `style_test.go` fails if it differs from the file |
-| the `gum` menus in the shell commands | the prelude (`modules/packages/_prelude.nix`) sets gum's colours and `colour_*` from the file |
+| the `ephemeral` command, with the screens of `ephemeral setup`, `ephemeral apps` and `ephemeral shares` | `scripts/ephemeral/internal/style`; `style_test.go` fails if it differs from the file |
+| the `gum` menus in the other shell commands | the prelude (`modules/packages/_prelude.nix`) sets gum's colours and `colour_*` from the file |
 | the installer's screens and the ISO's console | the installer reads the file from the config release it pins; its `theme_test.go` checks the screens |
 | the boot splash, wallpaper, snowflake and wordmark | `assets/wallpaper.svg` and `modules/branding/` |
 | the Ephemeral panel | Noctalia's theme roles, which come from the desktop's scheme |

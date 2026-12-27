@@ -2,6 +2,19 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 6.12.0
+
+### Changed
+
+- `ephemeral setup` is one form instead of a row of questions. You can go back to any answer, one that's refused stays there with the reason next to it, and everything that changes is shown before it's saved. Leaving it at any point changes nothing. If something else changes `settings.json` meanwhile, it stops rather than mix the two.
+- `ephemeral setup` asks for the resolver id when you pick Control D, so `ephemeral dns` isn't needed after it.
+- `ephemeral apps` shows the categories and their apps next to each other, with how many are waiting to be added and removed. Searching can untick an app too, and stays open while you tick several.
+- `ephemeral shares` is one form too, so a mistake in one field no longer loses the others. It shows which share a label replaces before it saves, and stops if something else changed the list meanwhile.
+
+### Fixed
+
+- On the small install with niri or Umbriel, GParted and other apps that ask for an admin password through `pkexec` failed with "No authentication agent found". Noctalia asks for it now, as on the full system since 6.10.5.
+
 ## 6.11.1
 
 ### Changed

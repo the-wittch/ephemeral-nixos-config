@@ -61,7 +61,7 @@ in
         version = "1";
         src = ../../scripts/ephemeral;
         ldflags = [ "-X main.manifest=${commandsJson}" ];
-        vendorHash = "sha256-yRj6PIOiv7g4tYJHbpPtqxEC0uRdlidQWL4EUku30xg=";
+        vendorHash = "sha256-aTrzL4Guy9aHpAm9JVov27gTwTdEVJ+fWw0KZcAx/w4=";
         # the tests run as part of the build; these fail it on unformatted code or vet's findings
         # style_test checks the colours against the token file the desktop and the installer use
         preCheck = ''
@@ -127,7 +127,7 @@ in
           words = [ "setup" ];
           minimal = true;
           deps = [
-            gum
+            ephemeral
             jq
             coreutils
             cryptsetup
@@ -181,7 +181,7 @@ in
           description = "add or remove SMB shares";
           words = [ "shares" ];
           deps = [
-            gum
+            ephemeral
             coreutils
             jq
             util-linux
@@ -209,7 +209,7 @@ in
           description = "pick apps by category or search for them, then rebuild; list, add, remove and apply for scripts";
           words = [ "apps" ];
           deps = [
-            gum
+            ephemeral
             jq
             coreutils
             util-linux

@@ -116,14 +116,20 @@ one_json() { [[ $(jq -s "length == 1 and (.[0] | $2)" "$1" 2>/dev/null) == true 
 # jq's output is complete before anything is written, so a failed filter leaves the file as it was
 # shellcheck disable=SC2329 # not every command calls it
 jq_edit() {
+  [[ -w $1 ]] || die "$1 is not writable"
+  lock_flake "$(dirname "$1")"
+  jq_edit_locked "$@"
+  unlock_flake
+}
+
+# for a command that has the lock already
+# shellcheck disable=SC2329 # not every command calls it
+jq_edit_locked() {
   local file=$1 out
   shift
-  [[ -w $file ]] || die "$file is not writable"
-  lock_flake "$(dirname "$file")"
   one_json "$file" true || die "$file isn't valid JSON, so nothing was changed"
   out=$(jq "$@" "$file") || die "could not update $file"
   printf '%s\n' "$out" | write_flake_file "$file" "$(stat -c %a "$file")"
-  unlock_flake
 }
 
 # shellcheck disable=SC2329 # not every command calls it

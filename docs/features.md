@@ -61,12 +61,14 @@ It's strict: when the provider can't be reached over TLS, names don't resolve, r
 
 For your own filtering rules, Control D gives you a resolver id. It's only on the full system, and can't be on together with `encryptedDns`.
 
+Pick Control D under DNS in `ephemeral setup`, and give the id there. To change only that, or to turn it off:
+
 ```bash
 ephemeral dns
 ephemeral update
 ```
 
-Stores your resolver id in `/persist/etc/controld-resolver` (root only, never in the Nix store) and sets `useControlD`. All DNS then goes over TLS to Control D, with no fallback servers. The id is part of the server name, `<id>-<hostname>.dns.controld.com`, which TLS sends unencrypted, so your network can see both. The hostname is how Control D tells your devices apart in its dashboard and logs; renaming the machine shows up there as a new device. It tells Control D which settings to use; it doesn't log you in.
+Either one stores your resolver id in `/persist/etc/controld-resolver` (root only, never in the Nix store) and sets `useControlD`. All DNS then goes over TLS to Control D, with no fallback servers. The id is part of the server name, `<id>-<hostname>.dns.controld.com`, which TLS sends unencrypted, so your network can see both. The hostname is how Control D tells your devices apart in its dashboard and logs; renaming the machine shows up there as a new device. It tells Control D which settings to use; it doesn't log you in.
 
 With the id in Proton Pass, `ephemeral dns --from-pass` takes it from there and turns Control D on without asking anything. It reads `pass://Personal/nixos-settings/controldResolver`; give it another `pass://VAULT/ITEM/FIELD` if yours is somewhere else.
 
@@ -77,7 +79,7 @@ ephemeral shares
 ephemeral update
 ```
 
-Asks for the server, share, user and password. The password goes to `/persist/etc/smb/<label>.creds` (root only) and the mount to the gitignored `smb-shares.json`, which is the only list of them. Shares are only mounted on the full system. Mounts use SMB 3.1.1 with encryption (`seal`), and don't block booting if the server is away.
+Asks for a label, the server, share, mount point, user and password, all on one form, and shows what it adds or replaces before it saves. It removes a share too. The password goes to `/persist/etc/smb/<label>.creds` (root only) and the mount to the gitignored `smb-shares.json`, which is the only list of them. Shares are only mounted on the full system. Mounts use SMB 3.1.1 with encryption (`seal`), and don't block booting if the server is away.
 
 ## NVIDIA
 
@@ -189,7 +191,7 @@ With `extras` on, each new Ghostty window opens with fastfetch: the wallpaper's 
 
 On the full system, `ephemeral apps` is where apps come from. What isn't in it is part of the desktop or the system: the terminal, the file manager, the image and PDF viewers, the text editor and the services.
 
-It offers over 100 common apps by category: browsers, chat, office, password managers, media, graphics, games, development, terminal apps, utilities, security testing (Metasploit, Nmap, Burp Suite, Ghidra and more), Nerd Fonts, system tuning and virtual machines. "Search all apps" at the top of its menu finds one by the start of any word in its name or description. Labels show which ones are unfree, which come from Flathub, and which carry a warning (Docker and Wireshark add you to a powerful group, LocalSend opens a port, Nmap notes that OpenSnitch asks about each host a scan reaches). Every warning is shown again before anything is saved.
+It offers over 100 common apps by category: browsers, chat, office, password managers, media, graphics, games, development, terminal apps, utilities, security testing (Metasploit, Nmap, Burp Suite, Ghidra and more), Nerd Fonts, system tuning and virtual machines. "Search all apps" at the top of its menu, or `/`, finds one by the start of any word in its name or description, and ticks or unticks it there. Labels show which ones are unfree, which come from Flathub, and which carry a warning (Docker and Wireshark add you to a powerful group, LocalSend opens a port, Nmap notes that OpenSnitch asks about each host a scan reaches). How many are waiting to be added and removed is always shown, and a review lists them, with every warning again, before anything is saved.
 
 The installer offers the same list. Your picks are saved to `apps.json` next to `settings.json`, a plain list such as `["discord", "obsidian", "-vlc"]`, where `-vlc` leaves out an app that's ticked by default. Commit it with the rest of your machine flake; it isn't a secret, and it brings the same apps to your next machine. On a rebuild:
 
