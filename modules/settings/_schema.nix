@@ -97,17 +97,6 @@ in
     useTailscale = flag false "Tailscale VPN.";
     useOpenSnitch = flag true "OpenSnitch: outgoing connections need your OK (full profile).";
     flatpakUpdates = flag true "Update the Flatpak apps once a week (full profile, with a desktop).";
-    usePassSettings = flag false "Merge settings.from-pass.json.";
-    passSettingsVault = mkOption {
-      type = matching "passSettingsVault";
-      default = "Personal";
-      description = "Proton Pass vault for ephemeral pass settings.";
-    };
-    passSettingsItem = mkOption {
-      type = matching "passSettingsItem";
-      default = "nixos-settings";
-      description = "Proton Pass item for ephemeral pass settings.";
-    };
     usePassSshAgent = flag false "Proton Pass SSH agent at login, serving the keys in passSshVault.";
     passSshVault = mkOption {
       type = matching "passSshVault";

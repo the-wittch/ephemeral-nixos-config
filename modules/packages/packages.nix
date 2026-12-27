@@ -246,18 +246,6 @@ in
             util-linux
           ];
         };
-        settings-from-pass = {
-          description = "pull settings from Proton Pass";
-          words = [
-            "pass"
-            "settings"
-          ];
-          deps = [
-            coreutils
-            gnused
-            jq
-          ];
-        };
         ssh-pubs-from-pass = {
           description = "write SSH public keys from Proton Pass to ~/.ssh";
           words = [

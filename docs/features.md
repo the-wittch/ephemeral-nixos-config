@@ -279,20 +279,9 @@ direnv allow
 
 ## Proton Pass
 
-The [SSH agent](#ssh-agent), the [Control D id](#control-d) and the [backup passphrase](backup.md) can each come from Proton Pass by themselves. `usePassSettings`, below, isn't needed for any of them and goes away in the next major version; put those values in `settings.json` instead.
+The [SSH agent](#ssh-agent), the [Control D id](#control-d) and the [backup passphrase](backup.md) can each come from Proton Pass.
 
-`ephemeral pass settings` reads an item (vault `passSettingsVault` and item `passSettingsItem`, by default `Personal` and `nixos-settings`) and writes `settings.from-pass.json`, which is merged over `settings.json` when `usePassSettings` is true. Fields it understands, and the only ones the rebuild takes from that file:
-
-- `hostname`, `username`, `diskDevice`, `swapSize`, `timeZone`, `desktop`
-- `controldResolver`, written to `/persist/etc/controld-resolver`; it also turns on `useControlD`
-
-```bash
-pass-cli login
-ephemeral pass settings
-ephemeral update
-```
-
-`ephemeral pass ssh-keys` writes the public half of each SSH key item in `passSshVault` to `~/.ssh/<title>.pub` (lowercased, with anything but letters, digits, `.`, `_` and `-` turned into `_`), for `IdentityFile` lines. It only opens SSH key items. `--list` shows what it would write. `PASS_SETTINGS_VAULT`, `PASS_SETTINGS_ITEM` and `PASS_SSH_VAULT` (or `--vault`) change where they look.
+`ephemeral pass ssh-keys` writes the public half of each SSH key item in `passSshVault` to `~/.ssh/<title>.pub` (lowercased, with anything but letters, digits, `.`, `_` and `-` turned into `_`), for `IdentityFile` lines. It only opens SSH key items. `--list` shows what it would write. `PASS_SSH_VAULT` (or `--vault`) changes where it looks.
 
 ### SSH agent
 

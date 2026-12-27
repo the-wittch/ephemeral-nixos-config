@@ -29,13 +29,10 @@
 | `sshKeys` | `[]` | SSH public keys that may log in, such as `"ssh-ed25519 AAAA… you@laptop"`; a server needs at least one |
 | `useOpenSnitch` | `true` | OpenSnitch asks before programs connect out |
 | `flatpakUpdates` | `true` | update the Flatpak apps once a week (full system with a desktop) |
-| `usePassSettings` | `false` | merge settings from Proton Pass; goes away in the next major version |
-| `passSettingsVault` | `"Personal"` | the vault `ephemeral pass settings` reads, for `usePassSettings` |
-| `passSettingsItem` | `"nixos-settings"` | the item in it |
 | `usePassSshAgent` | `false` | the Proton Pass SSH agent at login, serving the keys in `passSshVault` |
 | `passSshVault` | `"Personal"` | the vault with your SSH keys |
 
-Rebuild after changing a key. `ephemeral setup` asks about the usual ones. Values are checked on the rebuild: a disk has to be a `/dev/` path, swap a size like `16G`, and vault names can't contain quotes, `$`, backticks or backslashes, since some of them end up in shell scripts. Since v4.0.0, the older `settings.nix`, `settings.from-pass.nix` and `smb-shares.nix` aren't read. If one is still there without its `.json`, the rebuild stops and prints the command that converts it, for example:
+Rebuild after changing a key. `ephemeral setup` asks about the usual ones. Values are checked on the rebuild: a disk has to be a `/dev/` path, swap a size like `16G`, and vault names can't contain quotes, `$`, backticks or backslashes, since some of them end up in shell scripts. Since v4.0.0, the older `settings.nix` and `smb-shares.nix` aren't read. If one is still there without its `.json`, the rebuild stops and prints the command that converts it, for example:
 
 ```bash
 cd /persist/etc/nixos

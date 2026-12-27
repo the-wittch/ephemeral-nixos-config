@@ -56,7 +56,7 @@ let
       passSshVault = "x$(reboot)";
     };
     "a vault name with a quote" = ok // {
-      passSettingsVault = "a\"b";
+      passSshVault = "a\"b";
     };
     "a locale that isn't UTF-8" = ok // {
       locale = "de_DE";
@@ -109,12 +109,19 @@ let
       inherit lib;
       flakeRoot = root;
     };
-  # the Pass file can turn Control D on, and change the hostname, but not turn Control D off
-  passOff = loaded ../tests/pass-controld-off;
-  passOn = loaded ../tests/pass-controld-on;
+  # settings.from-pass.json says nothing here that settings.json doesn't, or that it never could
+  passLeftover = loaded ../tests/pass-leftover;
+  # and with usePassSettings off it was never read
+  passOff = import ../modules/settings/_load.nix {
+    inherit lib;
+    flakeRoot = ../tests/pass-lost;
+    fromSettings = ok;
+  };
   loaderAccepts = lib.filter load [
     ../tests/reject-legacy
     ../tests/reject-controld
+    # it has a hostname that would be gone
+    ../tests/pass-lost
   ];
 in
 {
@@ -127,9 +134,8 @@ in
           "these settings are accepted but have to be refused: ${lib.concatStringsSep ", " wronglyAccepted}";
         assert lib.assertMsg (loaderAccepts == [ ]) "the loader accepted ${toString loaderAccepts}";
         assert lib.assertMsg (
-          passOff.useControlD && passOff.hostname == "frompass"
-        ) "settings.from-pass.json turned Control D off, or its other keys didn't apply";
-        assert lib.assertMsg passOn.useControlD "settings.from-pass.json couldn't turn Control D on";
+          passLeftover.useOpenSnitch && passLeftover.hostname == "box" && passOff.hostname == "nixos"
+        ) "settings.from-pass.json is still read";
         pkgs.runCommand "settings-reject" { } "touch $out";
     };
 }

@@ -21,7 +21,7 @@ For the settings and secrets, run this with a USB stick plugged in, with its nam
 ephemeral backup save /run/media/$USER/STICK
 ```
 
-It saves `/persist/etc/nixos`, with your own modules, `settings.json` and `settings.from-pass.json`, and the secrets above into one file, encrypted with a passphrase you pick, and prints how to restore it.
+It saves `/persist/etc/nixos`, with your own modules and `settings.json`, and the secrets above into one file, encrypted with a passphrase you pick, and prints how to restore it.
 
 For your home folder, set up scheduled backups, below, or use Vorta or Pika Backup from `ephemeral apps` under Utilities. All three make encrypted, deduplicated Borg backups, so they can share a repository.
 
@@ -136,7 +136,7 @@ Everything below comes from off the old disk: the stick with the file from `ephe
    sudo -v && nix run nixpkgs#age -- -d <file> | sudo tar -C / -xf -
    ```
 
-3. If you use `usePassSettings` and an older release saved the file, `settings.from-pass.json` isn't in it: log in with `pass-cli login` and run `ephemeral pass settings` first, or the rebuild goes by `settings.json` alone. Then rebuild with `ephemeral update`, and reboot if it asks for one. Your settings, apps and scheduled backups are back, with the backups' passphrase and key.
+3. Rebuild with `ephemeral update`, and reboot if it asks for one. Your settings, apps and scheduled backups are back, with the backups' passphrase and key.
 4. Restore your home folder. That brings back `~/.ssh` too. For scheduled backups, log out of the desktop, press Ctrl+Alt+F3, log in there, and pick the archive by its date. Don't use `latest`: the schedule is on again, so the newest one may be of the empty new home.
 
    ```bash

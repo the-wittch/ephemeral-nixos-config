@@ -2,6 +2,12 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 7.0.0
+
+### Breaking
+
+- `usePassSettings` and `ephemeral pass settings` are gone, and `settings.from-pass.json` isn't read any more. If you used it, copy its values into `settings.json`, take out `usePassSettings`, `passSettingsVault` and `passSettingsItem`, and delete the file. Where the file has a value that `settings.json` doesn't, the update stops and lists what to copy, and the running system stays as it is; otherwise the rebuild gives a warning. The Proton Pass SSH agent, `ephemeral pass ssh-keys` and `ephemeral dns --from-pass` stay as they are.
+
 ## 6.12.0
 
 ### Changed

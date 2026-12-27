@@ -36,7 +36,6 @@ esac
 
 flake=$(require_flake)
 SETTINGS=$(settings_json "$flake")
-PASS_SETTINGS="$flake/settings.from-pass.json"
 ID_FILE=$controld_id_file
 
 flag_in() {
@@ -69,10 +68,9 @@ write_id() {
 }
 
 show_status() {
-  local flag id pass_flag
+  local flag id
   flag=$(flag_in "$SETTINGS")
   id=$(current_id || true)
-  pass_flag=$(flag_in "$PASS_SETTINGS")
   {
     printf 'settings.json: useControlD = %s\n' "${flag:-missing}"
     if [[ -n $id ]]; then
@@ -80,16 +78,7 @@ show_status() {
     else
       printf '%s\n' "resolver id: not set"
     fi
-    if [[ -n $pass_flag ]]; then
-      printf 'settings.from-pass.json: useControlD = %s\n' "$pass_flag"
-    fi
   } | gum style --border rounded --padding "0 1" --border-foreground "$colour_line"
-}
-
-set_existing_flag() {
-  local file=$1 value=$2
-  [[ -n $(flag_in "$file") ]] || return 0
-  set_flag "$file" "$value"
 }
 
 set_id() {
@@ -110,7 +99,6 @@ use_id() {
   local id=$1
   write_id "$id"
   set_flag "$SETTINGS" true
-  set_existing_flag "$PASS_SETTINGS" true
   gum style --foreground "$colour_success" "Wrote $ID_FILE and enabled useControlD"
   if controld_running; then
     restart_controld
@@ -124,7 +112,6 @@ disable_controld() {
   # round it until the next boot
   gum confirm "Set useControlD = false? The id file stays." || return 0
   set_flag "$SETTINGS" false
-  set_existing_flag "$PASS_SETTINGS" false
   gum style --foreground "$colour_success" "useControlD = false"
 }
 
