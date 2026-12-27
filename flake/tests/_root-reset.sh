@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # The reset's own script on a scratch btrfs disk, from every mix of root, root-new and root-prev it
 # can find, with each command it runs failing or cut off in turn. root-reset.nix runs it in a VM.
 # KEEP and WIPE are the script with keepPreviousRoot on and off, DISK the disk to format.
