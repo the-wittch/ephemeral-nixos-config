@@ -17,6 +17,7 @@ import (
 	"ephemeral/internal/commands"
 	"ephemeral/internal/explorer"
 	"ephemeral/internal/form"
+	"ephemeral/internal/picker"
 )
 
 // set by the build: the tools table as JSON
@@ -35,6 +36,8 @@ func showScreen(name string, argv []string) error {
 	switch name {
 	case "form":
 		return form.Run(argv, version())
+	case "apps":
+		return picker.Run(argv, version())
 	}
 	return fmt.Errorf("there's no screen %q", name)
 }

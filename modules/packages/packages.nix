@@ -209,7 +209,7 @@ in
           description = "pick apps by category or search for them, then rebuild; list, add, remove and apply for scripts";
           words = [ "apps" ];
           deps = [
-            gum
+            ephemeral
             jq
             coreutils
             util-linux

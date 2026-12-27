@@ -1505,17 +1505,40 @@ if ((lost == 0)); then
 else fail "apps add: an app was lost in $lost of 5 pairs"; fi
 # the picker, with an app added by another command while it's open: both changes are kept
 printf '["-firefox"]\n' >"$work/af/apps.json"
-fake gum 'case $1 in
-  choose) a=$(head -n 1 "$ANSWERS"); sed -i 1d "$ANSWERS"; if [[ -t 0 ]]; then printf "%s\n" "$a"; else grep "^$a"; fi ;;
-  confirm) [[ $* == *Save* ]] || exit 1; printf "[\"-firefox\", \"keepassxc\"]\n" >"$FLAKE_DIR/apps.json" ;;
-  style) [[ -t 0 ]] || cat ;;
-esac'
-printf '%s\n' "Gaming (0)" Steam "Review and save" >"$work/answers"
-ANSWERS=$work/answers CATALOG=$work/catalog.json FLAKE_DIR=$work/af EPHEMERAL_ROOT=$work/aroot on_tty '' bash "$apps" || true
-rm "$fakes/gum"
+fake ephemeral '[[ "$1 $2" == "--screen apps" ]] || exit 1
+shift 2
+"$@" --form >"$FORM" </dev/null || exit 1
+[[ -z ${MEANWHILE:-} ]] || printf "%s\n" "$MEANWHILE" >"$FLAKE_DIR/apps.json"
+printf "%s" "$PICKED" >&3'
+picker() { # <what the screen hands over> [apps.json as another command saves it meanwhile]
+  FORM=$work/form PICKED=$1 MEANWHILE=${2:-} CATALOG=$work/catalog.json FLAKE_DIR=$work/af EPHEMERAL_ROOT=$work/aroot \
+    on_tty '' bash "$apps"
+}
+picker '{"add": ["steam"], "remove": [], "action": "save"}' '["-firefox", "keepassxc"]' || true
 if [[ $(jq -c . "$work/af/apps.json") == '["-firefox","htop","keepassxc","steam","tweaks"]' ]]; then
   pass "apps: saving the picker keeps what another command added while it was open"
 else fail "apps: the picker saved $(jq -c . "$work/af/apps.json"): $(tail -c 300 "$work/out")"; fi
+if apps_cli list --json && jq -e --slurpfile list "$work/out" '.version == 1 and (.apps | map(.id)) == ($list[0].apps | map(.id))
+    and .categories == ["Browsers", "Passwords", "Gaming", "Terminal", "Utilities"] and .notes == []
+    and (.actions | map(.value)) == ["rebuild", "save"]' "$work/form" >/dev/null; then
+  pass "apps --form: the list, with the categories in their order"
+else fail "apps --form: $(head -c 400 "$work/form")"; fi
+fake ephemeral-update 'echo "ephemeral-update $*" >>"$CALLS"'
+fake systemctl :
+saved=$(<"$work/af/apps.json")
+: >"$calls"
+picker '' || true
+picker '{"add": [], "remove": [], "action": "rebuild"}' || true
+code=0
+picker '{"add": ["discover"], "remove": ["steam"], "action": "rebuild"}' || code=$?
+if ((code == 1)) && [[ $(<"$work/af/apps.json") == "$saved" && ! -s $calls ]] && grep -q "isn't in the app list here" "$work/out"; then
+  pass "apps: leaving the picker, picking nothing, or an app that isn't offered changes nothing"
+else fail "apps: a picker with nothing to save exited $code: $(jq -c . "$work/af/apps.json") $(<"$calls") $(tail -c 300 "$work/out")"; fi
+picker '{"add": ["firefox"], "remove": ["steam", "htop"], "action": "rebuild"}' || true
+if [[ $(jq -c . "$work/af/apps.json") == '["-htop","firefox","keepassxc","tweaks"]' && $(<"$calls") == "ephemeral-update " ]]; then
+  pass "apps: what was ticked and unticked is saved at once, then it rebuilds"
+else fail "apps: adding and removing gave $(jq -c . "$work/af/apps.json") $(<"$calls") $(tail -c 300 "$work/out")"; fi
+rm "$fakes/ephemeral" "$fakes/ephemeral-update" "$fakes/systemctl"
 mv "$work/apps.before" "$work/af/apps.json"
 code=0
 apps_cli add discover || code=$?

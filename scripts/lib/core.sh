@@ -29,15 +29,6 @@ ask() {
   [[ ${answer:-n} =~ ^[Yy] ]]
 }
 
-# The rows a gum menu starts on, for --selected. gum splits that at commas, so one inside a row
-# is escaped; without it nothing matches and the menu starts on its first row.
-# shellcheck disable=SC2329
-gum_selected() {
-  local IFS=,
-  local -a rows=("${@//,/\\,}")
-  printf '%s' "${rows[*]}"
-}
-
 # The text console's font has none of the symbols used elsewhere; these are the ones the ephemeral
 # command shows there.
 # shellcheck disable=SC2329 # only ephemeral-doctor calls it

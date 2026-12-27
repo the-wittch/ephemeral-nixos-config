@@ -66,7 +66,10 @@ func (r Review) View(h int) []string {
 	for i, a := range r.actions {
 		actions = append(actions, Button(i == r.at, a.Label, a.Help))
 	}
-	out := append(append([]string{}, shown...), between)
+	out := append([]string{}, shown...)
+	if h > 3 {
+		out = append(out, between)
+	}
 	return append(out, Around(actions, r.at, max(1, h-len(out)))...)
 }
 
