@@ -84,6 +84,22 @@ let
     ]
     ++ map (app: app.nixos) (lib.attrValues config.ephemeral.apps);
   };
+  # what Umbriel has and opens with Document Viewer left out
+  withoutPapers =
+    let
+      host = config.flake.nixosConfigurations.umbriel-full.extendModules {
+        modules = [ ({ pkgs, ... }: { ephemeral.noctalia.excludePackages = [ pkgs.papers ]; }) ];
+      };
+      has = lib.genAttrs [ "papers" "loupe" ] (
+        name: lib.any (p: lib.getName p == name) host.config.environment.systemPackages
+      );
+      opened = host.config.xdg.mime.defaultApplications;
+    in
+    has
+    // {
+      pdf = opened ? "application/pdf";
+      png = opened ? "image/png";
+    };
   options = lib.attrNames nixos.options.ephemeral.settings;
   # username has none: settings.json has to set it
   defaults = lib.mapAttrs (_: option: option.default) (
@@ -297,6 +313,14 @@ in
           assert lib.assertMsg (
             noPolkitAgent == [ ]
           ) "nothing asks for a password for pkexec on: ${toString noPolkitAgent}";
+          assert lib.assertMsg (
+            withoutPapers == {
+              papers = false;
+              loupe = true;
+              pdf = false;
+              png = true;
+            }
+          ) "ephemeral.noctalia.excludePackages left out the wrong things: ${builtins.toJSON withoutPapers}";
           pkgs.writeText "desktops-eval" (builtins.unsafeDiscardStringContext hostDrvs);
         without-stylix = pkgs.writeText "without-stylix" (
           builtins.unsafeDiscardStringContext withoutStylix

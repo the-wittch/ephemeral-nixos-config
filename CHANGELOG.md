@@ -2,6 +2,16 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 7.1.0
+
+### Added
+
+- `ephemeral.noctalia.excludePackages`, for your own modules, leaves out apps that niri and Umbriel come with: Image Viewer, Document Viewer, Text Editor, File Roller and Calculator. [docs/customizing.md](docs/customizing.md) shows it with another PDF viewer in place of Document Viewer.
+
+### Changed
+
+- Luciole, the file manager on niri and Umbriel, is 1.3.0. Extracting an archive no longer replaces a folder that's already there, copying to NTFS, FAT or exFAT changes the characters they don't allow in names to `_`, and moving something within one SFTP, SMB or WebDAV share no longer downloads and uploads it again when the server can rename.
+
 ## 7.0.0
 
 ### Breaking
