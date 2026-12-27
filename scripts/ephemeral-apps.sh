@@ -87,9 +87,10 @@ list_json() {
 }
 
 offered_or_die() {
-  local id
+  local id offered
+  offered=$(apps_offered "$CATALOG" "$desktop")
   for id in "$@"; do
-    apps_offered "$CATALOG" "$desktop" | grep -qxF -- "$id" ||
+    grep -qxF -- "$id" <<<"$offered" ||
       die "$id isn't in the app list here; ephemeral apps list shows what is"
   done
 }

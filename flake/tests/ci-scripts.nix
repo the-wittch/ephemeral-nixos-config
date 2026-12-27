@@ -24,13 +24,20 @@
             git add . && git commit -qm base
             base=$(git rev-parse HEAD)
 
+            # its answers go to a file, as in a workflow
+            export GITHUB_OUTPUT=$PWD/../output
+            run_changed() {
+              : >"$GITHUB_OUTPUT"
+              GITHUB_EVENT_NAME=pull_request PR_BASE=$base bash "$changed" >/dev/null
+            }
             # <file changed> <line added at its top> <expected>
             decides() {
               git checkout -q "$base"
               sed -i "1i $2" "$1" 2>/dev/null
               [[ -s $1 ]] || echo "$2" >"$1"
               git commit -qam change
-              got=$(GITHUB_EVENT_NAME=pull_request PR_BASE=$base bash "$changed" | head -n 2 | paste -sd ' ')
+              run_changed
+              got=$(paste -sd ' ' "$GITHUB_OUTPUT")
               [[ $got == "$3" ]] || fail "a change to $1 gave '$got', not '$3'"
             }
             decides docs/a.md 'run `ephemeral no-such-command`' "code=false docs=true"
@@ -40,7 +47,8 @@
             # inside the nix block
             git checkout -q "$base"
             sed -i 's/{ }/{ a = 1; }/' docs/a.md && git commit -qam change
-            PR_BASE=$base GITHUB_EVENT_NAME=pull_request bash "$changed" | grep -qx code=true ||
+            run_changed
+            grep -qx code=true "$GITHUB_OUTPUT" ||
               fail "a change in a nix block isn't code"
 
             adds() {
