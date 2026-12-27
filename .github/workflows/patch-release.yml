@@ -48,10 +48,11 @@ jobs:
           next="v$major.$minor.$((patch + 1))"
           # release.sh labels its PRs boot-test; one open means a release is going out by hand,
           # and this one would take the same version. Open for a week, it's stuck, this workflow's
-          # own included. The monthly inputs PR has the label too, but isn't a release.
-          open=$(gh pr list --base main --state open --label boot-test --json number,headRefName,createdAt \
-            -q '[.[] | select(.headRefName | startswith("inputs/") | not)] | min_by(.createdAt) // empty
-              | "\(.number) \(now - (.createdAt | fromdate) > 6 * 86400)"')
+          # own included, unless it's a draft: those are opened early on purpose. The monthly inputs
+          # PR has the label too, but isn't a release.
+          open=$(gh pr list --base main --state open --label boot-test --json number,headRefName,createdAt,isDraft \
+            -q '[.[] | select(.headRefName | startswith("inputs/") | not)] | min_by([.isDraft, .createdAt]) // empty
+              | "\(.number) \((.isDraft | not) and now - (.createdAt | fromdate) > 6 * 86400)"')
           if [[ $open == *true ]]; then
             echo "::error::#${open% *} has been open for a week, so no nixpkgs update goes out. Fix it, or close it and delete its branch, then run this again."
             exit 1
