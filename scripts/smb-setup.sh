@@ -36,6 +36,9 @@ shares() {
 save() {
   local out
   lock_flake "$flake"
+  # what's saved is what the review showed
+  [[ -z ${shares_were+x} || $(shares) == "$shares_were" ]] ||
+    die "$SHARES_JSON was changed while the questions were open, so nothing was changed. Run ephemeral shares again"
   out=$(shares | jq "$@") || die "could not update $SHARES_JSON"
   printf '%s\n' "$out" | write_flake_file "$SHARES_JSON" 644 || exit 1
   unlock_flake
@@ -196,9 +199,12 @@ case ${1:-} in
     ;;
 esac
 take_old_list
+shares_were=$(shares)
 
 answers=$(ask_screen form)
 [[ -n $answers ]] || exit 0
+[[ $(shares) == "$shares_were" ]] ||
+  die "$SHARES_JSON was changed while the questions were open, so nothing was changed. Run ephemeral shares again"
 read_answers "$answers"
 weigh
 form_accept

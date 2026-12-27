@@ -174,6 +174,8 @@ esac
 
 answer=$(ask_screen apps)
 [[ -n $answer ]] || exit 0
+# what's offered and what's ticked by default depend on it, and it can have changed meanwhile
+desktop=$(setting desktop)
 mapfile -t added < <(jq -r '.add[]' <<<"$answer")
 mapfile -t removed < <(jq -r '.remove[]' <<<"$answer")
 if ((${#added[@]} + ${#removed[@]} == 0)); then

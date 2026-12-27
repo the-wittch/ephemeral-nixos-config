@@ -30,6 +30,14 @@ if [[ -z ${1:-} ]]; then
   own_flake "$flake"
 fi
 
+# what the settings are read from. The screen reads them again for each check, so they have to be
+# the same at the end: what's saved is what the review showed.
+settings_now() {
+  cat "$SETTINGS"
+  [[ ! -e $flake/settings.from-pass.json ]] || cat "$flake/settings.from-pass.json"
+}
+settings_were=$(settings_now)
+
 declare -A was=()
 for k in profile desktop server timeZone locale keyboardLayout keyboardVariant extras usePassSshAgent \
   passSshVault useOpenSnitch useTailscale fingerprint encryptedDns useControlD customDns secureBoot \
@@ -363,40 +371,61 @@ esac
 
 answers=$(ask_screen form)
 [[ -n $answers ]] || exit 0
+[[ $(settings_now) == "$settings_were" ]] ||
+  die "$SETTINGS was changed while the questions were open, so nothing was saved. Run ephemeral setup again"
 read_answers "$answers"
 weigh
 form_accept
 
-# before saving, so a failure here leaves the settings as they were
+controld_id=
+[[ $dns_new != controld ]] || controld_id=${given[controldId]:-}
+[[ -z $tpm_action ]] || luks=$(luks_device)
+
+# The id first, then the disk, then the settings: an id that's written but not in use does nothing,
+# and a disk that isn't changed leaves the settings as they were.
+if [[ -n $controld_id ]]; then
+  write_root_file "$controld_id_file" "$controld_id" ||
+    die "couldn't write $controld_id_file, so nothing else was changed"
+  echo "Wrote $controld_id_file"
+fi
+
+# for whatever stops it between changing the disk and saving that in the settings
+tpm_unsaved() {
+  if [[ $tpm_action == enroll ]]; then
+    echo "The TPM PIN is enrolled on the disk, but $SETTINGS doesn't have it. Run ephemeral setup and pick the TPM PIN again." >&2
+  else
+    echo "The TPM slot is gone from the disk, but $SETTINGS still has it. Run ephemeral setup and pick the passphrase again." >&2
+  fi
+}
 if [[ -n $tpm_action ]]; then
-  luks=$(luks_device)
   if [[ $tpm_action == enroll ]]; then
     echo "systemd-cryptenroll asks for the disk passphrase, then the new PIN twice."
-    tpm_enroll "$luks" || die "the TPM wasn't enrolled; nothing changed"
+    tpm_enroll "$luks" || die "the TPM wasn't enrolled; nothing changed${controld_id:+ but $controld_id_file}"
     [[ ${was[tpmUnlock]} == true ]] || change tpmUnlock true
   else
     echo "systemd-cryptenroll asks for the disk passphrase to remove the TPM slot."
-    tpm_remove "$luks" || die "the TPM slot wasn't removed; nothing changed"
+    tpm_remove "$luks" || die "the TPM slot wasn't removed; nothing changed${controld_id:+ but $controld_id_file}"
     change tpmUnlock false
   fi
-fi
-
-controld_id=
-[[ $dns_new != controld ]] || controld_id=${given[controldId]:-}
-if [[ -n $controld_id ]]; then
-  write_root_file "$controld_id_file" "$controld_id" ||
-    die "couldn't write $controld_id_file, so $SETTINGS wasn't changed"
-  echo "Wrote $controld_id_file"
+  # enrolled again, it's in the settings already
+  if [[ $(jq 'has("tpmUnlock")' <<<"$new") == true ]]; then trap tpm_unsaved EXIT; fi
 fi
 
 if [[ $new == '{}' ]]; then
   [[ -n $controld_id ]] || echo "Nothing to change in $SETTINGS."
 else
+  [[ -w $SETTINGS ]] || die "$SETTINGS is not writable"
+  lock_flake "$flake"
+  # the disk's passphrase can take a while to be typed
+  [[ $(settings_now) == "$settings_were" ]] ||
+    die "$SETTINGS was changed meanwhile, so the settings weren't saved"
   # shellcheck disable=SC2016 # jq's variable
-  jq_edit "$SETTINGS" --argjson new "$new" '. + $new
+  jq_edit_locked "$SETTINGS" --argjson new "$new" '. + $new
     | if ($new | has("batteryChargeLimit")) and .batteryChargeLimit == null then del(.batteryChargeLimit) else . end'
+  unlock_flake
   echo "Saved $SETTINGS"
 fi
+trap - EXIT
 if [[ -n $controld_id ]] && controld_running; then
   restart_controld
   echo "The new resolver id is in use now."

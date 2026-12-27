@@ -979,6 +979,8 @@ fake_form=$(
 shift 2
 form=$("$@" --form </dev/null) || exit 1
 [[ ${ACTION:-} != quit ]] || exit 0
+# <file in the flake>=<what another program writes there while the questions are open>
+[[ -z ${MEANWHILE:-} ]] || printf '%s' "${MEANWHILE#*=}" >"$FLAKE_DIR/${MEANWHILE%%=*}"
 jq -r '(.notes[], (.fields[] | select(.type == "note") | .label))' <<<"$form"
 filled=$(jq -c '
   def meets($v): to_entries | map(.key as $k | .value | index($v[$k]) != null);
@@ -1123,13 +1125,31 @@ if [[ $(cat "$resolver") == other && $(jq .useTailscale "$work/flake/settings.js
 else fail "setup without an id: $(tail -c 300 "$work/out")"; fi
 rm "$fakes/systemctl" "$resolver"
 
+# settings.json changed by something else while the questions are open: the review was of the new one
+# and the answers are for the old one, so neither is saved
+setup_meanwhile() { # <settings.json> <what it becomes meanwhile> <what the test is of>
+  flake_at v6.0.0
+  printf '%s' "$1" >"$work/flake/settings.json"
+  code=0
+  MEANWHILE="settings.json=$2" ANSWERS=$'DNS=^Control D\nControl D resolver id=my-id' EPHEMERAL_ROOT=$work/battery \
+    on_tty '' bash "$setup" || code=$?
+  if ((code == 1)) && [[ $(<"$work/flake/settings.json") == "$2" && ! -e $resolver ]] &&
+    grep -q "settings.json was changed while the questions were open" "$work/out"; then
+    pass "setup: $3 while the questions are open stops it"
+  else fail "setup: $3 meanwhile exited $code: $(<"$work/flake/settings.json") $(tail -c 300 "$work/out")"; fi
+}
+setup_meanwhile '{"username": "alice"}' '{"username": "alice", "encryptedDns": "quad9"}' "a setting that's added"
+setup_meanwhile '{"username": "alice", "encryptedDns": "quad9"}' '{"username": "alice"}' "a setting that's removed"
+
 # a TPM PIN is enrolled before anything is saved, so when that fails the settings stay
 tpmr=$work/setuptpm
 mkdir -p "$tpmr/dev" "$tpmr/sys/firmware/efi/efivars"
 : >"$tpmr/dev/tpmrm0"
 printf '\x06\x00\x00\x00\x01' >"$tpmr/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 fake cryptsetup 'echo "  device:  /dev/null"'
-fake systemd-cryptenroll 'echo "systemd-cryptenroll $*" >>"$CALLS"; exit "${FAKE_ENROLL:-0}"'
+fake systemd-cryptenroll 'echo "systemd-cryptenroll $*" >>"$CALLS"
+[[ -z ${FAKE_EDIT:-} ]] || printf "%s" "$FAKE_EDIT" >"$FLAKE_DIR/settings.json"
+exit "${FAKE_ENROLL:-0}"'
 sed -i 's/\[\[ -b \$dev \]\]/[[ -e $dev ]]/' "$setup"
 setup_tpm() {
   flake_at v6.0.0
@@ -1141,6 +1161,50 @@ failed=$(FAKE_ENROLL=1 setup_tpm)
 if [[ $failed == '[null,null]' ]] && grep -q "the TPM wasn't enrolled; nothing changed" "$work/out" && [[ $(setup_tpm) == '[true,true]' ]]; then
   pass "setup: a TPM PIN that isn't enrolled changes nothing, and one that is turns tpmUnlock on"
 else fail "setup with a TPM PIN: $failed $(tail -c 300 "$work/out")"; fi
+tpm_setup() { # <settings.json> <answers>: with its exit code in $code
+  flake_at v6.0.0
+  printf '%s' "$1" >"$work/flake/settings.json"
+  code=0
+  ANSWERS=$2 EPHEMERAL_ROOT=$tpmr on_tty '' bash "$setup" || code=$?
+}
+off='{"username": "alice", "secureBoot": true}'
+on='{"username": "alice", "secureBoot": true, "tpmUnlock": true}'
+to_pin='Unlocking the disk=^A TPM PIN$'
+to_passphrase='Unlocking the disk=^The passphrase$'
+tpm_setup "$on" "$to_passphrase"
+if ((code == 0)) && [[ $(jq .tpmUnlock "$work/flake/settings.json") == false ]] && grep -q -- '--wipe-slot=tpm2' "$calls" && ! grep -q -- --tpm2-device "$calls"; then
+  pass "setup: going back to the passphrase removes the TPM slot and turns tpmUnlock off"
+else fail "setup back to the passphrase exited $code: $(<"$calls") $(tail -c 300 "$work/out")"; fi
+tpm_setup "$on" 'Unlocking the disk=enrolled again'
+if ((code == 0)) && [[ $(<"$work/flake/settings.json") == "$on" ]] && grep -q -- --tpm2-device "$calls"; then
+  pass "setup: a TPM PIN can be enrolled again with the settings as they are"
+else fail "setup enrolling again exited $code: $(<"$calls") $(tail -c 300 "$work/out")"; fi
+# the Control D id goes first, so when that can't be written the disk isn't touched
+cp "$fakes/sudo" "$work/fake-sudo"
+fake sudo '[[ $1 != install ]] || { cat >/dev/null; exit 1; }; exec "$FAKE_SUDO" "$@"'
+for from in "$off" "$on"; do
+  to=$to_pin
+  [[ $from == "$off" ]] || to=$to_passphrase
+  FAKE_SUDO=$work/fake-sudo tpm_setup "$from" "$to"$'\nDNS=^Control D\nControl D resolver id=my-id'
+  if ((code == 1)) && [[ $(<"$work/flake/settings.json") == "$from" ]] && ! grep -q cryptenroll "$calls" &&
+    grep -q "nothing else was changed" "$work/out"; then
+    pass "setup: a Control D id that can't be written leaves the TPM as it was (${to#*=^})"
+  else fail "setup with an id that can't be written exited $code: $(<"$calls") $(tail -c 300 "$work/out")"; fi
+done
+mv "$work/fake-sudo" "$fakes/sudo"
+# the settings can't be saved once the disk is changed: it says what's on the disk now
+FAKE_EDIT='{"username": "alice", "secureBoot": true, "extras": true}' tpm_setup "$off" "$to_pin"
+if ((code == 1)) && [[ $(jq -c 'keys' "$work/flake/settings.json") == '["extras","secureBoot","username"]' ]] &&
+  grep -q "settings.json was changed meanwhile" "$work/out" && grep -q "The TPM PIN is enrolled on the disk, but" "$work/out"; then
+  pass "setup: a settings.json changed while the PIN was typed stays, and it says the PIN is enrolled"
+else fail "setup with an edit during the TPM step exited $code: $(<"$work/flake/settings.json") $(tail -c 400 "$work/out")"; fi
+fake mv '[[ ${*: -1} != */settings.json ]] || exit 1; exec "$REAL_MV" "$@"'
+REAL_MV=$(PATH=${PATH#*:} command -v mv) tpm_setup "$on" "$to_passphrase"
+rm "$fakes/mv"
+if ((code == 1)) && [[ $(<"$work/flake/settings.json") == "$on" ]] && grep -q "could not write" "$work/out" &&
+  grep -q "The TPM slot is gone from the disk, but" "$work/out"; then
+  pass "setup: when the settings can't be saved after the TPM slot is removed, it says so"
+else fail "setup with a failing save after the TPM exited $code: $(tail -c 400 "$work/out")"; fi
 rm "$fakes/cryptsetup" "$fakes/systemd-cryptenroll"
 setup=$(tool ephemeral-setup)
 
@@ -1510,6 +1574,7 @@ fake ephemeral '[[ "$1 $2" == "--screen apps" ]] || exit 1
 shift 2
 "$@" --form >"$FORM" </dev/null || exit 1
 [[ -z ${MEANWHILE:-} ]] || printf "%s\n" "$MEANWHILE" >"$FLAKE_DIR/apps.json"
+[[ -z ${DESKTOP:-} ]] || printf "{\"desktop\": \"%s\"}\n" "$DESKTOP" >"$FLAKE_DIR/settings.json"
 printf "%s" "$PICKED" >&3'
 picker() { # <what the screen hands over> [apps.json as another command saves it meanwhile]
   FORM=$work/form PICKED=$1 MEANWHILE=${2:-} CATALOG=$work/catalog.json FLAKE_DIR=$work/af EPHEMERAL_ROOT=$work/aroot \
@@ -1535,6 +1600,14 @@ picker '{"add": ["discover"], "remove": ["steam"], "action": "rebuild"}' || code
 if ((code == 1)) && [[ $(<"$work/af/apps.json") == "$saved" && ! -s $calls ]] && grep -q "isn't in the app list here" "$work/out"; then
   pass "apps: leaving the picker, picking nothing, or an app that isn't offered changes nothing"
 else fail "apps: a picker with nothing to save exited $code: $(jq -c . "$work/af/apps.json") $(<"$calls") $(tail -c 300 "$work/out")"; fi
+# the desktop changed while the picker was open, so that has other apps
+cp "$work/af/settings.json" "$work/af-settings"
+code=0
+DESKTOP=none picker '{"add": ["firefox"], "remove": [], "action": "save"}' || code=$?
+mv "$work/af-settings" "$work/af/settings.json"
+if ((code == 1)) && [[ $(<"$work/af/apps.json") == "$saved" ]] && grep -q "isn't in the app list here" "$work/out"; then
+  pass "apps: an app the desktop doesn't have any more, once the picker is done, isn't saved"
+else fail "apps: a desktop changed meanwhile exited $code: $(jq -c . "$work/af/apps.json") $(tail -c 300 "$work/out")"; fi
 picker '{"add": ["firefox"], "remove": ["steam", "htop"], "action": "rebuild"}' || true
 if [[ $(jq -c . "$work/af/apps.json") == '["-htop","firefox","keepassxc","tweaks"]' && $(<"$calls") == "ephemeral-update " ]]; then
   pass "apps: what was ticked and unticked is saved at once, then it rebuilds"
@@ -2102,6 +2175,24 @@ shares_run "$removing" "Remove which=^nas" || true
 if [[ $kept == '["two"]' && $still == yes && $(jq -c . "$sj") == '[]' ]]; then
   pass "shares: removing one keeps the login another share uses"
 else fail "shares with one login: $kept $still $(cat "$sj") $(tail -c 300 "$work/out")"; fi
+# smb-shares.json changed by something else while the questions are open, or after them
+for when in open saving; do
+  shares_at '' "$(one a one)"
+  other=$(jq -sc . <<<"$(one a one) $(one files2 two)")
+  code=0
+  if [[ $when == open ]]; then
+    MEANWHILE="smb-shares.json=$other" shares_run "$adding" "${new[@]}" || code=$?
+  else
+    cp "$fakes/sudo" "$work/fake-sudo"
+    fake sudo '[[ $1 != install ]] || printf "%s" "$OTHER" >"$FLAKE_DIR/smb-shares.json"; exec "$FAKE_SUDO" "$@"'
+    OTHER=$other FAKE_SUDO=$work/fake-sudo shares_run "$adding" "${new[@]}" || code=$?
+    mv "$work/fake-sudo" "$fakes/sudo"
+  fi
+  if ((code == 1)) && [[ $(<"$sj") == "$other" && -z $(ls "$smbdir") ]] && grep -q "smb-shares.json was changed while" "$work/out"; then
+    pass "shares: a share someone else adds meanwhile ($when) isn't replaced"
+  else fail "shares changed meanwhile ($when) exited $code: $(<"$sj") $(ls "$smbdir") $(tail -c 300 "$work/out")"; fi
+done
+
 # what the screen asks shares for: neither saves anything, uses sudo or repeats the password
 shares_at '' "$(one files2 one)" "$(one nas two)" "$(one nas three)"
 cp "$sj" "$work/sj"
@@ -2142,6 +2233,74 @@ if grep -qxF "password=hunter2 \"x' \$y" "$smbdir/files2.creds" && grep -q "^jq"
   pass "shares: the password only goes into its file, as it was typed"
 else fail "shares: the password: $(cat "$smbdir/files2.creds") $(grep hunter2 "$calls") $(tail -c 300 "$work/out")"; fi
 rm "$fakes/ephemeral"
+
+# The real screens with the real commands, in a terminal with keys pressed: that they understand each
+# other, that an enter that's held down doesn't save, and that no key press ends up in TEA_TRACE's file
+fake ephemeral 'echo $$ >"$SCREEN_PID"; exec "$EPHEMERAL_PROGRAM" "$@"'
+fake ephemeral-update 'echo "ephemeral-update $*" >>"$CALLS"'
+export SCREEN_PID=$work/screen-pid TEA_TRACE=$work/trace
+mkfifo "$work/keys"
+at_screen() { # <command> then <text to wait for> <keys>..., with "stop" for a SIGTERM; its exit code in
+  # $code, and what was in the flake before the last keys in $waiting
+  local command=$1 job to
+  shift
+  : >"$work/out"
+  TERM=xterm-256color timeout 60 script -qefc "stty rows 40 cols 100; bash $(printf %q "$command")" /dev/null <"$work/keys" >"$work/out" 2>&1 &
+  job=$!
+  exec {to}>"$work/keys"
+  while (($#)); do
+    for _ in {1..200}; do
+      ! grep -qF -- "$1" "$work/out" || break
+      sleep 0.1
+    done
+    # long enough before the last ones for a save that shouldn't have started to be seen
+    if (($# == 2)); then sleep 2; else sleep 0.3; fi
+    waiting=$(cat "$work"/flake/*.json)
+    if [[ $2 == stop ]]; then
+      kill -TERM "$(<"$SCREEN_PID")" || true
+    else
+      # nothing reads them when the screen is gone already
+      (trap '' PIPE && printf '%b' "$2" >&"$to") 2>/dev/null || true
+    fi
+    shift 2
+  done
+  code=0
+  wait "$job" || code=$?
+  exec {to}>&-
+}
+down='\e[B'
+flake_at v6.0.0
+echo '{"username": "alice"}' >"$work/flake/settings.json"
+at_screen "$setup" "Review the changes" "$down$down\x15Europe/Oslo$(printf "$down%.0s" {1..30})\r\r\r\r" REVIEW '\r\r\r' REVIEW "$down$down\r"
+if ((code == 0)) && [[ $(jq -c . "$work/flake/settings.json") == '{"username":"alice","timeZone":"Europe/Oslo"}' && $waiting == '{"username": "alice"}' && ! -s $calls ]]; then
+  pass "setup: its screen changes a setting, and waits for a choice in the review"
+else fail "setup in its screen exited $code: $(jq -c . "$work/flake/settings.json") $(<"$calls") $(tail -c 300 "$work/out")"; fi
+code=0
+echo '{"username": "alice"}' >"$work/flake/settings.json"
+at_screen "$setup" "Review the changes" "$down$down\x15Europe/Oslo" Oslo stop
+if ((code)) && [[ $(<"$work/flake/settings.json") == '{"username": "alice"}' ]] && grep -q SIGTERM "$work/out"; then
+  pass "setup: a screen that's told to stop is a failure, and nothing is saved"
+else fail "setup with its screen stopped exited $code: $(<"$work/flake/settings.json") $(tail -c 300 "$work/out")"; fi
+shares_at '' "$(one a one)"
+at_screen "$smb" "Review the changes" "${down}files2${down}nas${down}new${down}${down}bob${down}hunter2$down\r\r\r\r" REVIEW '\r\r\r' REVIEW "$down\r"
+if ((code == 0)) && has '["new","one"]' && [[ $(jq -r '.[1].mountPoint' "$sj") == /mnt/new ]] &&
+  [[ $(<"$smbdir/files2.creds") == $'username=bob\npassword=hunter2' ]] && ! grep -q hunter2 "$work/out" && [[ $waiting != *files2* ]]; then
+  pass "shares: its screen adds one, without the password on it, and waits for a choice in the review"
+else fail "shares in its screen exited $code: $(cat "$sj") $(tail -c 300 "$work/out")"; fi
+at_screen "$smb" "Review the changes" "\r$down\r$down$down\r" REVIEW '\r\r\r' REVIEW "$down\r"
+if ((code == 0)) && has '["new"]' && [[ $waiting == *one* ]]; then
+  pass "shares: its screen removes one"
+else fail "shares removing in its screen exited $code: $(cat "$sj") $(tail -c 300 "$work/out")"; fi
+echo '{"desktop": "gnome"}' >"$work/flake/settings.json"
+CATALOG=$work/catalog.json at_screen "$apps" "Search all apps" '/steam\t\r\e[F\e[A\r\r\r' REVIEW '\r\r\r' REVIEW "$down$down\r"
+if ((code == 0)) && jq -e 'index("steam")' "$work/flake/apps.json" >/dev/null && [[ $waiting != *steam* && ! -s $calls ]]; then
+  pass "apps: its screen adds one, and waits for a choice in the review"
+else fail "apps in its screen exited $code: $(cat "$work/flake/apps.json") $(<"$calls") $(tail -c 300 "$work/out")"; fi
+if [[ ! -e $TEA_TRACE ]]; then
+  pass "the screens leave no trace of what's typed"
+else fail "the screens wrote key presses to TEA_TRACE's file"; fi
+unset SCREEN_PID TEA_TRACE
+rm "$fakes/ephemeral" "$fakes/ephemeral-update" "$work/keys"
 
 # dns: a new id for Control D that's already running is put in use by restarting the resolver,
 # since a rebuild would need the DNS that's broken; when it isn't running yet, it says to rebuild
