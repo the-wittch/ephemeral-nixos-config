@@ -52,6 +52,11 @@ fail() {
   failures=$((failures + 1))
 }
 
+# scripts/lib on its own: runs the code with every library loaded, as the commands get them
+lib() {
+  bash -c "set -euo pipefail; $(cat "$PRELUDE"); $1" >"$work/out" 2>&1 </dev/null
+}
+
 tool() {
   {
     cat "$PRELUDE" "$SCRIPTS/$1.sh"
@@ -84,11 +89,126 @@ if [[ $(pinned) == v4.0.1 ]] && grep -q 'nix flake update ephemeral' "$calls" &&
   pass "update: a newer release is offered, and yes moves the pin, updates the lock and rebuilds"
 else fail "update: moving to a newer release"; fi
 
+# a move that fails, in the lock update or the build, leaves the flake as it was and says so
+for step in nix nh; do
+  flake_at v4.0.0
+  printf 'old lock\n' >"$work/flake/flake.lock"
+  cp "$fakes/$step" "$work/fake-$step"
+  fake "$step" 'echo "$(basename "$0") $*" >>"$CALLS"; [[ $(basename "$0") == nh ]] || { to=${*: -1}; echo new >"${to#path:}/flake.lock"; }; exit 1'
+  code=0
+  FAKE_LATEST=v4.0.1 on_tty 'y\n' bash "$update" || code=$?
+  if ((code)) && [[ $(pinned) == v4.0.0 && $(<"$work/flake/flake.lock") == "old lock" ]] && grep -q 'stays on v4.0.0' "$work/out"; then
+    pass "update: a move that fails in $step puts the release and the lock back"
+  else fail "update: a move that fails in $step ($code): $(tail -c 300 "$work/out")"; fi
+  mv "$work/fake-$step" "$fakes/$step"
+done
+# The release and the lock always go together: stopped at any point, or edited meanwhile
+moving=$HOME/.local/state/ephemeral/moving
+cp "$fakes/nix" "$work/fake-nix" && cp "$fakes/nh" "$work/fake-nh"
+move() { # <fake nix> <fake nh> [environment]...
+  fake nix 'to=${*: -1}; to=${to#path:}; ls -A "$to" >"$WORK/copied"; echo "new lock" >"$to/flake.lock"; '"$1"
+  fake nh 'echo "nh $*" >>"$CALLS"; '"$2"
+  flake_at v4.0.0
+  echo "old lock" >"$work/flake/flake.lock"
+  mkdir -p "$work/flake/modules" "$work/flake/.git" && echo mine >"$work/flake/modules/mine.nix"
+  chmod 640 "$work/flake/flake.nix"
+  code=0
+  WORK=$work FAKE_LATEST=v4.0.1 on_tty 'y\n' bash "$update" || code=$?
+}
+again() { FAKE_OFFLINE=1 on_tty '' bash "$update" || true; }
+at() { # <release> <lock>
+  [[ $(pinned) == "$1" && $(<"$work/flake/flake.lock") == "$2" && $(<"$work/flake/modules/mine.nix") == mine && ! -e $moving &&
+  $(stat -c %a "$work/flake/flake.nix") == 640 && $(find "$work/flake" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | paste -sd ' ') == ".git flake.lock flake.nix modules" ]]
+}
+move '' ''
+if ((code == 0)) && at v4.0.1 "new lock" && [[ $(paste -sd ' ' "$work/copied") == "flake.lock flake.nix modules" ]]; then
+  pass "update: a move locks in a copy, and changes only flake.nix and flake.lock"
+else fail "update: a move ($code): $(ls -lA "$work/flake") $(cat "$work/copied")"; fi
+move 'exit 1' ''
+if ((code)) && ! grep -q '^nh' "$calls" && at v4.0.0 "old lock" && again && grep -q '^nh os switch' "$calls" && at v4.0.0 "old lock"; then
+  pass "update: a lock that fails switches nothing, and the old release still rebuilds offline"
+else fail "update: a lock that fails ($code): $(tail -c 300 "$work/out")"; fi
+move 'kill -INT $PPID $$' ''
+if ((code)) && ! grep -q '^nh' "$calls" && at v4.0.0 "old lock"; then
+  pass "update: stopped while it locks, nothing has changed"
+else fail "update: stopped while it locks ($code): $(tail -c 300 "$work/out")"; fi
+# killed between the two files, which is where a power cut would hurt most
+fake mv '[[ ${*: -1} != "$FLAKE_DIR/flake.nix" ]] || { kill -KILL $PPID; exit 1; }; exec "$REAL_MV" "$@"'
+REAL_MV=$(PATH=${PATH#*:} command -v mv) move '' ''
+rm "$fakes/mv"
+half="$(pinned) $(<"$work/flake/flake.lock")"
+# the file it was about to rename
+find "$work/flake" -name 'flake.nix.*' -delete
+again
+if [[ $half == "v4.0.0 new lock" ]] && at v4.0.0 "old lock" && grep -q "was cut off" "$work/out" && grep -q '^nh os switch' "$calls"; then
+  pass "update: killed between the release and the lock, the next one goes back to both"
+else fail "update: killed between the two ($half): $(tail -c 300 "$work/out")"; fi
+move '' 'kill -KILL $PPID; sleep 1'
+half="$(pinned) $(<"$work/flake/flake.lock")"
+mv "$work/fake-nh" "$fakes/nh" && cp "$fakes/nh" "$work/fake-nh"
+again
+if [[ $half == "v4.0.1 new lock" ]] && at v4.0.0 "old lock"; then
+  pass "update: killed while it builds, the next one goes back to the release that runs"
+else fail "update: killed while it builds ($half): $(tail -c 300 "$work/out")"; fi
+move 'echo "# mine" >>"$FLAKE_DIR/flake.nix"' ''
+if ((code)) && ! grep -q '^nh' "$calls" && grep -q '^# mine' "$work/flake/flake.nix" && at v4.0.0 "old lock" && grep -q "changed meanwhile" "$work/out"; then
+  pass "update: an edit made while it locks is kept, and nothing is moved"
+else fail "update: an edit while it locks ($code): $(tail -c 300 "$work/out")"; fi
+move '' 'echo "# mine" >>"$FLAKE_DIR/flake.nix"; exit 1'
+kept=$(find "${moving%/*}" -name 'moving-*')
+if ((code)) && grep -q '^# mine' "$work/flake/flake.nix" && at v4.0.1 "new lock" && [[ $(<"$kept/old/flake.lock") == "old lock" ]]; then
+  pass "update: an edit made while a build fails is kept, with the files from before to go back to"
+else fail "update: an edit while it builds ($code): $kept $(tail -c 300 "$work/out")"; fi
+rm -rf "$kept"
+mv "$work/fake-nix" "$fakes/nix" && mv "$work/fake-nh" "$fakes/nh"
+# the new system is in, and only something after it failed: the pin has to stay with it
+flake_at v4.0.0
+rm -rf "$work/moved" && mkdir -p "$work/moved/nix/var/nix/profiles" "$work/moved/run"
+mkdir "$work/moved/sys1" "$work/moved/sys2" && ln -s "$work/moved/sys1" "$work/moved/nix/var/nix/profiles/system"
+cp "$fakes/nh" "$work/fake-nh"
+fake nh '[[ $2 == build ]] || { ln -sfn "$EPHEMERAL_ROOT/sys2" "$EPHEMERAL_ROOT/nix/var/nix/profiles/system"; exit 1; }'
+FAKE_LATEST=v4.0.1 EPHEMERAL_ROOT=$work/moved on_tty 'y\n' bash "$update" || true
+mv "$work/fake-nh" "$fakes/nh"
+if [[ $(pinned) == v4.0.1 ]] && grep -q 'v4.0.1 is installed, but' "$work/out"; then
+  pass "update: once the new system is in, a failure after it keeps the new release"
+else fail "update: a failure after the switch: $(tail -c 300 "$work/out")"; fi
+# nh starts the new system first and only sets the next boot's when that went well
+flake_at v4.0.0
+ln -sfn "$work/moved/sys1" "$work/moved/nix/var/nix/profiles/system" && ln -sfn "$work/moved/sys1" "$work/moved/run/current-system"
+cp "$fakes/nh" "$work/fake-nh"
+fake nh '[[ $2 == build ]] || { ln -sfn "$EPHEMERAL_ROOT/sys2" "$EPHEMERAL_ROOT/run/current-system"; exit 1; }'
+FAKE_LATEST=v4.0.1 EPHEMERAL_ROOT=$work/moved on_tty 'y\n' bash "$update" || true
+mv "$work/fake-nh" "$fakes/nh"
+if [[ $(pinned) == v4.0.0 ]] && grep -q 'the next boot starts v4.0.0 again' "$work/out" && ! grep -q -- --previous "$work/out"; then
+  pass "update: a live switch that fails halfway goes back to the release the next boot starts"
+else fail "update: a live switch that fails halfway: $(pinned) $(tail -c 300 "$work/out")"; fi
+
 flake_at v4.0.0
 FAKE_LATEST=v4.0.1 on_tty 'n\n' bash "$update" || true
 if [[ $(pinned) == v4.0.0 ]] && ! grep -q 'flake update' "$calls" && grep -q '^nh os switch' "$calls"; then
   pass "update: no keeps the pin and still rebuilds"
 else fail "update: saying no"; fi
+
+# the arguments: --now anywhere, nothing it doesn't know, and nothing done before that's said
+flake_at v4.0.0
+wrong=0
+for args in previous "--list junk" "--previous --as-installed" "--check --now" "--print-build-logs" "--now previous"; do
+  code=0
+  # shellcheck disable=SC2086 # one argument per word
+  FAKE_LATEST=v4.0.1 on_tty 'y\n' bash "$update" $args || code=$?
+  [[ $code == 2 && ! -s $calls && $(pinned) == v4.0.0 ]] || wrong=$((wrong + 1))
+done
+if ((wrong == 0)); then
+  pass "update: refuses words it doesn't know and options that don't go together, before doing anything"
+else fail "update: $wrong wrong arguments went through: $(cat "$calls")"; fi
+for args in "--check --print-build-logs" "--check -- --print-build-logs" "-- --print-build-logs"; do
+  : >"$calls"
+  # shellcheck disable=SC2086
+  bash "$update" $args >"$work/out" 2>&1 || true
+  if grep -q '^nh os .* --print-build-logs$' "$calls"; then
+    pass "update $args: nh gets its option"
+  else fail "update $args: $(cat "$calls" "$work/out")"; fi
+done
 
 fake notify-send 'echo "notify-send $*" >>"$CALLS"'
 flake_at v4.0.0
@@ -122,8 +242,8 @@ else fail "update: no warning for a major version"; fi
 
 flake_at v4.0.0
 FAKE_OFFLINE=1 on_tty '' bash "$update" || true
-if grep -q '^nh os switch' "$calls"; then
-  pass "update: offline, it rebuilds what's pinned"
+if grep -q '^nh os switch' "$calls" && grep -q "Couldn't reach GitHub" "$work/out"; then
+  pass "update: offline, it says so and rebuilds what's pinned"
 else fail "update: offline"; fi
 
 initrd_key=$ROOT/persist/etc/ssh/initrd/ssh_host_ed25519_key
@@ -142,6 +262,13 @@ if [[ -n $first && $(stat -c %a "$initrd_key") == 600 && $(cat "$initrd_key.pub"
   cmp -s "$initrd_key" "$boot_key" && [[ $(stat -c %a "$boot_key") == 600 ]] && grep -q '^nh os switch' "$calls"; then
   pass "update: only a server gets a key for unlocking over SSH, made before the rebuild and kept after"
 else fail "update: the key for unlocking a server over SSH"; fi
+
+: >"$initrd_key"
+FAKE_OFFLINE=1 on_tty '' bash "$update" || true
+if [[ -s $initrd_key ]] && cmp -s "$initrd_key" "$boot_key"; then
+  pass "update: an empty key for unlocking over SSH is made again"
+else fail "update: an empty key for unlocking over SSH: $(tail -c 300 "$work/out")"; fi
+first=$(cat "$initrd_key.pub")
 
 fake systemd-creds 'echo "systemd-creds $*" >>"$CALLS"; printf "sealed %s\n" "${*: -2:1}" >"${*: -1}"'
 sealing=$work/sealing
@@ -244,7 +371,7 @@ else fail "update with the same graphics drivers: $(cat "$calls")"; fi
 rm -rf "$work/live" && system_at "$work/live/run/current-system" greetd umbriel "" 26.11.1.aaa
 flake_at v4.0.0
 if FAKE_OFFLINE=1 FAKE_NEW_DM=greetd FAKE_NEW_DESKTOP=umbriel FAKE_NEW_BUILD=26.11.2.bbb EPHEMERAL_ROOT=$work/live on_tty '' bash "$update" &&
-  grep -q '^nh os boot' "$calls" && ! grep -q '^nh os switch' "$calls" && grep -q 'updates nixpkgs' "$work/out" && grep -q 'ephemeral-update --now' "$work/out"; then
+  grep -q '^nh os boot' "$calls" && ! grep -q '^nh os switch' "$calls" && grep -q 'updates nixpkgs' "$work/out" && grep -q 'ephemeral update --now' "$work/out"; then
   pass "update: a new nixpkgs on a desktop is built for the next boot"
 else fail "update with a new nixpkgs on a desktop: $(cat "$calls") $(tail -c 300 "$work/out")"; fi
 flake_at v4.0.0
@@ -263,6 +390,30 @@ if FAKE_OFFLINE=1 FAKE_NEW_DM=none FAKE_NEW_DESKTOP=none FAKE_NEW_BUILD=26.11.2.
   grep -q '^nh os switch' "$calls" && ! grep -q '^nh os boot' "$calls"; then
   pass "update: a new nixpkgs on a server without a desktop switches live"
 else fail "update with a new nixpkgs on a server: $(cat "$calls")"; fi
+# a path kept from now on: with something in it the switch waits, or an empty folder would cover it
+kept_in() { # <system> <kind:path>...
+  local s=$1
+  shift
+  printf '%s\n' "$@" | jq -Rn '{entries: [inputs | split(":") | {kind: .[0], path: .[1]}]}' >"$s/etc/ephemeral/kept.json"
+}
+newly() { lib "EPHEMERAL_ROOT='$work/keep' needs_reboot '$work/keep/a' '$work/keep/b' && [[ \$reboot_reason == *'$1'* ]]"; }
+rm -rf "$work/keep" && system_at "$work/keep/a" none none && system_at "$work/keep/b" none none
+mkdir -p "$work/keep/var/lib/"{app,empty,old} "$work/keep/home/alice/x" "$work/keep/etc"
+touch "$work/keep/var/lib/app/state.db" "$work/keep/var/lib/old/f" "$work/keep/home/alice/x/f" "$work/keep/etc/none"
+echo x >"$work/keep/etc/some"
+kept_in "$work/keep/a" directory:/var/lib/old
+kept_in "$work/keep/b" directory:/var/lib/old directory:/var/lib/empty directory:/var/lib/gone directory:/home/alice/x file:/etc/none
+live=no
+newly "" || live=yes
+kept_in "$work/keep/b" directory:/var/lib/old directory:/var/lib/app
+waits=no
+newly /var/lib/app && waits=yes
+kept_in "$work/keep/b" directory:/var/lib/old file:/etc/some
+newly /etc/some || waits=no
+if [[ $live == yes && $waits == yes ]]; then
+  pass "update: keeping a path with something in it waits for the next boot; an empty, missing or already kept one doesn't"
+else fail "update: newly kept paths (live=$live waits=$waits): $(cat "$work/out")"; fi
+
 # a live switch can't change the running kernel, so it says when a new one waits for a reboot
 rm -rf "$work/live" && system_at "$work/live/run/current-system" none none "" "" linux-1
 ln -s current-system "$work/live/run/booted-system"
@@ -279,23 +430,35 @@ else fail "update with the same kernel: $(tail -c 300 "$work/out")"; fi
 
 # --previous across a change of desktop: system 1 had GNOME, 2 (running) has Umbriel
 fake nix-env 'echo "nix-env $*" >>"$CALLS"'
-prev() {
+prev() { # PREV_BOOT: how switch-to-configuration ends
   rm -rf "$work/gens" && mkdir -p "$work/gens/nix/var/nix/profiles" "$work/gens/run"
   system_at "$work/gens/sys1" "$1" "$2" "${3:-}" "${5:-}"
   system_at "$work/gens/sys2" greetd umbriel "${4:-}" "${6:-}"
-  printf '#!%s\necho "switch-to-configuration $*" >>"$CALLS"\n' "$(command -v bash)" >"$work/gens/sys1/bin/switch-to-configuration"
+  printf '#!%s\necho "switch-to-configuration $*" >>"$CALLS"\nexit %s\n' "$(command -v bash)" "${PREV_BOOT:-0}" >"$work/gens/sys1/bin/switch-to-configuration"
   chmod +x "$work/gens/sys1/bin/switch-to-configuration"
   ln -s "$work/gens/sys1" "$work/gens/nix/var/nix/profiles/system-1-link"
   ln -s "$work/gens/sys2" "$work/gens/nix/var/nix/profiles/system-2-link"
   ln -s system-2-link "$work/gens/nix/var/nix/profiles/system"
   ln -s "$work/gens/sys2" "$work/gens/run/current-system"
   : >"$calls"
-  EPHEMERAL_ROOT=$work/gens bash "$update" ${PREV_NOW:+--now} --previous >"$work/out" 2>&1
+  if [[ -n ${PREV_ANSWER:-} ]]; then
+    EPHEMERAL_ROOT=$work/gens on_tty "$PREV_ANSWER\n" bash "$update" --previous
+  else
+    EPHEMERAL_ROOT=$work/gens bash "$update" --previous ${PREV_NOW:+--now} >"$work/out" 2>&1
+  fi
 }
 if prev gdm gnome && grep -q 'nix-env --profile /nix/var/nix/profiles/system --switch-generation 1' "$calls" &&
   grep -q 'switch-to-configuration boot' "$calls" && ! grep -q '^nh os rollback' "$calls"; then
   pass "update --previous to another desktop makes it the system for the next boot"
 else fail "update --previous across desktops: $(cat "$calls") $(tail -c 300 "$work/out")"; fi
+if PREV_ANSWER=n prev gdm gnome && [[ ! -s $calls ]] && grep -q 'Go back to system 1' "$work/out" &&
+  PREV_ANSWER=y prev gdm gnome && grep -q 'switch-to-configuration boot' "$calls"; then
+  pass "update --previous asks first in a terminal"
+else fail "update --previous in a terminal: $(cat "$calls") $(tail -c 300 "$work/out")"; fi
+if ! PREV_BOOT=1 prev gdm gnome && [[ $(grep '^nix-env' "$calls" | tail -n 1) == *"--switch-generation 2" ]] &&
+  grep -q 'system 2 still starts' "$work/out"; then
+  pass "update --previous: when the boot menu can't be changed, the system it was on stays the current one"
+else fail "update --previous with a failing boot menu: $(cat "$calls") $(tail -c 300 "$work/out")"; fi
 if prev greetd umbriel && grep -q '^nh os rollback' "$calls" && ! grep -q 'switch-to-configuration' "$calls"; then
   pass "update --previous to the same desktop rolls back live"
 else fail "update --previous on the same desktop: $(cat "$calls")"; fi
@@ -412,8 +575,7 @@ fs=$work/fs
 mkdir -p "$fs/etc/ephemeral" "$fs/var/lib/private/i2pd" "$fs/var/lib/private/foo" "$fs/var/lib/upower" \
   "$fs/var/lib/bluetooth" "$fs/var/lib/geoclue" "$fs/var/lib/systemd/timers" \
   "$fs/persist/var/lib/bluetooth" "$fs/persist/var/lib/docker" "$fs/persist/var/lib/systemd/timers"
-printf '/var/lib/bluetooth/\n/var/lib/systemd/timers/\n/var/lib/private/i2pd/\n/etc/machine-id\n' >"$fs/etc/ephemeral/kept"
-# the same list as kept.json, everything set up as it says, so only the service checks speak
+# what's kept, everything set up as it says, so only the service checks speak
 jq -n --arg u "$(id -un)" --arg g "$(id -gn)" '{version: 1, persistRoot: "/persist", resetSubvolume: "/root",
   filesystems: [{mountPoint: "/", fsType: "btrfs", subvolume: "/root"}],
   entries: ([["directory", "/var/lib/bluetooth"], ["directory", "/var/lib/systemd/timers"],
@@ -449,7 +611,7 @@ else fail "audit: unkept service state"; fi
 if ! audit_says "bluetooth.service" && ! audit_says "i2pd.service" && ! audit_says "geoclue"; then
   pass "audit: kept state, kept DynamicUser state and empty folders aren't reported"
 else fail "audit: reported state that's kept or empty"; fi
-if audit_says "/var/lib/lastlog" && ! audit_says "/var/lib/systemd " && ! audit_says "/var/lib/i2pd "; then
+if audit_says "/var/lib/lastlog (" && audit_says "and the system makes it again" && ! audit_says "/var/lib/systemd " && ! audit_says "/var/lib/i2pd "; then
   pass "audit: other unkept state is listed, folders holding kept ones and symlinks aren't"
 else fail "audit: the other state in /var/lib"; fi
 if audit_says "/persist/var/lib/docker" && ! audit_says "/persist/var/lib/bluetooth" && ! audit_says "/persist/var/lib/systemd"; then
@@ -681,6 +843,17 @@ doctor_sb
 if grep -qF "no firmware updates waiting" "$work/out" && ! grep -qF "firmware updates are waiting" "$work/out"; then
   pass "doctor: no firmware updates is said so"
 else fail "doctor: no firmware updates"; fi
+printf '{"desktop": "niri",\n' >"$work/flake/settings.json"
+doctor_sb
+rm "$work/flake/settings.json"
+if grep -qF "settings.json isn't valid JSON" "$work/out"; then
+  pass "doctor: a settings.json that can't be read is reported"
+else fail "doctor: missed a broken settings.json"; fi
+TERM=linux doctor_sb
+if grep -q '^ok  ' "$work/out" && ! grep -q '[✓✗]' "$work/out" && TERM=linux lib 'echo "✗ ● ○ ◐ ✓ → …" | console_symbols' &&
+  [[ $(<"$work/out") == "x ■ · + ok -> ..." ]]; then
+  pass "doctor: on the text console, whose font has no ✓ or ✗, it uses words"
+else fail "doctor on the text console: $(cat "$work/out")"; fi
 echo 80 >"$sb/etc/ephemeral/battery-charge-limit"
 doctor_sb
 if grep -qF "doesn't let the kernel limit charging" "$work/out"; then
@@ -715,21 +888,173 @@ if grep -q -- '--vault-name other ' "$calls"; then
 else fail "ssh-pubs-from-pass: PASS_SSH_VAULT"; fi
 
 frompass=$(tool settings-from-pass)
-fake pass-cli 'key=${3##*/}; case $key in controldResolver) exit 1 ;; *) echo "from-pass-$key" ;; esac'
-mkdir -p "$work/frompass"
+mkdir -p "$work/pubout/github.pub"
+fake pass-cli 'case $2 in list) echo "[{\"title\": \"github\"}]" ;; *) echo "ssh-ed25519 AAAAC3Nza a" ;; esac'
+code=0
+FLAKE_DIR=$work/pubs bash "$pubs" --outdir "$work/pubout" >"$work/out" 2>&1 || code=$?
+rmdir "$work/pubout/github.pub"
+if ((code == 1)) && ! grep -q '^OK' "$work/out" && FLAKE_DIR=$work/pubs bash "$pubs" --outdir "$work/pubout" >"$work/out" 2>&1 &&
+  [[ $(<"$work/pubout/github.pub") == "ssh-ed25519 AAAAC3Nza a" ]]; then
+  pass "ssh-pubs-from-pass: a key it can't write isn't called OK"
+else fail "ssh-pubs-from-pass to a folder exited $code: $(cat "$work/out")"; fi
+
+# The Pass item, as files in $FIELDS. FAIL is "all", or a field whose read goes wrong although the item
+# has it; a field that isn't there fails the same way, as with the real one.
+# Like a login, the item has an empty username of its own.
+fake pass-cli '[[ ${FAIL:-} != all ]] || { echo "not logged in" >&2; exit 1; }
+if [[ $* == *"--output json"* ]]; then
+  cd "$FIELDS" && jq -n "{item: {content: {title: \"nixos-settings\", username: \"\", extra_fields: [\$ARGS.positional[] | {name: ., content: {Text: \"x\"}}]}}}" --args *
+else
+  key=${3##*/}
+  [[ $key != "${FAIL:-}" ]] && cat "$FIELDS/$key" 2>/dev/null
+fi'
+mkdir -p "$work/frompass" "$work/fields" "$ROOT/persist/etc"
 : >"$work/frompass/flake.nix"
 printf '{"username": "alice", "usePassSettings": true}\n' >"$work/frompass/settings.json"
-FLAKE_DIR=$work/frompass bash "$frompass" >"$work/out" 2>&1 || true
-want=$(bash -c "$(cat "$PRELUDE")"'; printf "%s\n" "${pass_keys[@]}"' | sort)
-if [[ $(jq -r 'keys[]' "$work/frompass/settings.from-pass.json" 2>/dev/null | sort) == "$want" ]] &&
-  [[ $(jq -r .hostname "$work/frompass/settings.from-pass.json") == from-pass-hostname ]]; then
-  pass "settings-from-pass: copies every key the loader takes from the Pass item"
-else fail "settings-from-pass: wrote $(cat "$work/frompass/settings.from-pass.json" 2>/dev/null || cat "$work/out")"; fi
-
-# scripts/lib on its own: runs the code with every library loaded, as the commands get them
-lib() {
-  bash -c "set -euo pipefail; $(cat "$PRELUDE"); $1" >"$work/out" 2>&1 </dev/null
+copied=$work/frompass/settings.from-pass.json
+resolver=$ROOT/persist/etc/controld-resolver
+echo oldid >"$resolver"
+field() { printf '%s\r\n' "$2" >"$work/fields/$1"; }
+field hostname box
+field username alice
+field diskDevice /dev/nvme1n1
+field swapSize 8G
+field timeZone Europe/Berlin
+field desktop niri
+from_pass() {
+  code=0
+  FIELDS=$work/fields FLAKE_DIR=$work/frompass bash "$frompass" >"$work/out" 2>&1 || code=$?
 }
+from_pass
+want=$(bash -c "$(cat "$PRELUDE")"'; printf "%s\n" "${pass_keys[@]}"' | sort)
+if ((code == 0)) && [[ $(jq -r 'keys[]' "$copied" | sort) == "$want" && $(jq -r .hostname "$copied") == box ]] &&
+  [[ $(<"$resolver") == oldid && $(stat -c %a "$copied") == 600 ]]; then
+  pass "settings-from-pass: copies every key the loader takes from the Pass item"
+else fail "settings-from-pass: wrote $(cat "$copied" "$work/out")"; fi
+
+before=$(<"$copied")
+field controldResolver newid
+unchanged() { ((code == 1)) && [[ $(<"$copied") == "$before" && $(<"$resolver") == oldid ]]; }
+FAIL=all from_pass
+if unchanged && grep -q 'pass-cli login' "$work/out"; then
+  pass "settings-from-pass: when Proton Pass can't be read, the file stays as it was"
+else fail "settings-from-pass logged out exited $code: $(cat "$work/out")"; fi
+for key in timeZone controldResolver; do
+  FAIL=$key from_pass
+  if unchanged && grep -q "$key is in nixos-settings but couldn't be read" "$work/out"; then
+    pass "settings-from-pass: a $key that can't be read isn't taken for one that's gone"
+  else fail "settings-from-pass without $key exited $code: $(cat "$copied" "$work/out")"; fi
+done
+for bad in "swapSize lots" "diskDevice /dev/../etc" "desktop kde" "controldResolver a;b"; do
+  mv "$work/fields/${bad%% *}" "$work/field"
+  field "${bad%% *}" "${bad#* }"
+  from_pass
+  mv "$work/field" "$work/fields/${bad%% *}"
+  if unchanged && grep -q "${bad%% *} in nixos-settings" "$work/out"; then
+    pass "settings-from-pass: ${bad#* } for ${bad%% *} changes nothing"
+  else fail "settings-from-pass with $bad exited $code: $(cat "$copied" "$work/out")"; fi
+done
+rm "$work/fields/timeZone"
+field swapSize ''
+from_pass
+if ((code == 0)) && [[ $(jq -r 'keys | join(" ")' "$copied") == "desktop diskDevice hostname useControlD username" && $(<"$resolver") == newid ]]; then
+  pass "settings-from-pass: a field that's gone from the item, or empty, goes from the file too"
+else fail "settings-from-pass after deleting a field exited $code: $(cat "$copied" "$work/out")"; fi
+before=$(<"$copied")
+echo oldid >"$resolver"
+rm "$work"/fields/*
+FIELDS=$work/fields FLAKE_DIR=$work/frompass bash "$frompass" >"$work/out" 2>&1 && code=0 || code=1
+if unchanged && grep -q 'none of the fields' "$work/out"; then
+  pass "settings-from-pass: an item without any of the fields changes nothing"
+else fail "settings-from-pass with an empty item exited $code: $(cat "$copied" "$work/out")"; fi
+
+# setup with enter at every menu saves what was there. This gum reads --selected as the real one
+# does: split at commas, apart from escaped ones, and the first row when nothing matches. $ANSWERS has
+# "<start of the header>=<answer>" for the ones to answer; an answer in a menu is part of a row.
+fake gum 'cmd=$1 sel= many= header= value= answer=
+while (($#)); do
+  case $1 in --selected) sel=$2; shift ;; --no-limit) many=1 ;; --header) header=$2; shift ;; --value) value=$2; shift ;; esac
+  shift
+done
+while IFS== read -r h a; do [[ -z $h || $header != "$h"* ]] || answer=${a:-<empty>}; done <<<"${ANSWERS:-}"
+case $cmd in
+  input) if [[ $answer == "<empty>" ]]; then echo; else printf "%s\n" "${answer:-$value}"; fi ;;
+  choose)
+    [[ -z $answer ]] || { grep -E "$answer"; exit 0; }
+    mapfile -t rows
+    printf "%s\n" "${rows[@]}" >>"$ROWS"
+    sel=${sel//\\,/$(printf "\001")}
+    IFS=, read -ra want <<<"$sel"
+    want=("${want[@]//$(printf "\001")/,}")
+    hit=()
+    for r in "${rows[@]}"; do for w in "${want[@]}"; do [[ $r != "$w" ]] || hit+=("$r"); done; done
+    [[ -n $many ]] || hit=("${hit[0]:-${rows[0]}}")
+    ((${#hit[@]} == 0)) || printf "%s\n" "${hit[@]}"
+    ;;
+  confirm) exit 1 ;;
+esac'
+setup=$(tool ephemeral-setup)
+battery=$work/battery/sys/class/power_supply/BAT1
+mkdir -p "$battery" && : >"$battery/charge_control_end_threshold"
+setup_at() { # <settings.json> [answers]
+  flake_at v6.0.0
+  printf '%s' "$1" >"$work/flake/settings.json"
+  : >"$work/rows"
+  ANSWERS=${2:-} ROWS=$work/rows EPHEMERAL_ROOT=$work/battery on_tty '' bash "$setup" || true
+}
+kept_as_is() { [[ $(<"$work/flake/settings.json") == "$1" ]] && grep -q '^Nothing to change' "$work/out"; }
+while IFS= read -r conf; do
+  setup_at "$conf"
+  if kept_as_is "$conf"; then
+    pass "setup: enter at every question changes nothing in $conf"
+  else fail "setup changed $conf to $(cat "$work/flake/settings.json") $(tail -c 300 "$work/out")"; fi
+done <<'CONFS'
+{"username": "alice"}
+{"username": "alice", "profile": "minimal"}
+{"username": "alice", "profile": "minimal", "extras": true, "useOpenSnitch": false, "useControlD": true}
+{"username": "alice", "useOpenSnitch": true, "encryptedDns": "quad9", "batteryChargeLimit": 80}
+{"username": "alice", "useOpenSnitch": false, "encryptedDns": "none", "batteryChargeLimit": null}
+{"username": "alice", "useControlD": true, "batteryChargeLimit": 72, "extras": false, "laptop": true}
+{"username": "alice", "encryptedDns": "custom", "customDns": ["194.242.2.2#dns.mullvad.net", "2a07:e340::2#dns.mullvad.net"]}
+{"username": "alice", "keyboardLayout": "us,de", "keyboardVariant": ",nodeadkeys", "timeZone": "Europe/Berlin", "locale": "de_DE.UTF-8"}
+{"username": "alice", "desktop": "none", "server": true, "sshKeys": ["ssh-ed25519 AAAA a"], "useTailscale": true, "fingerprint": true}
+{"username": "alice", "desktop": "none", "profile": "something", "encryptedDns": "elsewhere"}
+{"username": "alice", "usePassSshAgent": true, "passSshVault": "SSH, and more", "my own": {"a": [1, null]}}
+CONFS
+# only what's answered differently is written, whatever the profile
+setup_says() { # <settings.json> <answers> <what it becomes> <what the test is of>
+  setup_at "$1" "$2"
+  if [[ $(jq -c . "$work/flake/settings.json") == "$3" ]]; then
+    pass "setup: $4"
+  else fail "setup: $4: $(jq -c . "$work/flake/settings.json") $(tail -c 300 "$work/out")"; fi
+}
+setup_says '{"username": "alice", "useOpenSnitch": false}' 'Profile=^Small' \
+  '{"username":"alice","useOpenSnitch":false,"profile":"minimal"}' "going to the small install keeps OpenSnitch off"
+setup_says '{"username": "alice", "useOpenSnitch": false, "profile": "minimal"}' 'Profile=^Full' \
+  '{"username":"alice","useOpenSnitch":false,"profile":"full"}' "and back to the full one still does"
+setup_says '{"username": "alice", "profile": "minimal"}' $'Desktop=^niri\nTime zone, language=^Change\nTime zone, such=Europe/Oslo\nKeyboard layout=no\nOptions=Tailscale|Fingerprint' \
+  '{"username":"alice","profile":"minimal","desktop":"niri","timeZone":"Europe/Oslo","keyboardLayout":"no","useTailscale":true,"fingerprint":true}' \
+  "the desktop, the place, Tailscale and fingerprints, on the small install"
+setup_says '{"username": "alice", "keyboardVariant": "nodeadkeys"}' $'Time zone, language=^Change\nKeyboard variant=' \
+  '{"username":"alice","keyboardVariant":""}' "a keyboard variant can be emptied"
+setup_says '{"username": "alice", "useControlD": true}' 'DNS=^Quad9' \
+  '{"username":"alice","useControlD":false,"encryptedDns":"quad9"}' "another DNS turns Control D off"
+setup_says '{"username": "alice", "batteryChargeLimit": 80}' 'Battery=100%' '{"username":"alice"}' "charging to 100% takes the limit out"
+setup_says '{"username": "alice"}' $'Time zone, language=^Change\nLanguage=german' '{"username":"alice"}' "a language that isn't one is refused"
+setup_at '{"username": "alice", "desktop": "none", "server": true}'
+none=$(grep -c "^OpenSnitch" "$work/rows" || true)
+setup_at '{"username": "alice"}'
+if [[ $none == 0 ]] && grep -q "^OpenSnitch" "$work/rows" && ! grep -q '^None' "$work/rows"; then
+  pass "setup: OpenSnitch isn't offered without a desktop, nor no desktop without a server"
+else fail "setup offered: $(cat "$work/rows")"; fi
+flake_at v6.0.0
+echo '{"username": "alice", "usePassSettings": true, "desktop": "gnome"}' >"$work/flake/settings.json"
+echo '{"desktop": "niri", "hostname": "box", "useOpenSnitch": false}' >"$work/flake/settings.from-pass.json"
+ANSWERS='Desktop=^Plasma' ROWS=/dev/null on_tty '' bash "$setup" || true
+if grep -q 'The desktop, niri, comes from Proton Pass' "$work/out" && [[ $(jq -r .desktop "$work/flake/settings.json") == gnome ]] &&
+  lib '[[ $(setting desktop) == niri && $(setting hostname) == box && $(setting useOpenSnitch) == true && $(setting server) == false && -z $(setting batteryChargeLimit) ]]'; then
+  pass "setup: a desktop that Proton Pass sets isn't asked about"
+else fail "setup with settings from Proton Pass: $(cat "$work/out")"; fi
 
 fake gum 'cat >"$FAKE_MENU"; printf "%s\n" "$FAKE_PICK"'
 if FAKE_MENU=$work/menu lib 'export FAKE_PICK=${menu_label["encryptedDns/quad9"]}; [[ $(pick_setting encryptedDns DNS none none quad9) == quad9 ]]' &&
@@ -821,14 +1146,22 @@ if ((missing == 1 && unsealed == 1 && sealed == 1)); then
   pass "doctor: a server's key for unlocking over SSH: missing, unsealed with a TPM to seal it, and sealed"
 else fail "doctor: a server's key for unlocking over SSH ($missing $unsealed $sealed)"; fi
 backup=$(tool backup-setup)
+fake findmnt 'case "$2 $FAKE_FSTYPE" in FSTYPE*) echo "$FAKE_FSTYPE" ;; SOURCE*) echo "$FAKE_SOURCE" ;; esac'
+fake cryptsetup 'exit 1'
 flake_at v4.17.0
 bjson=$work/flake/backup.json
 box=ssh://u1@u1.your-storagebox.de:23/./borg
 if bash "$backup" add storagebox "$box" >"$work/out" 2>&1 &&
   [[ $(jq -c . "$bjson") == "[{\"label\":\"storagebox\",\"path\":\"$box\"}]" ]] &&
-  bash "$backup" add usb /run/media/alice/disk/borg >"$work/out" 2>&1 && [[ $(jq length "$bjson") == 2 ]]; then
+  mkdir "$work/disk" && FAKE_FSTYPE=ext4 FAKE_SOURCE=/dev/sdb1 bash "$backup" add usb "$work/disk/borg" >"$work/out" 2>&1 && [[ $(jq length "$bjson") == 2 ]]; then
   pass "backup-setup: adds repositories to backup.json"
 else fail "backup-setup add: $(cat "$work/out")"; fi
+refused=0
+FAKE_FSTYPE=tmpfs FAKE_SOURCE=tmpfs bash "$backup" add ram "$work/disk/ram" >"$work/out" 2>&1 || refused=1
+if ((refused)) && grep -q "in memory" "$work/out" && ! bash "$backup" add gone /run/media/alice/none/borg >"$work/out" 2>&1 &&
+  grep -q "plug the disk in" "$work/out" && [[ $(jq length "$bjson") == 2 ]]; then
+  pass "backup-setup: refuses a folder that's gone at the next boot, or isn't there"
+else fail "backup-setup with a folder in memory: $(cat "$work/out")"; fi
 refused=0
 for args in "storagebox $box" "x ssh://host/;reboot" "x relative/folder" "a.b /mnt/borg" "x https://example.com/borg"; do
   # shellcheck disable=SC2086 # one argument per word
@@ -837,11 +1170,67 @@ done
 if ((refused == 5)) && [[ $(jq length "$bjson") == 2 ]]; then
   pass "backup-setup: refuses a label that's taken, and labels and repositories that don't fit the rules"
 else fail "backup-setup refused $refused of 5"; fi
+cp "$bjson" "$bjson.good"
+# only a file that isn't there starts a new list
+while IFS='|' read -r what content; do
+  printf '%b' "$content" >"$bjson.bad"
+  cp "$bjson.bad" "$bjson"
+  refused=0
+  for args in "add other $box" "remove storagebox"; do
+    # shellcheck disable=SC2086 # one argument per word
+    if ! bash "$backup" $args >"$work/out" 2>&1 && grep -q "isn't a list of repositories" "$work/out"; then refused=$((refused + 1)); fi
+  done
+  if ((refused == 2)) && cmp -s "$bjson" "$bjson.bad"; then
+    pass "backup-setup: a backup.json that's $what is left as it is"
+  else fail "backup-setup with a backup.json that's $what: refused $refused of 2, $(cat "$work/out" "$bjson")"; fi
+done <<LISTS
+not JSON|[{"label": "storagebox", "path": "$box"},]\n
+cut off|[{"label": "storagebox", "path": "ssh://u1
+empty|
+two lists|[{"label": "storagebox", "path": "$box"}]\n[]\n
+an object|{"label": "storagebox", "path": "$box"}\n
+missing a path|[{"label": "storagebox"}]\n
+LISTS
+cp "$bjson.good" "$bjson"
+chmod 000 "$bjson"
+refused=0
+for args in "add other $box" "remove storagebox"; do
+  # shellcheck disable=SC2086
+  if ! bash "$backup" $args >"$work/out" 2>&1 && grep -q "can't read" "$work/out"; then refused=$((refused + 1)); fi
+done
+chmod 644 "$bjson"
+if ((refused == 2)) && cmp -s "$bjson" "$bjson.good"; then
+  pass "backup-setup: a backup.json that can't be opened is left as it is"
+else fail "backup-setup with an unreadable backup.json: refused $refused of 2, $(cat "$work/out")"; fi
+jq --arg p "$box" '. + [{label: "usb", path: $p}]' "$bjson.good" >"$bjson.bad" && cp "$bjson.bad" "$bjson"
+if ! bash "$backup" remove usb >"$work/out" 2>&1 && cmp -s "$bjson" "$bjson.bad" && grep -q "2 repositories called usb" "$work/out"; then
+  pass "backup-setup: two repositories of one name aren't both removed"
+else fail "backup-setup remove with two of that name: $(cat "$work/out")"; fi
+cp "$bjson.good" "$bjson"
+fake mv 'exit 1'
+refused=0
+for args in "add other $box" "remove storagebox"; do
+  # shellcheck disable=SC2086
+  if ! bash "$backup" $args >"$work/out" 2>&1 && ! grep -qE '^(Added|Removed)' "$work/out"; then refused=$((refused + 1)); fi
+done
+rm "$fakes/mv"
+if ((refused == 2)) && cmp -s "$bjson" "$bjson.good" && [[ -z $(find "$work/flake" -name 'backup.json.??????') ]]; then
+  pass "backup-setup: when backup.json can't be written, it says so and nothing is left behind"
+else fail "backup-setup with a failing write: refused $refused of 2, $(ls "$work/flake") $(cat "$work/out")"; fi
+rm -f "$bjson".*
 if bash "$backup" remove usb >"$work/out" 2>&1 && [[ $(jq -r '.[].label' "$bjson") == storagebox ]] &&
   ! bash "$backup" remove usb >"$work/out" 2>&1; then
   pass "backup-setup: removes a repository, and says when there's none of that name"
 else fail "backup-setup remove: $(cat "$work/out")"; fi
+rm "$fakes/findmnt" "$fakes/cryptsetup"
 borg=$ROOT/persist/etc/borg
+fake pass-cli 'exit 1'
+code=0
+bash "$backup" --from-pass >"$work/out" 2>&1 </dev/null || code=$?
+if ((code == 1)) && grep -q 'is pass-cli logged in' "$work/out" && [[ ! -e $borg/passphrase && ! -e $borg/passphrase.new ]]; then
+  pass "backup-setup --from-pass: says why there's no passphrase and leaves no empty file"
+else fail "backup-setup --from-pass logged out exited $code: $(cat "$work/out")"; fi
+rm "$fakes/pass-cli"
 if on_tty 'correct horse\ncorrect horse\n' bash "$backup" && [[ $(cat "$borg/passphrase") == "correct horse" ]] &&
   [[ $(stat -c %a "$borg/passphrase") == 600 && $(stat -c %a "$borg") == 700 ]] &&
   grep -qF "$(cat "$borg/ssh_key.pub")" "$work/out"; then
@@ -863,11 +1252,25 @@ fake systemctl '[[ $1 == is-failed ]] && exit "${FAKE_FAILED:-1}"; [[ $1 == is-a
 nokey=$(doctor_bk "passphrase or SSH key is missing")
 echo x >"$bk/persist/etc/borg/ssh_key"
 echo x >"$bk/persist/etc/borg/passphrase"
-fine=$(doctor_bk "scheduled backups are on$")
 failed=$(FAKE_FAILED=0 doctor_bk "the last scheduled backup failed")
-if ((nokey == 1 && fine == 1 && failed == 1)); then
-  pass "doctor: scheduled backups without their passphrase, working, and after a failed run"
-else fail "doctor: scheduled backups ($nokey $fine $failed)"; fi
+fake journalctl '[[ $* == *MESSAGE_ID=7ad2d189f7e94e70a38c781354912448* && -n ${FAKE_LAST:-} ]] || exit 0
+echo "$(date -d "$FAKE_LAST" +%Y-%m-%dT%H:%M:%S%z) host systemd[1]: borgmatic.service: Deactivated successfully."'
+never=$(doctor_bk "none has finished yet")
+fine=$(FAKE_LAST="5 hours ago" doctor_bk "scheduled backups are on, and the last one finished")
+old=$(FAKE_LAST="9 days ago" doctor_bk "the last scheduled backup finished 9 days ago")
+if ((nokey == 1 && failed == 1 && never == 1 && fine == 1 && old == 1)); then
+  pass "doctor: scheduled backups without their passphrase, failed, never run, working, and too long ago"
+else fail "doctor: scheduled backups ($nokey $failed $never $fine $old)"; fi
+mkdir -p "$bk/run/current-system/etc"
+printf 'BUILD_ID="26.11.%s.abc"
+' "$(date -d '40 days ago' +%Y%m%d)" >"$bk/run/current-system/etc/os-release"
+old=$(doctor_bk "packages are from .* 40 days ago")
+printf 'BUILD_ID="26.11.%s.abc"
+' "$(date -d '10 days ago' +%Y%m%d)" >"$bk/run/current-system/etc/os-release"
+new=$(doctor_bk "packages are from")
+if ((old == 1 && new == 0)); then
+  pass "doctor: packages older than a month are pointed out, whatever the newest release is"
+else fail "doctor: old packages ($old $new)"; fi
 off=$(doctor_bk "Flatpak")
 mkdir -p "$bk/etc/systemd/user"
 : >"$bk/etc/systemd/user/flatpak-update.timer"
@@ -949,6 +1352,18 @@ else fail "lib: apps_file: $(cat "$work/out")"; fi
 if lib "[[ \$(apps_picked '$work/catalog.json' '$work/none.json' none) == htop && \$(apps_categories '$work/catalog.json' none) == Terminal && \$(apps_offered '$work/catalog.json' none) == htop && \$(printf 'htop\n' | apps_file '$work/catalog.json' none | jq -c .) == '[\"htop\"]' && \$(printf '' | apps_file '$work/catalog.json' none | jq -c .) == '[\"-htop\"]' ]]"; then
   pass "lib: without a desktop, only terminal apps are offered, and only the terminal defaults are picked"
 else fail "lib: apps without a desktop: $(cat "$work/out")"; fi
+# the cases host-builder.nix is checked with too, so the command and a rebuild pick the same apps
+jq .catalog "$APP_RULE" >"$work/rule-catalog.json"
+while read -r case; do
+  jq .apps <<<"$case" >"$work/rule-apps.json"
+  desktop=$(jq -r .desktop <<<"$case")
+  # apps_picked keeps the ones for other desktops, which a rebuild leaves out
+  lib "apps_picked '$work/rule-catalog.json' '$work/rule-apps.json' $desktop" || true
+  if [[ $(jq -Rnc --slurpfile c "$work/rule-catalog.json" --arg d "$desktop" \
+    '[inputs | . as $id | select($c[0][$id].desktops | . == [] or index($d))]' "$work/out") == "$(jq -c .picked <<<"$case")" ]]; then
+    pass "lib: apps_picked agrees with a rebuild for $case"
+  else fail "lib: apps_picked for $case: $(paste -sd ' ' "$work/out")"; fi
+done < <(jq -c '.cases[]' "$APP_RULE")
 printf '{"not": "a list"}\n' >"$work/bad-apps.json"
 if ! lib "apps_check '$work/bad-apps.json'" && grep -q 'has to be a list' "$work/out"; then
   pass "lib: apps_check stops on an apps.json that isn't a list"
@@ -983,6 +1398,34 @@ if apps_cli add --yes keepassxc && apps_cli remove htop &&
   [[ $(jq -c . "$work/af/apps.json") == '["-firefox","-htop","keepassxc","steam","tweaks"]' ]]; then
   pass "apps add --yes and remove save apps.json, with -<name> for an unticked default"
 else fail "apps add and remove: $(jq -c . "$work/af/apps.json") $(head -c 300 "$work/out")"; fi
+# two at once, as the panel starts them when two apps are ticked quickly
+cp "$work/af/apps.json" "$work/apps.before"
+lost=0
+for _ in 1 2 3 4 5; do
+  printf '[]\n' >"$work/af/apps.json"
+  for id in steam keepassxc; do
+    CATALOG=$work/catalog.json FLAKE_DIR=$work/af EPHEMERAL_ROOT=$work/aroot bash "$apps" add "$id" >/dev/null 2>&1 </dev/null &
+  done
+  wait
+  jq -e 'contains(["steam", "keepassxc"])' "$work/af/apps.json" >/dev/null || lost=$((lost + 1))
+done
+if ((lost == 0)); then
+  pass "apps add: two started together both keep their app"
+else fail "apps add: an app was lost in $lost of 5 pairs"; fi
+# the picker, with an app added by another command while it's open: both changes are kept
+printf '["-firefox"]\n' >"$work/af/apps.json"
+fake gum 'case $1 in
+  choose) a=$(head -n 1 "$ANSWERS"); sed -i 1d "$ANSWERS"; if [[ -t 0 ]]; then printf "%s\n" "$a"; else grep "^$a"; fi ;;
+  confirm) [[ $* == *Save* ]] || exit 1; printf "[\"-firefox\", \"keepassxc\"]\n" >"$FLAKE_DIR/apps.json" ;;
+  style) [[ -t 0 ]] || cat ;;
+esac'
+printf '%s\n' "Gaming (0)" Steam "Review and save" >"$work/answers"
+ANSWERS=$work/answers CATALOG=$work/catalog.json FLAKE_DIR=$work/af EPHEMERAL_ROOT=$work/aroot on_tty '' bash "$apps" || true
+rm "$fakes/gum"
+if [[ $(jq -c . "$work/af/apps.json") == '["-firefox","htop","keepassxc","steam","tweaks"]' ]]; then
+  pass "apps: saving the picker keeps what another command added while it was open"
+else fail "apps: the picker saved $(jq -c . "$work/af/apps.json"): $(tail -c 300 "$work/out")"; fi
+mv "$work/apps.before" "$work/af/apps.json"
 code=0
 apps_cli add discover || code=$?
 if ((code == 1)) && grep -q "isn't in the app list here" "$work/out" && ! grep -q discover "$work/af/apps.json"; then
@@ -1000,20 +1443,22 @@ else fail "apps remove --yes exited $code"; fi
 
 # lost --json: a file written in /etc since boot, one in a kept folder, one in /tmp, and the reset marker
 rm -rf "$work/lroot" && mkdir -p "$work/lroot/etc/ephemeral" "$work/lroot/var/lib/kept" "$work/lroot/tmp"
-printf '/etc/ephemeral/\n/var/lib/kept/\n' >"$work/lroot/etc/ephemeral/kept"
+echo '{"entries": [{"kind": "directory", "path": "/etc/ephemeral"}, {"kind": "directory", "path": "/var/lib/kept"}]}' >"$work/lroot/etc/ephemeral/kept.json"
 : >"$work/lroot/etc/new.conf"
+mkdir -p "$work/lroot/var/cache/man" && : >"$work/lroot/var/cache/man/index.db" && : >"$work/lroot/etc/passwd"
 : >"$work/lroot/var/lib/kept/db"
 : >"$work/lroot/tmp/scratch"
 : >"$work/lroot/.root-reset"
 if EPHEMERAL_ROOT=$work/lroot bash "$doctor" lost --json >"$work/out" 2>&1 &&
-  jq -e '.version == 1 and .paths == ["/etc/new.conf"] and (.complete | type == "boolean") and (.since | length > 0)' "$work/out" >/dev/null; then
-  pass "doctor lost --json: what's written outside the kept folders and /tmp since boot, without the reset marker"
+  jq -e '.version == 1 and (.paths | sort) == ["/etc/new.conf", "/etc/passwd", "/var/cache/man/index.db"] and
+    (.rebuilt | sort) == ["/etc/passwd", "/var/cache/man/index.db"] and (.complete | type == "boolean") and (.since | length > 0)' "$work/out" >/dev/null; then
+  pass "doctor lost --json: what's written outside the kept folders and /tmp since boot, without the reset marker, and which of it the system makes again"
 else fail "doctor lost --json: $(head -c 300 "$work/out")"; fi
 
 # previous: the reset's kept root, mounted by a fake mount that copies $FAKE_PREV in; only what that
 # boot wrote outside the kept folders is listed, and copy won't overwrite or leave the root
 rm -rf "$work/prev" && mkdir -p "$work/prev/etc/ephemeral" "$work/prev/var/lib/kept" "$work/prev/var/lib/app"
-printf '/etc/ephemeral/\n/var/lib/kept/\n' >"$work/prev/etc/ephemeral/kept"
+cp "$work/lroot/etc/ephemeral/kept.json" "$work/prev/etc/ephemeral/"
 echo lost-state >"$work/prev/var/lib/app/state"
 : >"$work/prev/var/lib/kept/db"
 : >"$work/prev/.root-reset"
@@ -1021,6 +1466,9 @@ touch -d '2001-01-01' "$work/prev/var/lib/app/state"
 fake mount '[[ "$1 $2 $3" == "-o ro,subvol=root-prev /dev/mapper/cryptroot" && -n ${FAKE_PREV:-} ]] || exit 32; cp -a "$FAKE_PREV/." "$4"'
 fake umount 'find "$1" -mindepth 1 -delete'
 cp "$doctor" "$work/doctor-x" && chmod +x "$work/doctor-x"
+if [[ $(EPHEMERAL_ROOT=$work/lroot bash "$doctor" kept | paste -sd ' ') == "/etc/ephemeral/ /var/lib/kept/" ]]; then
+  pass "doctor kept lists the kept paths, folders with a / at the end"
+else fail "doctor kept"; fi
 if EPHEMERAL_ROOT=$work/unused FAKE_PREV=$work/prev "$work/doctor-x" previous >"$work/out" 2>&1 && [[ $(<"$work/out") == /var/lib/app/state ]]; then
   pass "doctor previous: lists every file the previous boot wrote outside the kept folders, however old"
 else fail "doctor previous: $(head -c 300 "$work/out")"; fi
@@ -1041,7 +1489,31 @@ if ((code == 1)) && grep -q "already there" "$work/out" && ((code2 == 1)) && [[ 
   ((code3 == 1)) && grep -q "no previous /" "$work/out3" && ((code4 == 2)); then
   pass "doctor previous: won't overwrite, won't leave the previous /, says when there's none, and wants both paths"
 else fail "doctor previous refusals: $code $code2 $code3 $code4 $(head -c 200 "$work/out3")"; fi
-rm "$fakes/mount" "$fakes/umount"
+fake cp '[[ $2 == --reflink* ]] || exec "$REAL_CP" "$@"
+{ echo half >"${*: -1}"; exit 1; }'
+code=0
+REAL_CP=$(PATH=${PATH#*:} command -v cp) EPHEMERAL_ROOT=$work/unused FAKE_PREV=$work/prev \
+  bash "$work/doctor-x" previous copy /var/lib/app/state "$work/got3" >"$work/out" 2>&1 || code=$?
+rm "$fakes/cp"
+if ((code == 1)) && [[ ! -e $work/got3 ]] && grep -q "couldn't be copied" "$work/out"; then
+  pass "doctor previous copy: a copy that fails leaves nothing, so it can be tried again"
+else fail "doctor previous copy, failing ($code): $(head -c 300 "$work/out")"; fi
+
+# --fix-root-reset after one that was stopped halfway left its empty subvolume behind
+mkdir -p "$work/top/blank"
+fake mount 'cp -a "$TOP/." "${*: -1}"'
+fake umount 'find "$TOP" "$1" -mindepth 1 -maxdepth 1 -exec rm -rf {} +'
+fake btrfs 'echo "btrfs $2" >>"$CALLS"; case $2 in
+  create) mkdir "$3" ;;
+  snapshot) cp -a "$4" "$5" ;;
+  delete) rmdir "$3" ;;
+esac'
+: >"$calls"
+if TOP=$work/top EPHEMERAL_ROOT=$work/unused on_tty 'y\n' "$work/doctor-x" --fix-root-reset &&
+  [[ $(paste -sd ' ' "$calls") == "btrfs delete btrfs create btrfs snapshot btrfs delete" ]]; then
+  pass "doctor --fix-root-reset: goes on from where it was stopped before"
+else fail "doctor --fix-root-reset again: $(cat "$calls" "$work/out")"; fi
+rm "$fakes/mount" "$fakes/umount" "$fakes/btrfs"
 
 fake findmnt 'case "$2 $FAKE_FSTYPE" in FSTYPE*) echo "$FAKE_FSTYPE" ;; SOURCE*) echo "$FAKE_SOURCE" ;; esac'
 fake cryptsetup 'echo "  device:  /dev/fake-luks"'
@@ -1062,18 +1534,62 @@ printf '<snapshot><num>2</num><date>2026-11-20 10:00:00</date></snapshot>\n' >"$
 printf 'now\n' >"$live"
 fake gum 'cat >"$FAKE_MENU"; sed -n "${FAKE_LINE:-1}p" "$FAKE_MENU"'
 FAKE_MENU=$work/menu on_tty 'y\n' bash "$restore" /home/alice/notes.txt || true
-aside=$(compgen -G "$live.before-restore-*" || true)
+aside=$(find "${live%/*}" -name 'notes.txt.before-restore-*')
 if [[ $(<"$live") == "from 2" && -n $aside && $(<"$aside") == now ]] &&
   [[ $(wc -l <"$work/menu") == 2 ]] && grep -q '^2  ' "$work/menu" && ! grep -q '^3' "$work/menu"; then
   pass "restore: offers only the snapshots that have it, newest first, and keeps what was there aside"
 else fail "restore: $(cat "$work/out")"; fi
+# whatever stops it, what was there is still there, and nothing half done is
+mkdir -p "${live%/*}/docs" "$snaps/2/snapshot/home/alice/docs"
+echo now >"${live%/*}/docs/a" && echo old >"$snaps/2/snapshot/home/alice/docs/a"
+rm "$aside"
+real_mv=$(command -v mv)
+restore_fails() { # <what> <in the output> <fake> <body>
+  local target code
+  fake "$3" "$4"
+  for target in notes.txt docs; do
+    code=0
+    find "${live%/*}" -printf '%P %m %T@\n' | sort >"$work/before"
+    REAL_MV=$real_mv FAKE_MENU=$work/menu on_tty 'y\n' bash "$restore" "/home/alice/$target" || code=$?
+    find "${live%/*}" -printf '%P %m %T@\n' | sort >"$work/after"
+    # the folder's own time changes when something in it is moved and moved back
+    if ((code)) && ! grep -q '^Restored' "$work/out" && grep -q "$2" "$work/out" && diff <(sed 1d "$work/before") <(sed 1d "$work/after") &&
+      [[ $(<"$live") == "from 2" && $(<"${live%/*}/docs/a") == now ]]; then
+      pass "restore: $1 changes nothing ($target)"
+    else fail "restore: $1 ($target, exit $code): $(cat "$work/after" "$work/out")"; fi
+  done
+  rm "$fakes/$3"
+}
+restore_fails "a copy that fails" 'nothing was changed' cp '[[ $1 != -a ]] || { mkdir "${*: -1}"; echo half >"${*: -1}/x"; exit 1; }'
+restore_fails "being stopped while it copies" '' cp '[[ $1 != -a ]] || { echo half >"${*: -1}"; kill -INT $PPID; sleep 1; exit 0; }'
+restore_fails "something mounted there" 'is mounted at' mountpoint 'exit 0'
+restore_fails "a move aside that fails" 'nothing was changed' mv '[[ ${*: -1} != *.before-restore-* ]] || exit 1; exec "$REAL_MV" "$@"'
+restore_fails "a last move that fails" "couldn't be put in place" mv '[[ $3 != *.partial ]] || exit 1; exec "$REAL_MV" "$@"'
+restore_fails "a snapshot that's gone by then" 'nothing was changed' mountpoint 'rm -rf "$ROOT/persist/.snapshots/2/snapshot/home/alice/${2##*/}"; exit 1'
+printf 'from 2\n' >"$snaps/2/snapshot/home/alice/notes.txt"
+mkdir "$snaps/2/snapshot/home/alice/docs"
+touch "${live%/*}"/{notes.txt,docs}.before-restore-20260101-000000
+restore_fails "a name that's taken" 'already there' date 'echo 20260101-000000'
+rm "${live%/*}"/*.before-restore-*
+echo old >"$snaps/1/snapshot/home/alice/gone.txt"
+FAKE_MENU=$work/menu on_tty 'y\n' bash "$restore" /home/alice/gone.txt || true
+if [[ $(<"${live%/*}/gone.txt") == old && -z $(find "${live%/*}" -name 'gone.txt.*') ]] && ! grep -q "What's there now" "$work/out"; then
+  pass "restore: brings back a file that was deleted"
+else fail "restore of a deleted file: $(cat "$work/out")"; fi
 FAKE_MENU=$work/menu FAKE_LINE=2 on_tty 'n\n' bash "$restore" /home/alice/notes.txt || true
-if [[ $(<"$live") == "from 2" && $(compgen -G "$live.before-restore-*" | wc -l) == 1 ]]; then
+if [[ $(<"$live") == "from 2" && $(find "${live%/*}" -name 'notes.txt.before-restore-*' | wc -l) == 0 ]]; then
   pass "restore: saying no changes nothing"
 else fail "restore after no: $(cat "$work/out")"; fi
 if ! on_tty 'y\n' bash "$restore" /etc/passwd && grep -q "isn't in /home or on /persist" "$work/out"; then
   pass "restore: refuses a path that isn't kept"
 else fail "restore outside /persist: $(cat "$work/out")"; fi
+# a kept system folder is a mount, so putting it back only shows after a reboot
+mkdir -p "$snaps/2/snapshot/var/lib/bluetooth" "$ROOT/persist/var/lib/bluetooth"
+FAKE_MENU=$work/menu FAKE_FSTYPE=btrfs on_tty 'y
+' bash "$restore" /persist/var/lib/bluetooth || true
+if grep -q 'until you reboot' "$work/out"; then
+  pass "restore: a kept system folder says it's used after a reboot"
+else fail "restore of a mounted folder: $(cat "$work/out")"; fi
 rm "$fakes/gum"
 
 # every command: --help works, an unknown option is refused before anything runs, and the ones
@@ -1094,6 +1610,22 @@ for name in ephemeral-update ephemeral-doctor ephemeral-setup ephemeral-apps eph
   else fail "$name with an unknown option exited $code"; fi
 done
 
+: >"$calls"
+for args in "ephemeral-backup $work extra" "luks-header-backup $work/x extra" "backup-setup --from-pass pass://a/b/c extra"; do
+  read -ra words <<<"$args"
+  code=0
+  bash "$(tool "${words[0]}")" "${words[@]:1}" >"$work/out" 2>&1 </dev/null || code=$?
+  if ((code == 2)) && [[ ! -s $calls ]]; then
+    pass "${words[0]} refuses an argument too many"
+  else fail "${words[0]} with an argument too many exited $code"; fi
+done
+# what's shown uses the names ephemeral --help lists
+old=$(grep -nE '(echo|die|warn|bad|ok|usage|style|ask) .*(ephemeral-(update|doctor|setup|apps|passwd|report|restore)|(backup|smb|controld)-setup|settings-from-pass|ssh-pubs-from-pass)' \
+  "$SCRIPTS"/*.sh "$SCRIPTS"/lib/*.sh | grep -vE ':[0-9]+: *#' || true)
+if [[ -z $old ]]; then
+  pass "messages name the commands as ephemeral lists them"
+else fail "messages with a command's older name: $old"; fi
+
 # the report lists only the settings that help with a bug; keys and DNS servers as a count
 mkdir -p "$work/rflake"
 cat >"$work/rflake/settings.json" <<'EOF'
@@ -1108,6 +1640,47 @@ if grep -qx '  - desktop: niri' "$work/out" && grep -qx '  - sshKeys: 2 given' "
   ! grep -qE 'someone|somewhere|AAAAC3|quad9|Private vault|Oslo|secret-ish' "$work/out"; then
   pass "report: only the listed settings, with SSH keys and DNS servers as counts"
 else fail "report settings: $(grep -A12 -- '- settings' "$work/out")"; fi
+fake journalctl 'echo "resolved: abc123xyz-box.dns.controld.com unreachable"; echo "wlan0: aa:bb:cc:12:34:5F left"
+echo "I/O error on /dev/disk/by-id/nvme-Samsung_SSD_990_S6XYZ-part2 at 12:34:56"'
+printf '{"desktop": "niri",\n' >"$work/rflake/settings.json"
+printf '["steam",]\n' >"$work/rflake/apps.json"
+FLAKE_DIR=$work/rflake bash "$(tool ephemeral-report)" >"$work/out" 2>/dev/null </dev/null || true
+rm "$fakes/journalctl" "$work/rflake/apps.json"
+if grep -q "settings.json: can't be read" "$work/out" && grep -q "apps.json: can't be read" "$work/out" &&
+  grep -q '### errors this boot' "$work/out"; then
+  pass "report: a settings.json that can't be read is said so, and the rest is still there"
+else fail "report with a broken settings.json: $(cat "$work/out")"; fi
+if ! grep -qiE 'abc123xyz|aa:bb:cc|S6XYZ' "$work/out" && grep -q 'by-id/nvme-<serial> at 12:34:56' "$work/out"; then
+  pass "report: a Control D id, a MAC address and a drive's serial number in the logs are left out"
+else fail "report's logs: $(tail -n 5 "$work/out")"; fi
+# the desktop: running now, and after the next rebuild, whichever file it comes from or neither
+mkdir -p "$work/dflake" "$work/droot/etc/ephemeral"
+: >"$work/dflake/flake.nix"
+echo gnome >"$work/droot/etc/ephemeral/desktop"
+cat >"$work/dcatalog.json" <<'EOF'
+{"k": {"label": "K", "category": "System", "desktops": ["plasma"]}, "n": {"label": "N", "category": "System", "desktops": ["niri"]},
+ "g": {"label": "G", "category": "System", "desktops": ["gnome"]}}
+EOF
+desktops() { # <settings.json> <settings.from-pass.json>
+  echo "$1" >"$work/dflake/settings.json"
+  rm -f "$work/dflake/settings.from-pass.json"
+  [[ -z $2 ]] || echo "$2" >"$work/dflake/settings.from-pass.json"
+  offered=$(CATALOG=$work/dcatalog.json FLAKE_DIR=$work/dflake EPHEMERAL_ROOT=$work/droot bash "$(tool ephemeral-apps)" list --json 2>"$work/err" </dev/null | jq -r '.apps[].id' | paste -sd ' ')
+  FLAKE_DIR=$work/dflake EPHEMERAL_ROOT=$work/droot bash "$(tool ephemeral-report)" >"$work/out" 2>/dev/null </dev/null || true
+}
+desktops '{"username": "alice"}' ''
+if [[ $offered == k ]] && grep -q 'for plasma, .*gnome is running now' "$work/err" && grep -qx -- '- desktop running: gnome; plasma after the next rebuild' "$work/out"; then
+  pass "apps and report: without a desktop in settings.json, it's the default"
+else fail "apps and report without a desktop: $offered $(cat "$work/err") $(grep desktop "$work/out")"; fi
+desktops '{"username": "alice", "desktop": "gnome", "usePassSettings": true}' '{"desktop": "niri", "hostname": "somebox"}'
+if [[ $offered == n ]] && grep -q 'niri after the next rebuild' "$work/out" && grep -qx -- '- settings that come from Proton Pass: desktop, hostname' "$work/out" &&
+  ! grep -q somebox "$work/out"; then
+  pass "apps and report: the desktop Proton Pass sets counts, and the report has only the names of what it sets"
+else fail "apps and report with a desktop from Proton Pass: $offered $(cat "$work/out")"; fi
+desktops '{"username": "alice", "desktop": "gnome"}' '{"desktop": "niri"}'
+if [[ $offered == g && ! -s $work/err ]] && grep -qx -- '- desktop running: gnome' "$work/out" && ! grep -q 'Proton Pass' "$work/out"; then
+  pass "apps and report: a file from Proton Pass that isn't turned on doesn't count"
+else fail "apps and report with a file that's off: $offered $(cat "$work/err") $(grep desktop "$work/out")"; fi
 mkdir -p "$work/stick"
 for name in ephemeral-setup ephemeral-apps ephemeral-passwd controld-setup smb-setup ephemeral-backup ephemeral-restore backup-setup; do
   args=()
@@ -1124,6 +1697,128 @@ for name in ephemeral-setup ephemeral-apps ephemeral-passwd controld-setup smb-s
 done
 rm "$fakes/findmnt" "$fakes/cryptsetup" "$fakes/gum"
 unset CATALOG
+
+# backup save: the whole config folder without .git, so your own modules are in it
+flake_at v6.0.0
+mkdir -p "$work/flake/modules" "$work/flake/.git" "$work/stick2" "$work/noroot"
+echo '{}' >"$work/flake/modules/mine.nix"
+echo big >"$work/flake/.git/pack"
+fake findmnt 'case "$2" in FSTYPE) echo ext4 ;; *) echo remote: ;; esac'
+fake cryptsetup 'exit 1'
+fake age 'while (($#)); do [[ $1 == -o ]] && out=$2; shift; done; cat >"$out"'
+ROOT=$work/noroot on_tty '' bash "$(tool ephemeral-backup)" "$work/stick2" || true
+rm "$fakes/findmnt" "$fakes/cryptsetup" "$fakes/age"
+saved=$(find "$work/stick2" -name '*.tar.age' -exec tar -tf {} +)
+if grep -q 'flake/modules/mine.nix$' <<<"$saved" && grep -q 'flake/flake.lock$' <<<"$saved" && ! grep -q '\.git/' <<<"$saved"; then
+  pass "backup save: your own modules and flake.lock are in it, and .git isn't"
+else fail "backup save: $saved $(tail -c 300 "$work/out")"; fi
+
+# What the scheduled backups take, by borg itself, with the lines docs/backup.md gives for a Podman
+# volume and a game's saves in front. The patterns' folders are moved to a made-up one.
+top=$work/borgtop
+saves=.local/share/Steam/steamapps/compatdata/123/pfx/drive_c/users/steamuser
+for f in home/alice/notes.txt home/alice/exports/db.sql persist/etc/nixos/settings.from-pass.json persist/etc/borg/passphrase \
+  home/alice/.local/share/{Steam/userdata/1/save,containers/storage/volumes/db/_data/f,containers/storage/overlay/layer} \
+  "home/alice/$saves/save.dat"; do
+  mkdir -p "$top/${f%/*}" && echo x >"$top/$f"
+done
+mkdir -p "$top/persist/var/lib/sbctl"
+export BORG_BASE_DIR=$work/borgbase BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes BORG_RELOCATED_REPO_ACCESS_IS_OK=yes
+borg init -e none "$work/borgrepo" >"$work/out" 2>&1
+taken() { # <archive> [a machine's own lines]...
+  local archive=$1
+  shift
+  {
+    (($# == 0)) || printf '%s\n' "$@"
+    cat "$BACKUP_PATTERNS"
+  } |
+    sed -E "s#^(R) /#\1 $top/#; s#^([!+-]) (home|persist)#\1 ${top#/}/\2#" >"$work/patterns"
+  borg create --patterns-from "$work/patterns" "$work/borgrepo::$archive" >"$work/out" 2>&1
+  borg list --format '{type}{path}{NL}' "$work/borgrepo::$archive" | sed -n "s#^-${top#/}/##p" | sort | paste -sd ' '
+}
+plain=$(taken plain)
+own=$(taken own "R /home/alice/.local/share/containers/storage/volumes" "+ home/alice/.local/share/containers/storage/volumes" \
+  "R /home/alice/$saves" "+ home/alice/$saves")
+if [[ $plain == "home/alice/exports/db.sql home/alice/notes.txt persist/etc/nixos/settings.from-pass.json" ]]; then
+  pass "backups: Steam's folder and Podman's volumes aren't in them, exports and the config are"
+else fail "backups took: $plain $(cat "$work/out")"; fi
+if [[ $own == "home/alice/.local/share/Steam/steamapps/compatdata/123/pfx/drive_c/users/steamuser/save.dat home/alice/.local/share/containers/storage/volumes/db/_data/f $plain" ]]; then
+  pass "backups: the documented lines add a Podman volume and a game's saves, and nothing around them"
+else fail "backups with own lines took: $own $(cat "$work/out")"; fi
+
+# check-no-secrets has nothing to say OK about when git can't list the commits
+git init -q "$work/repo" && cd "$work/repo"
+git -c user.name=a -c user.email=a@example.com commit -q --allow-empty -m one
+code=0
+bash "$SCRIPTS/check-no-secrets.sh" --range "$(printf 'a%.0s' {1..40})..HEAD" >"$work/out" 2>&1 || code=$?
+if ((code)) && ! grep -q OK "$work/out" && bash "$SCRIPTS/check-no-secrets.sh" --range HEAD >"$work/out" 2>&1; then
+  pass "check-no-secrets: a range git can't read fails"
+else fail "check-no-secrets with a bad range exited $code: $(cat "$work/out")"; fi
+# in two parts, or this file would be refused itself
+printf 'x = "github_%s"\n' pat_abcdefghij0123456789 >notes && git add notes
+if ! bash "$SCRIPTS/check-no-secrets.sh" --staged >"$work/out" 2>&1 && grep -q 'blocked content in notes' "$work/out"; then
+  pass "check-no-secrets: a token in a staged file is refused"
+else fail "check-no-secrets --staged: $(cat "$work/out")"; fi
+cd "$work"
+
+# The Flatpaks picked, against a flatpak whose installed apps are files in $FAKE_FLATPAKS; an id with
+# "bad" in it can't be installed, and one with "stuck" can't be removed while FAKE_STUCK is set.
+# shellcheck disable=SC2016 # the fake's own variables
+fake flatpak 'id=${*: -1}
+case $1 in
+  info) [[ -e $FAKE_FLATPAKS/$id ]] ;;
+  install) [[ $id != *bad* ]] && : >"$FAKE_FLATPAKS/$id" ;;
+  uninstall) [[ -z ${FAKE_STUCK:-} || $id != *stuck* ]] && rm "$FAKE_FLATPAKS/$id" ;;
+  list) ls "$FAKE_FLATPAKS" ;;
+esac'
+export FAKE_FLATPAKS=$work/flatpaks
+mkdir -p "$FAKE_FLATPAKS" "$work/fstate/ephemeral"
+flatpaks() {
+  code=0
+  XDG_STATE_HOME=$work/fstate bash "$INSTALL_FLATPAKS" repo "$@" >"$work/out" 2>&1 || code=$?
+  got=$(find "$FAKE_FLATPAKS" -type f -printf '%f\n' | sort | paste -sd ' ')
+}
+: >"$FAKE_FLATPAKS/org.mine"
+flatpaks org.mine org.bad org.new org.stuck
+if ((code == 1)) && [[ $got == "org.mine org.new org.stuck" ]]; then
+  pass "Flatpaks: one that can't be installed fails the service, after the others"
+else fail "Flatpaks exited $code with $got: $(cat "$work/out")"; fi
+FAKE_STUCK=1 flatpaks
+if ((code == 1)) && [[ $got == "org.mine org.stuck" ]]; then
+  pass "Flatpaks: unticking removes what this installed, not an app that was there before"
+else fail "Flatpaks after unticking: exited $code with $got"; fi
+flatpaks
+if ((code == 0)) && [[ $got == org.mine ]]; then
+  pass "Flatpaks: one that couldn't be removed is tried again at the next login"
+else fail "Flatpaks, removing again: exited $code with $got"; fi
+# the list up to 6.10.5 has every app picked, so it can't say whose they are
+rm -r "$work/fstate/ephemeral" && mkdir "$work/fstate/ephemeral"
+printf 'org.mine\norg.ticked\norg.failed\n' >"$work/fstate/ephemeral/flatpaks"
+: >"$FAKE_FLATPAKS/org.ticked"
+flatpaks org.failed
+both=$got
+flatpaks
+if [[ $both == "org.failed org.mine org.ticked" && $got == "org.mine org.ticked" && ! -e $work/fstate/ephemeral/flatpaks ]]; then
+  pass "Flatpaks: apps from the old list stay, and one it installs from then on is removed when unticked"
+else fail "Flatpaks from the old list: $both, then $got"; fi
+
+# apps list: a Flatpak that's in the system but didn't download isn't installed
+jq '. + {seal: {label: "Seal", category: "Utilities", flatpak: "org.seal", default: false, desktops: []}}' \
+  "$work/catalog.json" >"$work/catalog-flatpak.json"
+mkdir -p "$work/sf" "$work/sroot/etc/ephemeral"
+printf '{"username": "alice", "desktop": "gnome"}\n' >"$work/sf/settings.json"
+printf '["seal", "steam"]\n' >"$work/sf/apps.json"
+cp "$work/sf/apps.json" "$work/sroot/etc/ephemeral/"
+listed() { CATALOG=$work/catalog-flatpak.json FLAKE_DIR=$work/sf EPHEMERAL_ROOT=$work/sroot bash "$apps" list "$@"; }
+before=$(listed | grep -E 'seal|steam' | awk '{ print $1 }' | paste -sd ' ')
+: >"$FAKE_FLATPAKS/org.seal"
+after=$(listed | grep seal)
+field=$(listed --json | jq -c '[.version, (.apps[] | select(.id == "seal" or .id == "steam") | .installed, .flatpak_installed)]')
+rm "$work/sroot/etc/ephemeral/apps.json" "$fakes/flatpak"
+unknown=$(listed | grep -cE '^unknown +(seal|steam)')
+if [[ $before == "to installed" && $after == "installed "* && $field == '[1,true,true,true,null]' && $unknown == 2 ]]; then
+  pass "apps list: a Flatpak is installed once it's there, and unknown is said when it can't tell"
+else fail "apps list with a Flatpak: $before / $after / $field / $unknown"; fi
 
 # the SSH agent's logged-in check, against a pass-cli that reads as logged out until its
 # FAKE_PASS_OK-th call
@@ -1184,6 +1879,122 @@ if from_flatpak && [[ ! -e $fh/.local/share/notes ]]; then
   pass "from Flatpak: an app's data is copied once, not again at every login"
 else fail "from Flatpak: the second run copied again: $(head -c 300 "$work/out")"; fi
 
+# a copy cut off at the first login, by a full disk or a logout, is made again at the next one
+rm -rf "$fh/.local/state" "$fh/.thunderbird"
+fake cp 'mkdir -p "${*: -1}"; echo "[Install1]" >"${*: -1}/profiles.ini"; exit 1'
+cut=0
+from_flatpak || cut=$?
+rm "$fakes/cp"
+if ((cut)) && [[ ! -e $fh/.thunderbird ]] && from_flatpak && [[ -d $fh/.thunderbird/abc.default-release ]] &&
+  ! grep -q '^\[Install' "$fh/.thunderbird/profiles.ini" && [[ ! -e $fh/.thunderbird.partial ]]; then
+  pass "from Flatpak: a copy that was cut off is made again, Thunderbird's profile included"
+else fail "from Flatpak: a copy cut off ($cut): $(head -c 300 "$work/out")"; fi
+
+# shares: smb-shares.json is the only list, and what's only in the old shares.list goes into it. This
+# gum takes its answers from a file, a line each; for a menu, the first row that starts with it
+fake gum 'next() { head -n 1 "$ANSWERS"; sed -i 1d "$ANSWERS"; }
+case $1 in
+  choose) a=$(next); if [[ -t 0 ]]; then printf "%s\n" "$a"; else grep -m1 "^$a" || exit 1; fi ;;
+  input) next ;;
+  style) [[ -t 0 ]] || cat; printf "%s\n" "${*: -1}" ;;
+esac'
+smb=$(tool smb-setup)
+smbdir=$ROOT/persist/etc/smb
+sj=$work/flake/smb-shares.json
+one() { # <label> <share>: an entry as smb-shares.json has it
+  jq -nc --arg l "$1" --arg s "$2" '{server: "nas", share: $s, mountPoint: "/mnt/\($s)", credentials: "/persist/etc/smb/\($l).creds"}'
+}
+shares_run() { # <answers>...
+  printf '%s\n' "$@" >"$work/answers"
+  ANSWERS=$work/answers on_tty '' bash "$smb"
+}
+shares_at() { # <old list, or nothing> <entries>...
+  flake_at v6.0.0
+  rm -rf "$smbdir" && mkdir -p "$smbdir"
+  [[ -z $1 ]] || printf '# name|server|share|mountPoint\n%b' "$1" >"$smbdir/shares.list"
+  shift
+  (($# == 0)) || printf '%s\n' "$@" | jq -s . >"$sj"
+}
+has() { [[ $(jq -c 'map(.share) | sort' "$sj") == "$1" ]]; }
+new=(files2 nas new /mnt/new bob secret)
+shares_at '' "$(one a one)" "$(one b two)"
+shares_run "Add / update share" "${new[@]}" || true
+if has '["new","one","two"]' && [[ $(jq -r '.[2].credentials' "$sj") == /persist/etc/smb/files2.creds ]] &&
+  grep -qx 'password=secret' "$smbdir/files2.creds"; then
+  pass "shares: adding one keeps the ones that are only in smb-shares.json"
+else fail "shares only in the file: $(cat "$sj") $(tail -c 300 "$work/out")"; fi
+shares_at 'a|nas|one|/mnt/one\nb|nas|two|/mnt/two\n'
+shares_run "Add / update share" "${new[@]}" || true
+if has '["new","one","two"]' && [[ $(jq -c '.[0]' "$sj") == "$(one a one)" && ! -e $smbdir/shares.list && -s $smbdir/shares.list.old ]]; then
+  pass "shares: the ones only in the old shares.list go into smb-shares.json, and the list is put aside"
+else fail "shares only in the old list: $(cat "$sj") $(tail -c 300 "$work/out")"; fi
+shares_at 'a|nas|one|/mnt/one\nb|nas|two|/mnt/two\n' "$(one a one)" "$(one c three)"
+shares_run "Quit" || true
+if has '["one","three","two"]'; then
+  pass "shares: with some in each, all of them are kept, and the ones in both once"
+else fail "shares in both: $(cat "$sj") $(tail -c 300 "$work/out")"; fi
+shares_run "Remove share" b || true
+shares_run "Quit" || true
+if has '["one","three"]'; then
+  pass "shares: one that's removed doesn't come back from the old list"
+else fail "shares remove: $(cat "$sj") $(tail -c 300 "$work/out")"; fi
+shares_at 'a|nas|one|/mnt/one\n' "$(one b two)"
+cp "$fakes/sudo" "$work/fake-sudo"
+fake sudo '[[ $1 != cat ]] || exit 1; exec "$FAKE_SUDO" "$@"'
+code=0
+FAKE_SUDO=$work/fake-sudo shares_run "Add / update share" "${new[@]}" || code=$?
+mv "$work/fake-sudo" "$fakes/sudo"
+if ((code == 1)) && has '["two"]' && [[ -e $smbdir/shares.list ]] && grep -q "can't read" "$work/out"; then
+  pass "shares: an old list that can't be read stops it, with both files as they were"
+else fail "shares with an unreadable list exited $code: $(cat "$sj") $(tail -c 300 "$work/out")"; fi
+shares_at ''
+printf '[{"server": "nas",}]\n' >"$sj"
+code=0
+shares_run "Add / update share" "${new[@]}" || code=$?
+if ((code == 1)) && [[ $(<"$sj") == '[{"server": "nas",}]' && ! -e $smbdir/files2.creds ]]; then
+  pass "shares: a smb-shares.json it can't read is left as it is"
+else fail "shares with a broken file exited $code: $(cat "$sj")"; fi
+# a password that can't be saved, a list that can't be, and a folder that's root's
+shares_at '' "$(one files2 one)"
+printf 'username=old\npassword=old\n' >"$smbdir/files2.creds"
+cp "$sj" "$work/sj" && cp "$smbdir/files2.creds" "$work/creds"
+same() { cmp -s "$sj" "$work/sj" && cmp -s "$smbdir/files2.creds" "$work/creds" && [[ $(ls "$smbdir") == files2.creds ]]; }
+cp "$fakes/sudo" "$work/fake-sudo"
+fake sudo '[[ $1 != install ]] || { cat >/dev/null; exit 1; }; exec "$FAKE_SUDO" "$@"'
+code=0
+FAKE_SUDO=$work/fake-sudo shares_run "Add / update share" "${new[@]}" || code=$?
+mv "$work/fake-sudo" "$fakes/sudo"
+if ((code == 1)) && same && grep -q "nothing was changed" "$work/out"; then
+  pass "shares: when the password can't be saved, nothing is changed"
+else fail "shares with a failing password exited $code: $(cat "$sj") $(tail -c 300 "$work/out")"; fi
+fake mv '[[ ${*: -1} != */smb-shares.json ]] || exit 1; exec "$REAL_MV" "$@"'
+code=0
+REAL_MV=$(PATH=${PATH#*:} command -v mv) shares_run "Add / update share" "${new[@]}" || code=$?
+rm "$fakes/mv"
+if ((code == 1)) && same && ! grep -q Wrote "$work/out"; then
+  pass "shares: when the list can't be saved, the share it would replace keeps its password"
+else fail "shares with a failing list exited $code: $(ls "$smbdir") $(cat "$smbdir"/*) $(tail -c 300 "$work/out")"; fi
+chmod 555 "$work/flake"
+code=0
+printf '%s\n' "Add / update share" "${new[@]}" >"$work/answers"
+USER=$(id -un) ANSWERS=$work/answers on_tty 'n\n' bash "$smb" || code=$?
+chmod 755 "$work/flake"
+if ((code == 1)) && same && grep -q "belongs to root" "$work/out"; then
+  pass "shares: a config folder that's root's and stays root's changes nothing"
+else fail "shares in root's folder exited $code: $(tail -c 300 "$work/out")"; fi
+# two shares on one login, as someone editing the file by hand would have them
+shares_at '' "$(one nas one)" "$(one nas two)"
+: >"$smbdir/nas.creds"
+shares_run "Remove share" "nas  *//nas/one" || true
+kept=$(jq -c 'map(.share)' "$sj")
+still=no
+[[ -e $smbdir/nas.creds ]] && still=yes
+shares_run "Remove share" nas || true
+if [[ $kept == '["two"]' && $still == yes && $(jq -c . "$sj") == '[]' ]]; then
+  pass "shares: removing one keeps the login another share uses"
+else fail "shares with one login: $kept $still $(cat "$sj") $(tail -c 300 "$work/out")"; fi
+rm "$fakes/gum"
+
 # dns: a new id for Control D that's already running is put in use by restarting the resolver,
 # since a rebuild would need the DNS that's broken; when it isn't running yet, it says to rebuild
 dns=$(tool controld-setup)
@@ -1215,7 +2026,29 @@ for running in yes no; do
     pass "dns: a new id with Control D $([[ $running == yes ]] && echo "running is used at once" || echo "not running yet waits for a rebuild")"
   else fail "dns, running=$running (restarted=$restarted): $(head -c 400 "$work/out")"; fi
 done
-rm "$fakes/systemctl" "$fakes/gum"
+
+# --from-pass asks nothing, so it runs without a terminal, and changes nothing when Pass can't be read
+fake systemctl '[[ $1 == cat ]] && exit 1; echo "systemctl $*" >>"$CALLS"'
+fake pass-cli '[[ $3 == pass://Personal/nixos-settings/controldResolver ]] && echo passid'
+echo oldid >"$ROOT/persist/etc/controld-resolver"
+flake_at v6.0.0
+echo '{"useControlD": false, "encryptedDns": "quad9"}' >"$work/flake/settings.json"
+FLAKE_DIR=$work/flake bash "$dns" --from-pass >"$work/out" 2>&1 </dev/null || true
+if [[ $(<"$ROOT/persist/etc/controld-resolver") == passid ]] &&
+  [[ $(jq -c '[.useControlD, .encryptedDns]' "$work/flake/settings.json") == '[true,"none"]' ]]; then
+  pass "dns --from-pass: writes the id from Proton Pass and turns Control D on"
+else fail "dns --from-pass: $(head -c 400 "$work/out")"; fi
+echo '{"useControlD": false}' >"$work/flake/settings.json"
+for answer in 'exit 1' 'echo "a;b"'; do
+  fake pass-cli "$answer"
+  code=0
+  FLAKE_DIR=$work/flake bash "$dns" --from-pass >"$work/out" 2>&1 </dev/null || code=$?
+  if ((code == 1)) && [[ $(<"$ROOT/persist/etc/controld-resolver") == passid ]] &&
+    [[ $(<"$work/flake/settings.json") == '{"useControlD": false}' ]]; then
+    pass "dns --from-pass: changes nothing when pass-cli gives nothing usable ($answer)"
+  else fail "dns --from-pass, $answer: exit $code: $(head -c 400 "$work/out")"; fi
+done
+rm "$fakes/systemctl" "$fakes/gum" "$fakes/pass-cli"
 
 if ((failures)); then
   echo "$failures failed" >&2

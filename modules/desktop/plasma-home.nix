@@ -4,10 +4,12 @@
     {
       config,
       lib,
+      osConfig,
       pkgs,
       ...
     }:
     let
+      styled = lib.mkIf osConfig.stylix.enable;
       fonts = config.stylix.fonts;
       font = f: size: {
         family = f.name;
@@ -125,9 +127,6 @@
     {
       imports = [ inputs.plasma-manager.homeModules.plasma-manager ];
 
-      # its look-and-feel is reapplied on every rebuild and would put the Stylix palette back over the wallpaper colors
-      stylix.targets.kde.enable = false;
-
       home.packages = [
         kde.krohnkite
         follow
@@ -137,11 +136,11 @@
         enable = true;
 
         # what stylix's KDE target set, besides the colors
-        workspace.cursor = {
+        workspace.cursor = styled {
           theme = config.stylix.cursor.name;
           size = config.stylix.cursor.size;
         };
-        fonts = {
+        fonts = styled {
           general = font fonts.sansSerif fonts.sizes.applications;
           fixedWidth = font fonts.monospace fonts.sizes.terminal;
           small = font fonts.sansSerif (fonts.sizes.desktop - 2);

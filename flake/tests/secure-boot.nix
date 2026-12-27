@@ -56,6 +56,19 @@ in
         }).nodes.machine.system.build.toplevel;
       next = build "secure-boot-next" [ ];
       signed = build "secure-boot-signed" [ nixos.secure-boot ];
+      # as a failed enroll-config leaves it: nixpkgs' install goes on, and signs Limine without the
+      # menu's checksum in it
+      unenrolled = build "secure-boot-unenrolled" [
+        nixos.secure-boot
+        (
+          { lib, ... }:
+          {
+            boot.loader.limine.enrollConfig = lib.mkForce false;
+            # nixpkgs refuses that with Secure Boot on
+            assertions = lib.mkForce [ ];
+          }
+        )
+      ];
     in
     {
       checks.secure-boot = previous.inputs.nixpkgs.legacyPackages.${system}.testers.runNixOSTest {
@@ -69,12 +82,14 @@ in
           virtualisation.additionalPaths = [
             next
             signed
+            unenrolled
           ];
         };
 
         testScript = ''
           import datetime
           import re
+          import shutil
 
           db = "/var/lib/sbctl/keys/db"
           limine = "/boot/EFI/limine/BOOTX64.EFI /boot/EFI/BOOT/BOOTX64.EFI"
@@ -137,6 +152,12 @@ in
               signed_with_this_key()
               assert machine.succeed(f"sha256sum < {db}/db.key") == key, "the key changed"
 
+          with subtest("a rebuild fails when the menu's checksum didn't go into Limine"):
+              out = machine.fail("${unenrolled}/bin/switch-to-configuration boot 2>&1")
+              assert "doesn't have the boot menu's checksum" in out, out
+              machine.succeed("${signed}/bin/switch-to-configuration boot >&2")
+              signed_with_this_key()
+
           with subtest("with /var/lib/sbctl not mounted, as in a chroot, a rebuild still uses the key on /persist"):
               machine.succeed("umount /var/lib/sbctl")
               machine.succeed("${signed}/bin/switch-to-configuration boot >&2")
@@ -155,8 +176,7 @@ in
               assert booted() == "${signed}", f"booted {booted()}"
               assert efivar("SecureBoot") == 1, "Secure Boot is off"
 
-          with subtest("Limine refuses to start a kernel that was changed"):
-              machine.succeed('for f in /boot/limine/kernels/*; do printf x >> "$f"; done')
+          def refused(what):
               machine.shutdown()
               machine.start()
               try:
@@ -164,8 +184,27 @@ in
                   started = True
               except Exception:
                   started = False
-              assert not started, "a changed kernel was started"
+              assert not started, f"{what} was started"
               machine.crash()
+
+          # neither of these boots again, so the second gets the disk as it was before the first
+          machine.shutdown()
+          disk = machine.state_dir / "secureboot.qcow2"
+          shutil.copy(disk, f"{disk}.good")
+          machine.start()
+          machine.wait_for_unit("multi-user.target")
+
+          with subtest("Limine refuses to start a kernel that was changed"):
+              machine.succeed('for f in /boot/limine/kernels/*; do printf x >> "$f"; done')
+              refused("a changed kernel")
+
+          # the menu has the kernel's command line and the kernels' checksums
+          with subtest("Limine refuses a menu that was changed"):
+              shutil.move(f"{disk}.good", disk)
+              machine.start()
+              machine.wait_for_unit("multi-user.target")
+              machine.succeed("echo '# changed' >> /boot/limine/limine.conf")
+              refused("a changed menu")
         '';
       };
     };

@@ -1,25 +1,19 @@
 { lib, ... }:
 let
+  # Through the loader a rebuild uses, reading nothing from what it gives, as a rebuild may not
+  # read a setting that's off
+  accepts =
+    args:
+    (builtins.tryEval (
+      builtins.seq (import ../modules/settings/_load.nix ({ inherit lib; } // args)) true
+    )).success;
   check =
     settings:
-    (builtins.tryEval (
-      builtins.deepSeq
-        (lib.evalModules {
-          modules = [
-            ../modules/settings/_schema.nix
-            { ephemeral.settings = settings; }
-          ];
-        }).config.ephemeral.settings
-        true
-    )).success;
-  load =
-    root:
-    (builtins.tryEval (
-      builtins.deepSeq (import ../modules/settings/_load.nix {
-        inherit lib;
-        flakeRoot = root;
-      }) true
-    )).success;
+    accepts {
+      flakeRoot = ../tests/gnome-full;
+      fromSettings = settings;
+    };
+  load = root: accepts { flakeRoot = root; };
 
   ok = {
     username = "alice";
@@ -47,6 +41,16 @@ let
     };
     "a swap size that isn't a size" = ok // {
       swapSize = "16 G";
+    };
+    "a disk outside /dev, on the small install" = ok // {
+      profile = "minimal";
+      diskDevice = "/tmp/disk";
+    };
+    "a swap size that's a number" = ok // {
+      swapSize = 16;
+    };
+    "a yes or no in quotes" = ok // {
+      flatpakUpdates = "no";
     };
     "a vault name with $" = ok // {
       passSshVault = "x$(reboot)";
@@ -87,7 +91,8 @@ let
     && check (
       ok
       // {
-        keyboardLayout = "us,de";
+        keyboardLayout = "latam,de";
+        keyboardVariant = ",T3";
         diskDevice = "/dev/disk/by-id/nvme-x";
         sshKeys = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeTestKey alice@laptop" ];
         encryptedDns = "custom";

@@ -4,13 +4,13 @@
 set -euo pipefail
 
 if ! command -v gum >/dev/null; then
-  echo "Need gum on PATH (rebuild so smb-setup is installed)." >&2
+  echo "Need gum on PATH (rebuild so ephemeral shares is installed)." >&2
   exit 1
 fi
 
 usage() {
   cat <<'USAGE'
-smb-setup
+ephemeral shares
 Add or remove SMB shares. Passwords go to /persist/etc/smb/<label>.creds, readable only by
 root; the mounts go to smb-shares.json next to settings.json.
 USAGE
@@ -29,51 +29,63 @@ require_tty
 flake=$(require_flake)
 SHARES_JSON="$flake/smb-shares.json"
 CREDS_DIR=/persist/etc/smb
-LIST_FILE="$CREDS_DIR/shares.list"
+# up to 6.10.5 the shares were kept here too, and smb-shares.json was written from it
+OLD_LIST="$CREDS_DIR/shares.list"
+own_flake "$flake"
 
-ensure_dirs() {
-  sudo mkdir -p "$CREDS_DIR"
-  sudo chmod 700 "$CREDS_DIR"
-  if ! sudo test -f "$LIST_FILE"; then
-    printf '%s\n' '# name|server|share|mountPoint' | sudo tee "$LIST_FILE" >/dev/null
-    sudo chmod 600 "$LIST_FILE"
+shares() {
+  if [[ -f $SHARES_JSON ]]; then cat "$SHARES_JSON"; else echo '[]'; fi
+}
+
+# the options and values are jq's; its output is complete before the file is touched
+save() {
+  local out
+  lock_flake "$flake"
+  out=$(shares | jq "$@") || die "could not update $SHARES_JSON"
+  printf '%s\n' "$out" | write_flake_file "$SHARES_JSON" 644 || exit 1
+  unlock_flake
+}
+
+# What's only in the old list goes into smb-shares.json, once. For a label or mount point in both,
+# the file has what's mounted, so that stays. The list is kept under another name.
+take_old_list() {
+  local old new
+  sudo test -e "$OLD_LIST" || return 0
+  old=$(sudo cat "$OLD_LIST") || die "can't read $OLD_LIST, so nothing was changed"
+  # shellcheck disable=SC2016 # jq's variables
+  new=$(shares | jq -c --arg old "$old" --arg dir "$CREDS_DIR" '. as $have
+    | $old | split("\n") | map(select(test("^\\s*(#|$)") | not) | split("|"))
+    | if all(length == 4 and all(. != "")) then . else error("a line that is not name|server|share|mountPoint") end
+    | map({server: .[1], share: .[2], mountPoint: .[3], credentials: "\($dir)/\(.[0]).creds"})
+    | map(select(. as $s | $have | any(.credentials == $s.credentials or .mountPoint == $s.mountPoint) | not))') ||
+    die "can't read $OLD_LIST, so nothing was changed"
+  if [[ $new != "[]" ]]; then
+    # shellcheck disable=SC2016
+    save --argjson new "$new" '. + $new'
+    echo "Added to $SHARES_JSON from the old list in $OLD_LIST:"
+    jq -r '.[] | "  //\(.server)/\(.share) → \(.mountPoint)"' <<<"$new"
   fi
+  sudo mv -f "$OLD_LIST" "$OLD_LIST.old"
 }
 
-read_list() {
-  sudo cat "$LIST_FILE" 2>/dev/null | grep -v '^#' | grep -v '^[[:space:]]*$' || true
-}
-
-write_shares_json() {
-  local tmp name server share mount
-  tmp=$(mktemp)
-  while IFS="|" read -r name server share mount; do
-    [[ -z ${name:-} ]] && continue
-    jq -n \
-      --arg server "$server" \
-      --arg share "$share" \
-      --arg mountPoint "$mount" \
-      --arg credentials "$CREDS_DIR/${name}.creds" \
-      '{ $server, $share, $mountPoint, $credentials }'
-  done < <(read_list) | jq -s . >"$tmp"
-  install -m 644 "$tmp" "$SHARES_JSON"
-  rm -f "$tmp"
+# "<label>  //<server>/<share> → <mount point>", one per share, in the file's order
+rows() {
+  shares | jq -r '.[] | (.credentials | split("/") | last | rtrimstr(".creds")) as $l
+    | "\($l + " " * ([0, 12 - ($l | length)] | max)) //\(.server)/\(.share) → \(.mountPoint)"'
 }
 
 list_shares() {
   local rows
-  rows=$(read_list)
+  rows=$(rows)
   if [[ -z $rows ]]; then
     gum style --foreground "$colour_muted" "No SMB shares configured yet."
     return
   fi
-  printf '%s\n' "$rows" | while IFS='|' read -r name server share mount; do
-    printf '%-12s //%s/%s → %s\n' "$name" "$server" "$share" "$mount"
-  done | gum style --border rounded --padding "0 1" --border-foreground "$colour_line"
+  gum style --border rounded --padding "0 1" --border-foreground "$colour_line" <<<"$rows"
 }
 
 add_share() {
-  local name server share mount user pass creds line
+  local name server share mount user pass creds used
 
   name=$(gum input --header "Share label (creds filename)" --placeholder "files") || return 0
   [[ -z $name ]] && return 0
@@ -110,40 +122,60 @@ add_share() {
     return 1
   fi
 
-  if grep -q "^${name}|" <<<"$(read_list)"; then
+  creds="$CREDS_DIR/${name}.creds"
+  used=$(shares | jq --arg c "$creds" 'map(select(.credentials == $c)) | length')
+  if ((used > 1)); then
+    gum style --foreground "$colour_critical" "$used shares use the login '$name', so pick another label."
+    return 1
+  elif ((used)); then
     gum confirm "Label '$name' exists. Replace it?" || return 0
-    sudo sed -i "/^${name}|/d" "$LIST_FILE"
   fi
 
-  creds="$CREDS_DIR/${name}.creds"
-  printf 'username=%s\npassword=%s\n' "$user" "$pass" |
-    sudo install -m 600 -o root -g root /dev/stdin "$creds"
-
-  line="${name}|${server}|${share}|${mount}"
-  printf '%s\n' "$line" | sudo tee -a "$LIST_FILE" >/dev/null
-  sudo chmod 600 "$LIST_FILE"
-
-  write_shares_json
+  # the login goes in place last: when the list can't be saved, a share that's replaced keeps its own
+  if ! printf 'username=%s\npassword=%s\n' "$user" "$pass" |
+    sudo install -D -m 600 -o root -g root /dev/stdin "$creds.new"; then
+    sudo rm -f "$creds.new"
+    die "could not write $creds, so nothing was changed"
+  fi
+  # shellcheck disable=SC2016 # jq's variables
+  if ! (save --arg server "$server" --arg share "$share" --arg mountPoint "$mount" --arg credentials "$creds" \
+    'map(select(.credentials != $credentials)) + [{$server, $share, $mountPoint, $credentials}]'); then
+    sudo rm -f "$creds.new"
+    exit 1
+  fi
+  sudo mv -f "$creds.new" "$creds" ||
+    die "$SHARES_JSON has the share, but its login is still in $creds.new; move it to $creds"
   gum style --foreground "$colour_success" "Wrote $creds and $SHARES_JSON"
 }
 
 remove_share() {
-  local rows choice name
-  rows=$(read_list)
-  [[ -z $rows ]] && {
+  local choice entry='' n
+  local -a all
+  mapfile -t all < <(rows)
+  if ((${#all[@]} == 0)); then
     gum style --foreground "$colour_muted" "Nothing to remove."
     return 0
-  }
-  choice=$(printf '%s\n' "$rows" | gum choose --header "Remove which share?") || return 0
-  name=${choice%%|*}
-  gum confirm "Remove '$name'?" || return 0
-  sudo sed -i "/^${name}|/d" "$LIST_FILE"
-  sudo rm -f "$CREDS_DIR/${name}.creds"
-  write_shares_json
-  gum style --foreground "$colour_success" "Removed $name"
+  fi
+  choice=$(printf '%s\n' "${all[@]}" | gum choose --header "Remove which share?") || return 0
+  for n in "${!all[@]}"; do
+    [[ ${all[n]} != "$choice" ]] || entry=$(shares | jq -c ".[$n]")
+  done
+  [[ -n $entry ]] || return 0
+  gum confirm "Remove '${choice%% *}'?" || return 0
+  # shellcheck disable=SC2016 # jq's variables
+  save --argjson e "$entry" 'map(. == $e) as $same | del(.[$same | index(true) // empty])'
+  # two shares can have the same login
+  # shellcheck disable=SC2016
+  shares | jq -e --argjson e "$entry" 'any(.credentials == $e.credentials)' >/dev/null ||
+    sudo rm -f "$(jq -r .credentials <<<"$entry")"
+  gum style --foreground "$colour_success" "Removed ${choice%% *}"
 }
 
-ensure_dirs
+if [[ -e $SHARES_JSON || -L $SHARES_JSON ]] && ! one_json "$SHARES_JSON" 'type == "array" and all(type == "object" and
+    ([.server, .share, .mountPoint, .credentials] | all(type == "string")))'; then
+  die "$SHARES_JSON isn't a list of shares, so nothing was changed. Fix it, or delete it to start again"
+fi
+take_old_list
 
 gum style --bold --foreground "$colour_accent" "SMB share setup"
 echo
@@ -153,20 +185,15 @@ echo
 action=$(gum choose --header "What do you want to do?" \
   "Add / update share" \
   "Remove share" \
-  "Regenerate smb-shares.json" \
   "Quit") || exit 0
 
 case $action in
   "Add / update share") add_share ;;
   "Remove share") remove_share ;;
-  "Regenerate smb-shares.json")
-    write_shares_json
-    gum style --foreground "$colour_success" "Regenerated $SHARES_JSON"
-    ;;
   *) exit 0 ;;
 esac
 
 echo
 gum style --bold "Next:"
-gum style "  ephemeral-update"
+gum style "  ephemeral update"
 gum style "  findmnt /mnt/<share>"

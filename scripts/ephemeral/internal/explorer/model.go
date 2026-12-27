@@ -38,7 +38,6 @@ type model struct {
 	load    loader
 	root    *node
 	cursor  int
-	top     int
 	width   int
 	height  int
 	filter  int
@@ -165,6 +164,12 @@ func childNamed(n *node, p string) *node {
 func (m *model) goStep() tea.Cmd {
 	n := m.root
 	for n.entry.Path != m.target {
+		if !n.entry.isDir() {
+			m.status = m.target + " isn't there: " + n.entry.Path + " isn't a folder it can open"
+			m.target = ""
+			m.selectNode(n)
+			return nil
+		}
 		if !n.loaded {
 			m.selectNode(n)
 			return m.expand(n)

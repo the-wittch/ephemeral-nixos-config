@@ -2,7 +2,7 @@
 
 ## Snapshots
 
-snapper keeps read-only snapshots of `/persist`, and with it your home folder: 24 hourly, 7 daily and 4 weekly. They undo deletes and bad edits, but they're on the same disk, so they aren't a [backup](backup.md).
+On the full system, snapper keeps read-only snapshots of `/persist`, and with it your home folder: 24 hourly, 7 daily and 4 weekly. They undo deletes and bad edits, but they're on the same disk, so they aren't a [backup](backup.md).
 
 To bring back a file or folder as it was:
 
@@ -10,11 +10,11 @@ To bring back a file or folder as it was:
 ephemeral snapshot restore ~/path/to/file
 ```
 
-It lists the snapshots that have it, with their dates, and puts back the one you pick. What's there now is moved aside first, to `<name>.before-restore-<time>`, so the restore can be undone. It works for your home folder and anything on `/persist`; for another kept path, give where it's kept, such as `/persist/var/lib/bluetooth`. `sudo snapper -c persist list` shows every snapshot.
+It lists the snapshots that have it, with their dates, and puts back the one you pick. What's there now is moved aside first, to `<name>.before-restore-<time>`, so the restore can be undone. It works for your home folder and anything on `/persist`; for another kept path, give where it's kept, such as `/persist/var/lib/bluetooth`, and reboot afterwards, since the system keeps using the old one until then. `sudo snapper -c persist list` shows every snapshot.
 
 On the full system with niri or Umbriel, right-click a file or folder in the file manager and choose **Scripts → Restore from a snapshot**, or right-click a folder's empty space to restore that folder; the restore opens in a terminal. The System tab of the [Ephemeral panel](appearance.md#niri-and-umbriel) also has a box for the path, shows when the last snapshot was taken, and warns when they've stopped.
 
-Only root can read them, because old snapshots still contain old password hashes and keys. Exclude `/persist/.snapshots` from Borg or any other backup of `/persist`, or every snapshot is backed up again.
+Only root can read them, because old snapshots still contain old password hashes and keys. Exclude `/persist/.snapshots` from Borg or any other backup of `/persist`, or every snapshot is backed up again. The small install has no snapshots.
 
 ## LUKS header backup
 
@@ -68,6 +68,8 @@ ephemeral update
 
 Stores your resolver id in `/persist/etc/controld-resolver` (root only, never in the Nix store) and sets `useControlD`. All DNS then goes over TLS to Control D, with no fallback servers. The id is part of the server name, `<id>-<hostname>.dns.controld.com`, which TLS sends unencrypted, so your network can see both. The hostname is how Control D tells your devices apart in its dashboard and logs; renaming the machine shows up there as a new device. It tells Control D which settings to use; it doesn't log you in.
 
+With the id in Proton Pass, `ephemeral dns --from-pass` takes it from there and turns Control D on without asking anything. It reads `pass://Personal/nixos-settings/controldResolver`; give it another `pass://VAULT/ITEM/FIELD` if yours is somewhere else.
+
 ## SMB shares
 
 ```bash
@@ -75,7 +77,7 @@ ephemeral shares
 ephemeral update
 ```
 
-Asks for the server, share, user and password. The password goes to `/persist/etc/smb/<label>.creds` (root only) and the mount to the gitignored `smb-shares.json`. Mounts use SMB 3.1.1 with encryption (`seal`), and don't block booting if the server is away.
+Asks for the server, share, user and password. The password goes to `/persist/etc/smb/<label>.creds` (root only) and the mount to the gitignored `smb-shares.json`, which is the only list of them. Shares are only mounted on the full system. Mounts use SMB 3.1.1 with encryption (`seal`), and don't block booting if the server is away.
 
 ## NVIDIA
 
@@ -109,7 +111,7 @@ NetworkManager handles WireGuard itself, so there's nothing extra to install. On
 
 ## Other VPNs and proxies
 
-For OpenVPN, OpenConnect (Cisco AnyConnect, GlobalProtect, Fortinet, Pulse) and strongSwan (IPsec, IKEv2), tick it in `ephemeral apps` under Utilities. Its connections are then set up in the desktop's network settings, like WireGuard's; OpenVPN imports `.ovpn` files there. On the full system, OpenSnitch asks about the VPN program the first time it connects.
+OpenVPN, OpenConnect (Cisco AnyConnect, GlobalProtect, Fortinet, Pulse) and strongSwan (IPsec, IKEv2) are in `ephemeral apps` under Utilities, with OpenVPN ticked by default. Their connections are then set up in the desktop's network settings, like WireGuard's; OpenVPN imports `.ovpn` files there. On the full system, OpenSnitch asks about the VPN program the first time it connects.
 
 Two things to know about any of them:
 
@@ -193,7 +195,7 @@ The installer offers the same list. Your picks are saved to `apps.json` next to 
 
 - Nix packages are installed system-wide, and unfree ones are added to the allowlist for you.
 - Apps that need more (Docker, Wireshark, GameMode, LocalSend) get their settings, groups and `/persist` folders.
-- Flathub apps are installed for your user at login, from the same pinned Flathub file as the system remote. Unpicking one removes it, but only if it was installed this way; Flatpaks you installed yourself are left alone. Flatseal is the only Flatpak in the list; the rest are Nix packages.
+- Flathub apps are installed for your user at login, from the same pinned Flathub file as the system remote. Unpicking one removes it, but only if it was installed this way: a Flatpak that was there before you picked it stays, and so does one picked in 6.10.5 or earlier, when that wasn't recorded. `flatpak uninstall --user <id>` removes those. An install or removal that fails is tried again at the next login. Flatseal is the only Flatpak in the list; the rest are Nix packages.
 - An app that was a Flatpak in the list before 6.2.0 (Thunderbird, Pika Backup, Remmina, Lutris, Heroic, Prism Launcher, NewsFlash, Inkscape and Krita) has its settings and data copied from `~/.var/app` to where the native app looks, once, at the first login after the move. Nothing that's already there is overwritten, and the Flatpak's copy stays in `~/.var/app` until you delete it. Passwords a Flatpak kept in its own keyring don't come across, so the app asks for them once.
 
 Some apps are ticked from the start: Firefox, VLC, 7-Zip, Syncthing Tray, htop, ripgrep, dig and the WireGuard tools, plus GNOME Tweaks and Extension Manager on GNOME, or Discover and Partition Manager on Plasma. They're installed unless you untick them. Apps for one desktop are only offered, and only installed, on that desktop. A machine with no desktop is offered only the terminal apps, and of the ones ticked from the start it gets htop, ripgrep, dig and the WireGuard tools.
@@ -211,7 +213,7 @@ ephemeral apps apply           # rebuild, so the changes are installed
 
 On niri and Umbriel, the Apps tab of the [Ephemeral panel](appearance.md#niri-and-umbriel) does the same with buttons: Add and Remove change `apps.json`, an app with a warning shows it and asks first, and Apply opens the rebuild in a terminal. In Noctalia's launcher, `/app` and part of a name finds an app, and Enter adds or removes it.
 
-`ephemeral apps list --json` prints the list for scripts: each app's `id`, `label`, `category`, `description`, `unfree`, `flatpak`, `warn`, `default`, `picked` (in `apps.json`) and `installed` (in the system that's running now).
+`ephemeral apps list --json` prints the list for scripts: each app's `id`, `label`, `category`, `description`, `unfree`, `flatpak`, `warn`, `default`, `picked` (in `apps.json`) `installed` (in the system that's running now), and `flatpak_installed` (whether the Flatpak itself is there: true, false, or null when that isn't known or the app isn't one).
 
 The small install ignores `apps.json` and has a fixed set instead: Firefox, VLC, 7-Zip, vim, distrobox, htop, ripgrep, dig and the WireGuard tools, with GNOME Tweaks on GNOME or Discover and Partition Manager on Plasma. Without a desktop, Firefox and VLC are left out.
 
@@ -274,6 +276,8 @@ direnv allow
 ```
 
 ## Proton Pass
+
+The [SSH agent](#ssh-agent), the [Control D id](#control-d) and the [backup passphrase](backup.md) can each come from Proton Pass by themselves. `usePassSettings`, below, isn't needed for any of them and goes away in the next major version; put those values in `settings.json` instead.
 
 `ephemeral pass settings` reads an item (vault `passSettingsVault` and item `passSettingsItem`, by default `Personal` and `nixos-settings`) and writes `settings.from-pass.json`, which is merged over `settings.json` when `usePassSettings` is true. Fields it understands, and the only ones the rebuild takes from that file:
 

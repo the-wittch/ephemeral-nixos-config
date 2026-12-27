@@ -51,7 +51,6 @@
         ];
 
         tmp.useTmpfs = true;
-        tmp.cleanOnBoot = true;
 
         supportedFilesystems = [
           "btrfs"

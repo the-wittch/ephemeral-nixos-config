@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-ephemeral-passwd
+ephemeral password
 Change your login password. passwd doesn't stick here, because users come from
 the config; the password lives in /persist/passwords/<you>.
 USAGE
@@ -19,7 +19,7 @@ case ${1:-} in
   *) usage_error ;;
 esac
 
-[[ $EUID -ne 0 ]] || die "run ephemeral-passwd as your user"
+[[ $EUID -ne 0 ]] || die "run ephemeral password as your user"
 require_tty
 
 user=$(id -un)
@@ -45,5 +45,5 @@ sudo mv -f "$file.new" "$file"
 if printf '%s:%s\n' "$user" "$hash" | sudo chpasswd -e; then
   echo "Password changed. It works now for login, the lock screen and sudo."
 else
-  echo "Password saved. It takes effect at the next reboot or ephemeral-update."
+  echo "Password saved. It takes effect at the next reboot or ephemeral update."
 fi

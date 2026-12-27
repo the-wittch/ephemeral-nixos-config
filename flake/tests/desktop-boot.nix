@@ -86,6 +86,15 @@ let
             failed = machine.succeed(user("systemctl --user --failed --no-legend --plain")).strip()
             assert failed == "", f"failed user units after login\n{failed}"
             machine.screenshot("session")
+
+        with subtest("the dates of the snapshots, which the panel reads as alice"):
+            import json
+            machine.succeed("systemctl start snapper-timeline.service")
+            # the timeline service returns before the snapshot exists
+            machine.wait_until_succeeds("snapper -c persist --csvout list --columns number | tail -n 1 | grep -qvx 0", timeout=timedelta(seconds=30))
+            machine.succeed("systemctl start snapshot-dates.service")
+            dates = json.loads(machine.succeed("runuser -u alice -- cat /run/ephemeral-snapshots/snapshots.json"))
+            assert dates["count"] >= 1 and dates["last"] > dates["booted"] > 0, f"snapshot dates: {dates}"
       ''
       + ''
 

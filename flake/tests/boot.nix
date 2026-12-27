@@ -61,6 +61,7 @@ in
           { nodes, ... }:
           let
             persisted = nodes.machine.preservation.preserveAt."/persist";
+            hardening = (import ../../modules/hardening.nix).flake.modules.nixos.base.boot;
           in
           ''
             import json
@@ -142,6 +143,9 @@ in
                 machine.succeed("systemctl is-active --quiet tailscaled.service")
                 machine.succeed("findmnt -n /var/lib/tailscale")
                 machine.succeed("systemctl is-active --quiet smartd.service || systemctl show -p Result smartd.service | grep -qx Result=success")
+                # without -M exec a failing disk only reaches the journal
+                conf = machine.succeed("systemctl cat smartd.service | grep -oE '/nix/store/[^ ]*smartd.conf' | head -n 1").strip()
+                machine.succeed(f"grep -q '^DEVICESCAN.* -M exec ' {conf}")
 
             with subtest("the snowflake is the default user picture, and a chosen one stays"):
                 machine.succeed("file /persist/var/lib/AccountsService/icons/alice | grep -q 'PNG image data, 512 x 512'")
@@ -153,12 +157,16 @@ in
                 assert machine.succeed("cat /var/lib/AccountsService/icons/alice") == "mine"
 
             with subtest("hardening is on"):
-                assert machine.succeed("sysctl -n kernel.kptr_restrict").strip() == "2"
-                assert machine.succeed("sysctl -n kernel.unprivileged_bpf_disabled").strip() == "1"
-                machine.succeed("grep -qx 'blacklist sctp' /etc/modprobe.d/nixos.conf")
-                machine.fail("grep -qw '^sctp' /proc/modules")
-                machine.succeed("grep -qw iommu.strict=1 /proc/cmdline")
-                machine.succeed("grep -qw init_on_free=1 /proc/cmdline")
+                # all of hardening.nix, as the running kernel has it
+                for key, value in json.loads('${builtins.toJSON hardening.kernel.sysctl}').items():
+                    got = machine.succeed(f"sysctl -n {key}").strip()
+                    assert got == str(value), f"{key} is {got}, not {value}"
+                for module in json.loads('${builtins.toJSON hardening.blacklistedKernelModules}'):
+                    machine.succeed(f"grep -qx 'blacklist {module}' /etc/modprobe.d/nixos.conf")
+                    machine.fail(f"grep -q '^{module} ' /proc/modules")
+                cmdline = machine.succeed("cat /proc/cmdline").split()
+                missing = [p for p in json.loads('${builtins.toJSON hardening.kernelParams}') if p not in cmdline]
+                assert missing == [], f"not on the kernel's command line: {missing}"
                 machine.fail("grep -qw debugfs /proc/filesystems")
                 machine.succeed("resolvectl status | grep -q -- -LLMNR")
                 machine.succeed("grep -qx wifi.cloned-mac-address=stable /etc/NetworkManager/NetworkManager.conf")
@@ -263,10 +271,6 @@ in
                 assert machine.succeed("stat -c %i /persist/.snapshots").strip() == "256"
                 machine.fail("runuser -u alice -- ls /persist/.snapshots")
                 machine.succeed(f"btrfs property get -ts /persist/.snapshots/{n}/snapshot ro | grep -qx 'ro=true'")
-                # how many there are and when the newest is from, which the panel reads as alice
-                machine.succeed("systemctl start snapshot-dates.service")
-                dates = json.loads(machine.succeed("runuser -u alice -- cat /run/ephemeral-snapshots/snapshots.json"))
-                assert dates["count"] >= 1 and dates["last"] > dates["booted"] > 0, f"snapshot dates: {dates}"
 
             with subtest("luks-header-backup and ephemeral-backup refuse the same disk and memory, then a header is written"):
                 machine.succeed(

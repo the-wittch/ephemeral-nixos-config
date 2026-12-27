@@ -16,7 +16,15 @@ in
         node.pkgsReadOnly = false;
 
         nodes.server = {
-          networking.firewall.allowedTCPPorts = [ 8000 ];
+          # stands in for api.github.com: curl gets an answer that isn't TLS, if it gets there
+          networking.firewall.allowedTCPPorts = [
+            443
+            8000
+          ];
+          systemd.services.github = {
+            wantedBy = [ "multi-user.target" ];
+            script = "cd /var/empty && exec ${pkgs.python3}/bin/python3 -m http.server 443";
+          };
           systemd.services.web = {
             wantedBy = [ "multi-user.target" ];
             script = "cd /var/empty && exec ${pkgs.python3}/bin/python3 -m http.server 8000";
@@ -43,6 +51,9 @@ in
               pkgs.wget
               pkgs.nftables
             ];
+            networking.extraHosts = "192.168.1.2 api.github.com";
+            services.opensnitch.rules.release-check =
+              config.flake.nixosConfigurations.gnome-full.config.services.opensnitch.rules.release-check;
             # wget is let through, curl isn't: wget getting there shows the network and the rules work
             services.opensnitch.rules.test-wget = {
               name = "test-wget";
@@ -84,6 +95,16 @@ in
           with subtest("while OpenSnitch runs, an allowed program connects and an unapproved one can't"):
               machine.succeed("wget -q -T 20 -O /dev/null http://server:8000/")
               assert not curl_gets_through(), "curl reached the server with no rule allowing it"
+
+          with subtest("the check for a new release gets through, and nothing else curl does there"):
+              latest = "https://api.github.com/repos/the-wittch/ephemeral-nixos-config/releases/latest"
+              server.wait_for_open_port(443)
+              machine.succeed("getent hosts api.github.com | grep -q $(getent ahostsv4 server | awk 'NR == 1 { print $1 }')")
+              code = machine.execute(f"curl -fsS --max-time 5 {latest}")[0]
+              assert code == 35, f"the release check didn't reach the server (curl exited {code})"
+              for other in ("-fsS --max-time 5 https://api.github.com/gists", f"-fsS --max-time 5 -d x {latest}"):
+                  code = machine.execute(f"curl {other}")[0]
+                  assert code != 35, f"curl {other} reached the server"
 
           def unit(prop):
               return machine.succeed(f"systemctl show -p {prop} --value opensnitchd.service").strip()

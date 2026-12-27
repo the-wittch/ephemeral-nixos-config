@@ -16,6 +16,7 @@ local confirming = nil -- the app whose warning is showing, before it's added
 local appsError = nil -- the last add or remove that failed
 local restorePath = "" -- what to bring back from a snapshot
 local openFolders = {} -- the Wiped folders opened to show their files
+local rebuiltPaths = {} -- the Wiped files the system makes again by itself
 local showRebuilt = false -- the Wiped files the system makes again anyway, shown too
 local keeping = nil -- the Wiped path whose keep.nix entry is showing
 local keepFolder = false -- the entry for its folder rather than the path itself
@@ -90,6 +91,10 @@ local function loadLost()
   lost = { loading = true }
   readJson({ "ephemeral-doctor", "lost", "--json" }, function(data)
     lost = data
+    rebuiltPaths = {}
+    for _, path in ipairs(data.rebuilt or {}) do
+      rebuiltPaths[path] = true
+    end
     render()
   end)
 end
@@ -108,6 +113,12 @@ local function loadApps(keep)
   end
   readJson({ "ephemeral", "apps", "list", "--json" }, function(data)
     apps = data
+    -- picked and built, but it didn't download; Apply tries again
+    for _, app in ipairs(data.apps or {}) do
+      if app.flatpak_installed == false then
+        app.installed = false
+      end
+    end
     render()
   end)
 end
@@ -197,45 +208,10 @@ local function failed(err, key)
 end
 
 
--- What the system makes again by itself or that's only of use this boot: caches, crash dumps,
--- systemd's message catalogue, login records, the boot splash's timings, and the files NixOS
--- writes into /etc at every boot and rebuild. Folded away, so what might be worth keeping isn't
--- lost among them, and with no Keep…: keeping one of NixOS's own breaks the next rebuild.
-local rebuiltPrefixes = {
-  "/var/cache/",
-  "/var/lib/systemd/coredump/",
-  "/var/lib/systemd/catalog/",
-  "/var/lib/lastlog/",
-  "/var/lib/plymouth/",
-}
-local rebuiltFiles = {}
-for _, path in ipairs({
-  "/var/lib/logrotate.status",
-  "/etc/passwd",
-  "/etc/group",
-  "/etc/shadow",
-  "/etc/subuid",
-  "/etc/subgid",
-  "/etc/sudoers",
-  "/etc/NIXOS",
-  "/etc/.clean",
-  "/etc/.updated",
-  "/var/.updated",
-  "/etc/wpa_supplicant/imperative.conf",
-}) do
-  rebuiltFiles[path] = true
-end
-
+-- What the system makes again by itself or that's only of use this boot, as `ephemeral doctor lost`
+-- says. Folded away, so what might be worth keeping isn't lost among them, and with no Keep….
 local function isRebuilt(path)
-  if rebuiltFiles[path] then
-    return true
-  end
-  for _, prefix in ipairs(rebuiltPrefixes) do
-    if string.sub(path, 1, #prefix) == prefix then
-      return true
-    end
-  end
-  return false
+  return rebuiltPaths[path] == true
 end
 
 local function worthLooking(paths)

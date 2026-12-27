@@ -15,8 +15,9 @@ in
   username = "[a-z_][a-z0-9_-]{0,31}";
   timeZone = "[A-Za-z0-9_/+-]+";
   locale = "[A-Za-z_]+\\.UTF-8";
-  keyboardLayout = "[a-z]{2,3}(,[a-z]{2,3})*";
-  keyboardVariant = "[a-z0-9_-]*(,[a-z0-9_-]*)*";
+  # the longest are latam and custom, and some variants have capitals, such as de's T3
+  keyboardLayout = "[a-z]{2,6}(,[a-z]{2,6})*";
+  keyboardVariant = "[A-Za-z0-9_-]*(,[A-Za-z0-9_-]*)*";
   diskDevice = "/dev/[A-Za-z0-9/_.:+-]+";
   swapSize = "[0-9]+[KMGT]?";
   desktop = values "desktop";

@@ -198,7 +198,7 @@ def coverage1($R; $a; $isdir):
     end
   | . + {via: $a};
 def coverage:
-  if $patterns == null then {status: "not-configured", reason: "scheduled backups aren't set up (backup-setup); other backup tools aren't seen here"}
+  if $patterns == null then {status: "not-configured", reason: "scheduled backups aren't set up (ephemeral backup setup); other backup tools aren't seen here"}
   else rules as $R | (.type == "directory") as $isdir
     | [.aliases[] | coverage1($R; .; $isdir)] as $all
     | ({included: 0, partial: 1, unknown: 2, excluded: 3}) as $rank
@@ -246,8 +246,8 @@ def summary:
        | "  backups        of the declared paths: \($cov)",
          "  last backup    \(if $backup.lastSuccess then "finished \($backup.lastSuccess)" else "no finished run in the journal" end)\(if $backup.lastResult and $backup.lastResult != "success" then "; the last run ended in \($backup.lastResult)" else "" end)",
          "  last check     \($backup.lastCheck // "unknown\(if $backup.asRoot then "" else "; run with sudo to read it" end)")"
-     else "  backups        scheduled backups aren't set up (backup-setup); other tools aren't seen here" end),
-    (if ($unset | length) > 0 then "", "Something isn't set up as the config says: ephemeral-doctor persistence --audit" else empty end);
+     else "  backups        scheduled backups aren't set up (ephemeral backup setup); other tools aren't seen here" end),
+    (if ($unset | length) > 0 then "", "Something isn't set up as the config says: ephemeral doctor persistence --audit" else empty end);
 
 def row: "\(.class | icon) \(.class | classname | . + "           " | .[0:11]) \(.name | shown)\(if .type == "directory" and .name != "/" then "/" else "" end)\(if .type == "link" then " → \(.link | shown)" else "" end)";
 
@@ -269,7 +269,7 @@ def findings:
             finding("critical"; $fs.mountPoint; "\($fs.mountPoint) is mounted from \($m.fsroot), not \($fs.subvolume)";
               (if $fs.mountPoint == "/" then "/ isn't being reset at boot, so files outside the kept ones stay" else "it isn't the part of the disk the config says" end);
               "findmnt: \($m.target) from \($m.source)";
-              (if $fs.mountPoint == "/" then "sudo ephemeral-doctor --fix-root-reset, then reboot" else "reboot, and if it stays, journalctl -b" end))
+              (if $fs.mountPoint == "/" then "sudo ephemeral doctor --fix-root-reset, then reboot" else "reboot, and if it stays, journalctl -b" end))
           else empty end),
       ($kept.entries[] as $e | $at[$e.path] as $p | $at[$kept.persistRoot + $e.path] as $q
         | if $p == null then empty
@@ -283,7 +283,7 @@ def findings:
             finding("critical"; $e.path; "\($kept.persistRoot)\($e.path) is missing";
               "preservation makes it at boot, so something removed it since"; "it doesn't exist"; "reboot, which makes it again; what was in it is gone")
           elif $q != null and $q.exists == "unknown" then
-            finding("unknown"; $e.path; "can't see \($kept.persistRoot)\($e.path)"; "its folder is only readable by root"; "permission denied"; "sudo ephemeral-doctor persistence --audit")
+            finding("unknown"; $e.path; "can't see \($kept.persistRoot)\($e.path)"; "its folder is only readable by root"; "permission denied"; "sudo ephemeral doctor persistence --audit")
           else
             # for a link, preservation makes only the link, so the mode is the file's own
             $p as $real
@@ -299,7 +299,7 @@ def findings:
         | select(($kept.entries | any(.path == $m.target)) | not)
         | finding("warning"; $m.target; "\($m.target) is kept, but the config doesn't say so";
             "nothing sets it up again after a reboot, so from then on what's written there is gone";
-            "findmnt: \($m.target) from \($m.loc)"; "add it to preservation.preserveAt.\"/persist\" as in docs/persistence.md, or unmount it")),
+            "findmnt: \($m.target) from \($m.loc)"; "add it to preservation.preserveAt.\"/persist\" as in /etc/ephemeral/docs/persistence.md, or unmount it")),
       (if $backup.configured then
          ($kept.entries[] as $e | $at[$e.path] | select(. != null and .backup.status == "excluded")
           | finding("informational"; .path; "\(.path) is kept, but not in the scheduled backups";
@@ -307,9 +307,9 @@ def findings:
               "if it matters, add an R line for \(.backup.via) to ephemeral.backup.patterns"))
        else finding("informational"; null; "scheduled backups aren't set up";
          "what's kept survives a reboot, but nothing here copies it off the disk; other backup tools aren't seen";
-         "/etc/ephemeral/backup-patterns.lst doesn't exist"; "backup-setup") end),
+         "/etc/ephemeral/backup-patterns.lst doesn't exist"; "ephemeral backup setup") end),
       ($paths[] | select(.exists == "unknown" and (.path | startswith($kept.persistRoot) | not))
-        | finding("unknown"; .path; "can't see \(.path)"; "it's only readable by root"; "permission denied"; "sudo ephemeral-doctor persistence --audit")),
+        | finding("unknown"; .path; "can't see \(.path)"; "it's only readable by root"; "permission denied"; "sudo ephemeral doctor persistence --audit")),
       $extra[]
     ]
   | unique_by([.severity, .path, .finding])
@@ -360,6 +360,22 @@ else error("unknown mode \($mode)") end
 JQ
 }
 
+# jq's `rebuilt`: whether a path is one the system makes again by itself, or that's only of use on
+# this boot: caches, crash dumps, systemd's message catalogue, login records, the boot splash's
+# timings, and the files NixOS writes into /etc at every boot and rebuild. Nothing to look at when
+# finding what to keep, and keeping one of NixOS's own breaks the next rebuild.
+# shellcheck disable=SC2329 # only ephemeral-doctor calls it
+rebuilt_jq() {
+  cat <<'JQ'
+def rebuilt: . as $p
+  | any("/var/cache", "/var/lib/systemd/coredump", "/var/lib/systemd/catalog", "/var/lib/lastlog", "/var/lib/plymouth";
+      . as $d | $p == $d or ($p | startswith($d + "/")))
+    or any("/var/lib/logrotate.status", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/subuid", "/etc/subgid",
+      "/etc/sudoers", "/etc/NIXOS", "/etc/.clean", "/etc/.updated", "/var/.updated",
+      "/etc/wpa_supplicant/imperative.conf"; . == $p);
+JQ
+}
+
 # facts about each path given NUL-separated on stdin, as JSON. One find reads them all, without
 # following links; a path it can't see is missing, or unknown when its folder can't be searched.
 # shellcheck disable=SC2329 # only ephemeral-doctor calls it
@@ -399,6 +415,14 @@ persist_facts() {
     | [$order[0][] | $by[.] // {path: ., exists: "unknown", type: null, owner: null, group: null, mode: null, link: null}]'
 }
 
+# when the last scheduled backup finished, from the journal, or nothing
+# shellcheck disable=SC2329 # only ephemeral-doctor calls it
+last_backup() {
+  # systemd's "Deactivated successfully". A job's "done" would also count a run skipped on battery.
+  journalctl -q -u borgmatic.service MESSAGE_ID=7ad2d189f7e94e70a38c781354912448 \
+    -n 1 -o short-iso 2>/dev/null | awk 'NR == 1 { print $1 }' || true
+}
+
 # the last scheduled backup, as systemd and borgmatic recorded it; nothing is assumed
 # shellcheck disable=SC2329 # only ephemeral-doctor calls it
 persist_backup_status() {
@@ -409,9 +433,7 @@ persist_backup_status() {
     return
   fi
   result=$(systemctl show -p Result --value borgmatic.service 2>/dev/null) || result=""
-  # a oneshot's job is "done" once it has run to the end without failing
-  last=$(journalctl -q -u borgmatic.service MESSAGE_ID=39f53479d3a045ac8e11786248231fbf JOB_RESULT=done \
-    -n 1 -o short-iso 2>/dev/null | awk 'NR == 1 { print $1 }') || last=""
+  last=$(last_backup)
   # borgmatic writes these when a check passes
   check=$(find "$root/var/lib/borgmatic/checks" -type f -printf '%TY-%Tm-%Td %f\n' 2>/dev/null | sort | tail -n 1) || check=""
   jq -n --argjson asRoot "$asroot" --arg result "$result" --arg last "$last" --arg check "$check" \

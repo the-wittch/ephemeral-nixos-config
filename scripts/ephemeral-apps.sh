@@ -5,7 +5,7 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-ephemeral-apps [list [--json] | add [--yes] NAME... | remove NAME... | apply]
+ephemeral apps [list [--json] | add [--yes] NAME... | remove NAME... | apply]
 
 With nothing: pick apps by category, or search for them; a few are ticked from
 the start. The picks are saved to apps.json next to settings.json, and it offers
@@ -29,13 +29,18 @@ case $cmd in
   *) usage_error ;;
 esac
 
-[[ $EUID -ne 0 ]] || die "run ephemeral-apps as your user; Flatpaks are installed for you"
+[[ $EUID -ne 0 ]] || die "run ephemeral apps as your user; Flatpaks are installed for you"
 [[ -n ${CATALOG:-} && -f $CATALOG ]] || die "no app catalog"
 [[ -n $cmd ]] || require_tty
 flake=$(require_flake)
 APPS="$flake/apps.json"
 
+# the one the next rebuild has, as that's what the picks are for
 desktop=$(setting desktop)
+running=$(cat "${EPHEMERAL_ROOT:-}/etc/ephemeral/desktop" 2>/dev/null) || running=$desktop
+[[ $running == "$desktop" ]] ||
+  echo "These are the apps for $desktop, which the next rebuild changes to; $running is running now." >&2
+[[ $cmd != add && $cmd != remove ]] || lock_flake "$flake"
 apps_check "$APPS"
 declare -A picked=() before=()
 while IFS= read -r id; do
@@ -57,8 +62,13 @@ rebuild() {
 # the apps offered here, with what's picked in apps.json and what this generation was built with
 list_json() {
   local installed=${EPHEMERAL_ROOT:-}/etc/ephemeral/apps.json
+  # a Flatpak is installed after the rebuild, at login, so being in the system doesn't say it's there
+  local flatpaks=null out
+  if command -v flatpak >/dev/null && out=$(flatpak list --user --columns=application 2>/dev/null); then
+    flatpaks=$(jq -Rn '[inputs]' <<<"$out")
+  fi
   # shellcheck disable=SC2016 # jq's variables
-  apps_offered "$CATALOG" "$desktop" | jq -R . | jq -s \
+  apps_offered "$CATALOG" "$desktop" | jq -R . | jq -s --argjson flatpaks "$flatpaks" \
     --slurpfile c "$CATALOG" \
     --argjson picked "$(printf '%s\n' "${!picked[@]}" | jq -R 'select(. != "")' | jq -s .)" \
     --argjson installed "$(if [[ -f $installed ]]; then cat "$installed"; else echo null; fi)" '
@@ -70,14 +80,17 @@ list_json() {
         warn,
         default: (.default // false),
         picked: ($picked | index($id) != null),
-        installed: (if $installed == null then null else ($installed | index($id) != null) end)
+        installed: (if $installed == null then null else ($installed | index($id) != null) end),
+        flatpak_installed: (if .flatpak == null or $flatpaks == null then null
+          else (.flatpak as $f | $flatpaks | index($f) != null) end)
       }) }'
 }
 
 offered_or_die() {
-  local id
+  local id offered
+  offered=$(apps_offered "$CATALOG" "$desktop")
   for id in "$@"; do
-    apps_offered "$CATALOG" "$desktop" | grep -qxF -- "$id" ||
+    grep -qxF -- "$id" <<<"$offered" ||
       die "$id isn't in the app list here; ephemeral apps list shows what is"
   done
 }
@@ -88,8 +101,9 @@ case $cmd in
       --json) list_json ;;
       "")
         list_json | jq -r '.apps[] |
-          (if .picked and .installed != false then "installed "
-           elif .picked then "to add    "
+          (if .picked and (.installed == false or .flatpak_installed == false) then "to add    "
+           elif .picked and (.installed == null or (.flatpak and .flatpak_installed == null)) then "unknown   "
+           elif .picked then "installed "
            elif .installed then "to remove "
            else "          " end)
           + "\(.id)  \(.label) · \(.category)"'
@@ -172,10 +186,7 @@ pick_category() {
 
   local -a preselect=()
   if ((${#selected[@]})); then
-    preselect=(--selected "$(
-      IFS=,
-      echo "${selected[*]}"
-    )")
+    preselect=(--selected "$(gum_selected "${selected[@]}")")
   fi
   out=$(printf '%s\n' "${rows[@]}" |
     gum choose --no-limit --height 20 --header "$category: x to tick, enter when done" "${preselect[@]}") || return 0
@@ -272,11 +283,22 @@ done
 
 gum confirm "Save these changes?" || exit 0
 
+# only these changes, on what apps.json has by now: another command may have added to it meanwhile
+lock_flake "$flake"
+apps_check "$APPS"
+now=$(apps_picked "$CATALOG" "$APPS" "$desktop")
+picked=()
+while IFS= read -r id; do
+  [[ -z $id ]] || picked[$id]=1
+done <<<"$now"
+for id in "${added[@]}"; do picked[$id]=1; done
+for id in "${removed[@]}"; do unset "picked[$id]"; done
 save
+unlock_flake
 gum style --foreground "$colour_success" "Saved $APPS"
 
 if gum confirm "Rebuild now?"; then
   rebuild
 else
-  echo "Rebuild later with: ephemeral-update"
+  echo "Rebuild later with: ephemeral update"
 fi

@@ -56,19 +56,17 @@ FORBIDDEN_PATHS=(
   '\.age$'
 )
 
+# the package has it in front already
+if [[ ! -v secret_text ]]; then
+  # shellcheck source=lib/secrets.sh disable=SC1091
+  source "$(dirname "${BASH_SOURCE[0]}")/lib/secrets.sh"
+fi
 # shellcheck disable=SC2016 # literal $ in the hash pattern
 CONTENT_PATTERNS=(
+  "${secret_text[@]}"
   'password[[:space:]]*=[[:space:]]*[^[:space:]#'\'']{8,}'
-  'BEGIN (RSA |OPENSSH |EC |DSA |ENCRYPTED )?PRIVATE KEY'
   'hashedPassword[[:space:]]*=[[:space:]]*["'\'']\$(y|gy|7|6|5|2[aby]?|1)\$'
-  'gh[pousr]_[A-Za-z0-9]{20,}'
-  'github_pat_[A-Za-z0-9_]{20,}'
   '(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}'
-  'tskey-[a-z]+-[A-Za-z0-9-]{10,}'
-  'AKIA[0-9A-Z]{16}'
-  'AGE-SECRET-KEY-1[0-9A-Z]{50,}'
-  'xox[abprs]-[A-Za-z0-9-]{10,}'
-  'glpat-[A-Za-z0-9_-]{20,}'
   '[0-9a-z]{8,}\.dns\.controld\.com'
 )
 
@@ -114,7 +112,7 @@ content_lines() {
         fi | while IFS= read -r line; do
           printf 'line %s\t%s\t%s\n' "${line%%:*}" "$p" "${line#*:}"
         done
-      done < <(list_paths)
+      done <"$work/paths"
       ;;
     range)
       git log -p --no-color --unified=0 --diff-filter=ACMR --format='commit %h' "${revs[@]}" |
@@ -128,6 +126,11 @@ content_lines() {
 }
 
 fail=0
+# read whole first: a git that fails inside the loops would look like nothing to check
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+list_paths >"$work/paths"
+content_lines >"$work/lines"
 
 while IFS= read -r p; do
   [[ -z $p ]] && continue
@@ -135,7 +138,7 @@ while IFS= read -r p; do
     echo "blocked path: $p" >&2
     fail=1
   fi
-done < <(list_paths)
+done <"$work/paths"
 
 while IFS=$'\t' read -r where p text; do
   skip_file "$p" && continue
@@ -145,7 +148,7 @@ while IFS=$'\t' read -r where p text; do
       fail=1
     fi
   done
-done < <(content_lines)
+done <"$work/lines"
 
 if [[ $fail -ne 0 ]]; then
   echo >&2

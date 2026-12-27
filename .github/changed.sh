@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Sets code=true in $GITHUB_OUTPUT unless only docs changed since the base: the PR's base, or
 # the commit before a push to main. Anything it can't compare against counts as code.
+# Sets docs=true when a page that names commands or settings changed: the README or one in docs/.
 
 set -euo pipefail
 
@@ -29,9 +30,10 @@ touches_nix_example() {
     END { exit !found }'
 }
 
-code=true
+code=true docs=true
 if [[ -n $base ]] && git cat-file -e "$base^{commit}" 2>/dev/null; then
   files=$(git diff --name-only "$base" HEAD)
+  grep -qE '^(docs/.*|README)\.md$' <<<"$files" || docs=false
   if ! grep -qvE '^docs/|\.md$|^LICENSE$|^\.github/(ISSUE_TEMPLATE/|pull_request_template\.md$)' <<<"$files"; then
     code=false
     while read -r file; do
@@ -42,5 +44,5 @@ if [[ -n $base ]] && git cat-file -e "$base^{commit}" 2>/dev/null; then
   fi
 fi
 
-echo "code=$code" >>"${GITHUB_OUTPUT:-/dev/stdout}"
+printf 'code=%s\ndocs=%s\n' "$code" "$docs" >>"${GITHUB_OUTPUT:-/dev/stdout}"
 echo "anything besides docs changed: $code"

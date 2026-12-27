@@ -100,6 +100,13 @@ in
               machine.succeed("systemctl is-active --quiet opensnitchd.service")
               kept("after switching to the full profile")
 
+          with subtest("a dotfile a program replaced twice is moved aside both times"):
+              for n in ["first", "second"]:
+                  machine.succeed(f"rm /home/alice/.zshrc && runuser -u alice -- sh -c 'echo {n} > ~/.zshrc'")
+                  machine.succeed("systemctl restart home-manager-alice.service")
+                  machine.succeed("readlink /home/alice/.zshrc | grep -q home-manager-files")
+              machine.succeed("grep -qx second /home/alice/.zshrc.hm-backup")
+
           with subtest("switch back to the small install"):
               machine.succeed("/run/booted-system/bin/switch-to-configuration test >&2")
               is_clean("after switching back")

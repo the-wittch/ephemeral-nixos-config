@@ -5,6 +5,7 @@
       label = "OpenVPN";
       category = "Utilities";
       description = "OpenVPN connections in the network settings; imports .ovpn files";
+      default = true;
       nixos =
         { pkgs, ... }:
         {

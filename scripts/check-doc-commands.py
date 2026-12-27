@@ -88,15 +88,27 @@ def routes(args, commands):
             best = len(ws)
     if best:
         return None
-    if len(args) == 1 and any(c["words"][0] == first for c in commands):
+    if (len(args) == 1 or args[1] in ("-h", "--help")) and any(c["words"][0] == first for c in commands):
         return None  # a group on its own lists its commands
     return f"there's no command {' '.join(args[:2])!r}"
+
+
+def table(text):
+    """The README's table of commands: the words of each and its own name."""
+    rows = re.findall(r"^\| `ephemeral ([a-z -]+?)(?: <\w+>)?` \| `([a-z-]+)` \|", text, re.M)
+    return {(words, name) for words, name in rows}
 
 
 def main():
     commands = json.load(open(sys.argv[1]))
     bad, seen = [], 0
     for path in sys.argv[2:]:
+        if path.endswith("README.md"):
+            listed = table(open(path).read())
+            real = {(" ".join(c["words"]), c["name"]) for c in commands}
+            for words, name in sorted(listed ^ real):
+                where = "isn't in the table" if (words, name) in real else "isn't a command"
+                bad.append(f"{path}: `ephemeral {words}` ({name}) {where}")
         with open(path) as f:
             for n, snippet in code(f.read()):
                 for args in invocations(snippet):

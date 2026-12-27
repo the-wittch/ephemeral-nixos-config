@@ -30,6 +30,8 @@ Any other [base16 scheme](https://github.com/tinted-theming/schemes) works the s
 
 That works, but Nix has to build `base16-schemes` before it can evaluate the rest of the system. This repo avoids that by building its scheme from the token file, in `modules/stylix.nix`; you can copy a scheme's colours inline the same way.
 
+When a dotfile here takes the place of one a program wrote, that one is kept beside it as `.hm-backup`. Only the newest is kept.
+
 Some Stylix features are switched off:
 
 - Its package overlays rebuild GNOME Shell and a few libraries from source on every update. Without them the GDM login screen isn't themed, but it is still dark.

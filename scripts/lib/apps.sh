@@ -8,7 +8,7 @@
 # shellcheck disable=SC2329 # not every command calls it
 apps_check() {
   [[ -f $1 ]] || return 0
-  jq -e 'type == "array" and all(.[]; type == "string")' "$1" >/dev/null ||
+  one_json "$1" 'type == "array" and all(.[]; type == "string")' ||
     die "$1 has to be a list of app names"
 }
 

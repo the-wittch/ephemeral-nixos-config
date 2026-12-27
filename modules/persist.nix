@@ -107,12 +107,7 @@
       fileSystems."/persist".neededForBoot = true;
       fileSystems."/var/log".neededForBoot = true;
 
-      # ephemeral-doctor kept lists them; here they come from every feature that adds one
-      environment.etc."ephemeral/kept".text =
-        lib.concatMapStrings (d: d.directory + "/\n") kept.directories
-        + lib.concatMapStrings (f: f.file + "\n") kept.files
-        + credentialSecret
-        + "\n";
+      # for ephemeral-doctor; they come from every feature that adds one
       environment.etc."ephemeral/kept.json".text = builtins.toJSON keptJson;
 
       # A kept folder's owner and mode are set at every boot, as given here, so a folder a service

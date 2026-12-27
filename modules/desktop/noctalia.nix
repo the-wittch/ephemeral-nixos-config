@@ -13,7 +13,8 @@ in
     }:
     let
       greeter = config.services.greetd.settings.default_session.user;
-      luciole = pkgs.callPackage ./_luciole.nix { };
+      # nixpkgs' own as soon as it has one, which its cache has built
+      luciole = pkgs.luciole or (pkgs.callPackage ./_luciole.nix { });
     in
     {
       imports = [ nixos.graphical ];

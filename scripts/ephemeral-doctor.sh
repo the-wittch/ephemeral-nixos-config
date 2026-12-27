@@ -7,12 +7,12 @@ header_marker=/persist/etc/ephemeral/luks-header-backup
 
 usage() {
   cat <<'USAGE'
-ephemeral-doctor [--json [--offline] | persistence | kept | lost | previous | audit | --fix-root-reset]
+ephemeral doctor [--json [--offline] | persistence | kept | lost | previous | audit | --fix-root-reset]
 
 With nothing: check this machine, and say how to fix whatever isn't right.
 
   --json [--offline]
-                    the same checks, as JSON (docs/troubleshooting.md describes the fields);
+                    the same checks, as JSON (/etc/ephemeral/docs/troubleshooting.md describes the fields);
                     --offline doesn't look up the newest release
   persistence       what survives a reboot and what's backed up; --help for more
   kept              the folders and files kept across reboots
@@ -40,7 +40,12 @@ report() {
     findings+=("$(jq -cn --arg s "$1" --arg m "$2" --arg h "${3:-}" '$ARGS.positional as $d |
       {status: $s, message: $m, hint: (if $h == "" then null else $h end), details: $d}' --args "${details[@]}")")
   else
-    printf '%s %s\n' "$(case $1 in ok) echo ✓ ;; warning) echo ! ;; *) echo ✗ ;; esac)" "$2"
+    # words on the text console, whose font has neither
+    if [[ ${TERM:-} == linux ]]; then
+      printf '%-4s %s\n' "$(case $1 in ok) echo ok ;; warning) echo ! ;; *) echo FAIL ;; esac)" "$2"
+    else
+      printf '%s %s\n' "$(case $1 in ok) echo ✓ ;; warning) echo ! ;; *) echo ✗ ;; esac)" "$2"
+    fi
     [[ ${#details[@]} -eq 0 ]] || printf '      %s\n' "${details[@]}"
     [[ -z ${3:-} ]] || while IFS= read -r line; do printf '    %s\n' "$line"; done <<<"$3"
   fi
@@ -65,6 +70,11 @@ has_route() {
       "$root/proc/net/ipv6_route" 2>/dev/null
 }
 
+# the kept paths, one per line, a folder's with a / at the end
+kept_paths() {
+  jq -r '.entries[] | .path + (if .kind == "directory" then "/" else "" end)' "${EPHEMERAL_ROOT:-}/etc/ephemeral/kept.json"
+}
+
 names_resolve() { timeout 6 getent ahosts api.github.com >/dev/null 2>&1; }
 
 # files written on / since boot that the config doesn't keep, one per line. With "all", every
@@ -76,7 +86,7 @@ lost() {
   # kept files are mounted onto / one by one, so -xdev doesn't leave them out by itself
   # /.root-reset is the reset's own marker, written at every boot
   find "$root/" -xdev -type f "${since[@]}" -not -path "$root/tmp/*" -not -path "$root/.root-reset" 2>/dev/null |
-    awk -v root="$root" -v list="$(cat "$root/etc/ephemeral/kept" 2>/dev/null)" '
+    awk -v root="$root" -v list="$(kept_paths 2>/dev/null)" '
       BEGIN { n = split(list, kept, "\n") }
       { p = substr($0, length(root) + 1)
         for (i = 1; i <= n; i++) if (p == kept[i] || (kept[i] ~ /\/$/ && index(p, kept[i]) == 1)) next
@@ -103,7 +113,7 @@ previous() {
   top=$(mktemp -d -t ephemeral-previous.XXXXXX)
   if ! mount -o ro,subvol=root-prev /dev/mapper/cryptroot "$top" 2>/dev/null; then
     rmdir "$top"
-    die "there's no previous / to look in. It goes at the next boot, or a day after this one, and not at all with ephemeral.keepPreviousRoot = false."
+    die "there's no previous / to look in. It goes at the next boot, or about a day after this one, and isn't kept at all with ephemeral.keepPreviousRoot = false."
   fi
   # expanded now: top is local, and the trap runs after the function has returned
   # shellcheck disable=SC2064
@@ -116,15 +126,19 @@ previous() {
   [[ $from == /* && /$from/ != */../* ]] || die "give the path as it was on /, starting with / and without .."
   [[ -e $top$from || -L $top$from ]] || die "$from isn't in the previous /"
   [[ ! -e $to && ! -L $to ]] || die "$to is already there; give a place that isn't"
-  cp -a --reflink=auto "$top$from" "$to"
+  if ! cp -a --reflink=auto "$top$from" "$to"; then
+    rm -rf -- "$to"
+    die "$from couldn't be copied, so nothing is left at $to"
+  fi
   echo "Copied $from to $to, with its owner and mode."
 }
 
 fix_root_reset() {
   require_tty
-  [[ $EUID -eq 0 ]] || exec sudo "$0" --fix-root-reset
-  local top=/mnt/ephemeral-btrfs
-  mkdir -p "$top"
+  # EPHEMERAL_ROOT is for the tests, as in previous
+  [[ $EUID -eq 0 || -n ${EPHEMERAL_ROOT:-} ]] || exec sudo "$0" --fix-root-reset
+  local top
+  top=$(mktemp -d -t ephemeral-btrfs.XXXXXX)
   mount -o subvolid=5 /dev/mapper/cryptroot "$top"
   # expanded now: top is local, and the trap runs after the function has returned
   # shellcheck disable=SC2064
@@ -134,6 +148,8 @@ fix_root_reset() {
     exit 1
   fi
   ask "Make an empty root-blank, so / is reset again from the next boot?" || exit 0
+  # left behind when this was stopped halfway
+  [[ ! -e $top/blank ]] || btrfs subvolume delete "$top/blank"
   btrfs subvolume create "$top/blank"
   btrfs subvolume snapshot -r "$top/blank" "$top/root-blank"
   btrfs subvolume delete "$top/blank"
@@ -147,8 +163,7 @@ service_findings() {
   local root=${EPHEMERAL_ROOT:-} p unit dyn rest dir dirs entry owner group mode d
   local -a kept
   local -A seen=()
-  mapfile -t kept < <(jq -r '.entries[] | if .kind == "directory" then .path + "/" else .path end' \
-    "$root/etc/ephemeral/kept.json")
+  mapfile -t kept < <(kept_paths)
 
   is_kept() {
     local k
@@ -205,7 +220,7 @@ service_findings() {
           found warning "$p" "$unit keeps its state in $p ($(size "$root$p")), which isn't kept, so it starts over at every boot" \
             "the service tells systemd this is its state, and it has files in it now" \
             "StateDirectory=$dir in $unit; it's on / and not in /etc/ephemeral/kept.json" \
-            "to keep it, add $entry to preservation.preserveAt.\"/persist\".directories, as in docs/persistence.md"
+            "to keep it, add $entry to preservation.preserveAt.\"/persist\".directories, as in /etc/ephemeral/docs/persistence.md"
         fi
       done
     done <<<"$dirs"
@@ -214,11 +229,17 @@ service_findings() {
       p=${d#"$root"}
       [[ -e $d && ! -L $d && $p != /var/lib/private ]] || continue
       [[ -z ${seen[$p]:-} ]] || continue
-      is_kept "$p" || holds_kept "$p" || ! has_content "$d" ||
-        found informational "$p" "$p ($(size "$d")) isn't kept, so it's gone at the next boot, which is usually fine" \
-          "no service says it's its state, so it's most likely made again when needed" \
-          "it has files, and nothing in /etc/ephemeral/kept.json covers it" \
-          "nothing to do, unless you know it matters; then keep it as in docs/persistence.md"
+      if is_kept "$p" || holds_kept "$p" || ! has_content "$d"; then continue; fi
+      if jq -ne --arg p "$p" "$(rebuilt_jq)"' $p | rebuilt' >/dev/null; then
+        found informational "$p" "$p ($(size "$d")) isn't kept, and the system makes it again" \
+          "it's a cache, a log or something else that's only of use on this boot" \
+          "nothing in /etc/ephemeral/kept.json covers it" "nothing to do"
+        continue
+      fi
+      found informational "$p" "$p ($(size "$d")) isn't kept, so it's gone at the next boot, which is usually fine" \
+        "no service says it's its state, so it's most likely made again when needed" \
+        "it has files, and nothing in /etc/ephemeral/kept.json covers it" \
+        "nothing to do, unless you know it matters; then keep it as in /etc/ephemeral/docs/persistence.md"
     done
 
     for d in "$root"/persist/var/lib/* "$root"/persist/var/lib/private/*; do
@@ -235,7 +256,7 @@ service_findings() {
 
 persistence_usage() {
   cat <<'USAGE'
-ephemeral-doctor persistence [--summary | --path PATH... | --audit] [--json]
+ephemeral doctor persistence [--summary | --path PATH... | --audit] [--json]
 
 In a terminal, with nothing: an explorer of what survives a reboot. Otherwise, or with
 --summary: what the config keeps, and how this machine has it now.
@@ -243,7 +264,7 @@ In a terminal, with nothing: an explorer of what survives a reboot. Otherwise, o
   --path PATH      what happens to PATH at a reboot, and whether it's backed up
   --audit          what isn't set up as the config says, or isn't kept and may matter;
                    exits 1 when something is wrong (CRITICAL)
-  --json           the same, as JSON (docs/persistence.md describes the fields)
+  --json           the same, as JSON (/etc/ephemeral/docs/persistence.md describes the fields)
   --children DIR   DIR and what's directly in it, as JSON; what the explorer reads
 
 PERSISTENT  on /persist, mounted or linked from it, or on /nix, /var/log or /boot
@@ -332,17 +353,17 @@ persistence() {
     persist_run json "$work"
     ((! audit)) || (($(persist_run critical "$work") == 0)) || exit 1
   elif ((audit)); then
-    echo "✗ CRITICAL  ! WARNING  · INFORMATIONAL  ? UNKNOWN"
+    echo "✗ CRITICAL  ! WARNING  · INFORMATIONAL  ? UNKNOWN" | console_symbols
     echo
-    persist_run audit "$work"
+    persist_run audit "$work" | console_symbols
     code=$(persist_run critical "$work")
     ((code == 0)) || exit 1
   elif ((${#paths[@]})); then
-    persist_run details "$work"
+    persist_run details "$work" | console_symbols
   else
-    persist_run summary "$work"
+    persist_run summary "$work" | console_symbols
     echo
-    persist_run tree "$work"
+    persist_run tree "$work" | console_symbols
   fi
 }
 
@@ -362,7 +383,7 @@ case ${1:-} in
     exit 0
     ;;
   kept)
-    cat /etc/ephemeral/kept
+    kept_paths
     exit 0
     ;;
   lost)
@@ -371,7 +392,8 @@ case ${1:-} in
       "") lost ;;
       --json)
         lost quiet | jq -Rn --argjson complete "$((EUID == 0))" --arg since "$(date -Is -d "@$(boot_time)")" \
-          '{version: 1, since: $since, complete: ($complete == 1), paths: [inputs]}'
+          "$(rebuilt_jq)"' [inputs] as $paths
+          | {version: 1, since: $since, complete: ($complete == 1), paths: $paths, rebuilt: ($paths | map(select(rebuilt)))}'
         ;;
       *) usage_error ;;
     esac
@@ -401,7 +423,7 @@ esac
 if systemctl cat root-reset-check.service >/dev/null 2>&1; then
   case $(systemctl is-active root-reset-check.service 2>/dev/null || true) in
     active) ok "/ was wiped at this boot" ;;
-    failed) bad "/ wasn't wiped at this boot, so files outside the kept ones stay" "sudo ephemeral-doctor --fix-root-reset" ;;
+    failed) bad "/ wasn't wiped at this boot, so files outside the kept ones stay" "sudo ephemeral doctor --fix-root-reset" ;;
     *) warn "/ hasn't been reset since this system was installed; it starts at the next boot" ;;
   esac
   if [[ -e /run/ephemeral/previous-root ]]; then
@@ -413,7 +435,8 @@ fi
 if findmnt /persist >/dev/null 2>&1; then
   used=$(percent_used /persist)
   if ((used >= 90)); then
-    bad "/persist is $used% full" "ephemeral-doctor kept, and sudo du -sh /persist/var/lib/* to see what's using it"
+    bad "/persist is $used% full" "sudo du -xsh /persist/home/* /persist/var/lib/* shows what's using it
+snapshots hold deleted files for up to 4 weeks: /etc/ephemeral/docs/troubleshooting.md, under \"The disk is full\", has how to free them"
   else
     ok "/persist is mounted, $used% used"
   fi
@@ -456,6 +479,14 @@ if systemctl cat snapper-timeline.timer >/dev/null 2>&1; then
   fi
 fi
 
+for file in settings.json apps.json smb-shares.json backup.json; do
+  [[ -r $flake/$file ]] || continue
+  # jq's message has the line
+  why=$(jq empty "$flake/$file" 2>&1) ||
+    bad "$flake/$file isn't valid JSON, so nothing can be rebuilt: $why" \
+      "fix it, or bring back an older one: ephemeral snapshot restore $flake/$file"
+done
+
 if [[ -r $flake/flake.nix ]]; then
   pinned=$(pinned_release "$flake")
   latest=
@@ -466,13 +497,22 @@ if [[ -r $flake/flake.nix ]]; then
     # only looked at when GitHub didn't answer, so a working machine asks nothing more
     bad "the config is on $pinned, but names don't resolve though there's a network, so updates can't download anything" \
       "ephemeral dns sets a new Control D id or turns it off, and ephemeral setup picks other DNS
-docs/troubleshooting.md has a way round it until the next boot"
+/etc/ephemeral/docs/troubleshooting.md has a way round it until the next boot"
   elif [[ -z $latest ]]; then
     ok "the config is on $pinned (offline, so not compared with the newest)"
   elif is_newer "$latest" "$pinned"; then
-    warn "the config is on $pinned; $latest is out" "ephemeral-update"
+    warn "the config is on $pinned; $latest is out" "ephemeral update"
   else
     ok "the config is on $pinned, the newest release"
+  fi
+  # whatever the newest release is: if releases stop, this is what notices
+  built=$(nixpkgs_build "${EPHEMERAL_ROOT:-}/run/current-system" | sed -nE 's/^[0-9]+\.[0-9]+\.([0-9]{8})\..*/\1/p')
+  if [[ -n $built ]]; then
+    age=$((($(date +%s) - $(date -d "$built" +%s)) / 86400))
+    if ((age > 30)); then
+      warn "the running system's packages are from $(date -d "$built" +%F), $age days ago, so newer security fixes are missing" \
+        "ephemeral update, and a reboot if it asks for one"
+    fi
   fi
   secrets=$(secret_files "$flake")
   if [[ -n $secrets ]]; then
@@ -490,18 +530,18 @@ if [[ -s $header_marker ]]; then
   # a backup holds the keys as they were: after a new passphrase or TPM PIN it no longer matches
   # the disk, and it still opens with the old passphrase
   if [[ $EUID -ne 0 ]]; then
-    ok "LUKS header backed up $made (sudo ephemeral-doctor checks it still matches the disk)"
+    ok "LUKS header backed up $made (sudo ephemeral doctor checks it still matches the disk)"
   elif [[ ! -s $header_marker.keys ]]; then
-    ok "LUKS header backed up $made, before ephemeral-doctor could tell whether it still matches the disk"
+    ok "LUKS header backed up $made, before ephemeral doctor could tell whether it still matches the disk"
   elif [[ $(luks_keys_fingerprint "$(luks_device)" 2>/dev/null) == "$(<"$header_marker.keys")" ]]; then
     ok "LUKS header backed up $made, and it still matches the disk"
   else
     warn "the disk's passphrase or TPM PIN changed after the LUKS header backup of $made, which still opens with the old passphrase" \
-      "luks-header-backup to a stick for a new one, then destroy the old copies"
+      "ephemeral backup header to a stick for a new one, then destroy the old copies"
   fi
 else
   warn "no LUKS header backup made on this machine; without one, a damaged header loses the whole disk" \
-    "luks-header-backup /run/media/$USER/<stick>/luks-header.img"
+    "ephemeral backup header /run/media/$USER/<stick>/luks-header.img"
 fi
 
 if [[ -e ${EPHEMERAL_ROOT:-}/etc/ephemeral/secure-boot ]]; then
@@ -510,20 +550,20 @@ if [[ -e ${EPHEMERAL_ROOT:-}/etc/ephemeral/secure-boot ]]; then
     ok "Secure Boot is on, with this machine's keys"
     if [[ -z $(efi_flag SecureBoot) ]]; then
       warn "the firmware hides its Secure Boot variables from Linux at this boot, so the revocation list (dbx) can't be checked" \
-        "nothing to fix for Secure Boot itself; bootctl says \"unsupported\" for the same reason (docs/troubleshooting.md)"
+        "nothing to fix for Secure Boot itself; bootctl says \"unsupported\" for the same reason (/etc/ephemeral/docs/troubleshooting.md)"
     elif dbx_empty; then
       warn "the firmware has no list of revoked bootloaders (dbx), so ones Microsoft has revoked still start" \
         "fwupdmgr refresh && fwupdmgr update"
     fi
   elif [[ $(efi_flag SetupMode) == 1 ]]; then
     warn "the firmware is in Setup Mode, waiting for this machine's keys" \
-      "ephemeral-update puts them in; then turn Secure Boot on in the firmware (docs/security.md)"
+      "ephemeral update puts them in; then turn Secure Boot on in the firmware (/etc/ephemeral/docs/security.md)"
   elif [[ -z $(efi_flag SetupMode) ]]; then
     warn "the firmware doesn't report Secure Boot at all, so the keys can't be enrolled" \
-      "look in its Secure Boot settings for Secure Boot being turned off or hidden altogether (docs/troubleshooting.md)"
+      "look in its Secure Boot settings for Secure Boot being turned off or hidden altogether (/etc/ephemeral/docs/troubleshooting.md)"
   else
     warn "secureBoot is on in settings.json, but Secure Boot is off in the firmware" \
-      "if the keys are enrolled, turn it on in the firmware; if not, see docs/security.md"
+      "if the keys are enrolled, turn it on in the firmware; if not, see /etc/ephemeral/docs/security.md"
   fi
 fi
 
@@ -545,15 +585,15 @@ if [[ -e ${EPHEMERAL_ROOT:-}/etc/ephemeral/tpm-unlock ]]; then
   if ! secure_boot_on; then
     # the TPM key is bound to Secure Boot being on, so it can't match
     bad "the disk is set to unlock with the TPM, but Secure Boot is off, so the PIN can't unlock it and every boot asks for the passphrase after it" \
-      "turn Secure Boot on in the firmware (docs/security.md)"
+      "turn Secure Boot on in the firmware (/etc/ephemeral/docs/security.md)"
   elif [[ $EUID -ne 0 ]]; then
-    ok "the disk unlocks with the TPM and a PIN (sudo ephemeral-doctor checks the disk's TPM slot)"
+    ok "the disk unlocks with the TPM and a PIN (sudo ephemeral doctor checks the disk's TPM slot)"
   # read whole first: grep -q stopping early would fail luksDump, which pipefail counts
   elif grep -q systemd-tpm2 <<<"$(sudo cryptsetup luksDump "$(luks_device)" 2>/dev/null)"; then
     ok "the disk unlocks with the TPM and a PIN, with the passphrase as the fallback"
   else
     bad "the disk is set to unlock with the TPM, but it has no TPM slot, so every boot asks for the passphrase" \
-      "ephemeral-setup, and pick the TPM PIN"
+      "ephemeral setup, and pick the TPM PIN"
   fi
 fi
 
@@ -562,16 +602,16 @@ if [[ -e ${EPHEMERAL_ROOT:-}/etc/ephemeral/server ]]; then
   boot_key=${EPHEMERAL_ROOT:-}$initrd_ssh_boot_key
   start=
   if [[ ! -x $(dirname "$boot_key") ]]; then
-    ok "this server can be unlocked over SSH at boot (sudo ephemeral-doctor checks its key)"
+    ok "this server can be unlocked over SSH at boot (sudo ephemeral doctor checks its key)"
   elif [[ ! -s $boot_key ]]; then
-    bad "there's no key for unlocking this server over SSH at boot, so it only unlocks at the keyboard" "ephemeral-update"
+    bad "there's no key for unlocking this server over SSH at boot, so it only unlocks at the keyboard" "ephemeral update"
   else
     IFS= read -r -n 10 start <"$boot_key" || true
     if [[ $start != -----BEGIN ]]; then
       ok "this server can be unlocked over SSH at boot, with its key sealed to the TPM"
     elif secure_boot_on && tpm_present; then
       warn "the key for unlocking this server over SSH at boot isn't sealed to the TPM, so anyone with the disk can read it from the boot partition" \
-        "ephemeral-update"
+        "ephemeral update"
     else
       ok "this server can be unlocked over SSH at boot (its key isn't sealed: that needs Secure Boot and a TPM)"
     fi
@@ -582,14 +622,20 @@ fi
 if [[ -e ${EPHEMERAL_ROOT:-}/etc/borgmatic/config.yaml ]]; then
   # shellcheck disable=SC2154 # backup_dir comes from the prelude
   borg_dir=${EPHEMERAL_ROOT:-}$backup_dir
-  if [[ ! -x $borg_dir ]]; then
-    ok "scheduled backups are on (sudo ephemeral-doctor checks their passphrase and key)"
-  elif [[ ! -s $borg_dir/passphrase || ! -s $borg_dir/ssh_key ]]; then
-    bad "scheduled backups are on, but their passphrase or SSH key is missing, so they can't run" "backup-setup"
+  last=$(last_backup)
+  if [[ -x $borg_dir ]] && [[ ! -s $borg_dir/passphrase || ! -s $borg_dir/ssh_key ]]; then
+    bad "scheduled backups are on, but their passphrase or SSH key is missing, so they can't run" "ephemeral backup setup"
   elif systemctl is-failed --quiet borgmatic.service 2>/dev/null; then
     warn "the last scheduled backup failed" "journalctl -u borgmatic"
+  elif [[ -z $last ]]; then
+    warn "scheduled backups are on, but none has finished yet" "sudo systemctl start borgmatic, plugged in; journalctl -u borgmatic says how it went"
   else
-    ok "scheduled backups are on"
+    age=$((($(date +%s) - $(date -d "$last" +%s)) / 86400))
+    if ((age >= 3)); then
+      warn "the last scheduled backup finished $age days ago; they're skipped on battery" "sudo systemctl start borgmatic, plugged in"
+    else
+      ok "scheduled backups are on, and the last one finished $(date -d "$last" '+%a %F %H:%M')"
+    fi
   fi
 fi
 
@@ -615,7 +661,7 @@ if command -v fwupdmgr >/dev/null; then
       hint="fwupdmgr update, with the charger in and your work saved; most install while the machine restarts"
       if [[ -e ${EPHEMERAL_ROOT:-}/etc/ephemeral/tpm-unlock ]] &&
         jq -e '[.Devices[]? | select(.Plugin == "uefi_capsule" or .Plugin == "uefi_dbx")] != []' <<<"$updates" >/dev/null 2>&1; then
-        hint+=$'\n'"after the system firmware or dbx update, the boot may ask for the passphrase instead of the PIN; then run ephemeral-setup to enroll the PIN again"
+        hint+=$'\n'"after the system firmware or dbx update, the boot may ask for the passphrase instead of the PIN; then run ephemeral setup to enroll the PIN again"
       fi
       mapfile -t details <<<"$pending"
       warn "firmware updates are waiting:" "$hint"

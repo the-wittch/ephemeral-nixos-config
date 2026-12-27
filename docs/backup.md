@@ -5,11 +5,13 @@ Snapshots undo a delete, but they live on the same disk. A reinstall, a dead dis
 ## What to back up
 
 - **Your home folder.** All your files, and the settings of every app.
-- **The machine config.** `/persist/etc/nixos` is best kept in a private git repo. What git leaves out is saved by `ephemeral backup save`, below.
+- **The machine config.** `/persist/etc/nixos` is best kept in a private git repo. `ephemeral backup save`, below, saves the whole folder, what git leaves out included, but not the repo's history.
 - **Secrets you can't download again:** the Control D id, SMB and Wi-Fi passwords, the SSH host key, the Secure Boot keys, and the passphrase of your scheduled backups. They're root-only, so a backup app running as you can't read them; `ephemeral backup save` saves them too.
 - **The LUKS header**, once, with [`ephemeral backup header`](features.md#luks-header-backup).
 
-Skip `/persist/.snapshots`, which is old copies of all of the above, along with `/persist/var` and `/nix`. A rebuild brings those back.
+Skip `/persist/.snapshots`, which is old copies of all of the above, and `/nix`, which a rebuild brings back.
+
+`/persist/var` is in between. Most of it is made again or quickly set up again, such as Bluetooth pairings, fingerprints, OpenSnitch's rules and Tailscale's login. Virtual machine disks and the volumes of Docker and of Podman run with `sudo` are in there too, and nothing brings those back, so [add them](#whats-in-them) if you have any.
 
 ## How
 
@@ -19,7 +21,7 @@ For the settings and secrets, run this with a USB stick plugged in, with its nam
 ephemeral backup save /run/media/$USER/STICK
 ```
 
-It saves `settings.json`, `hardware-configuration.nix`, `apps.json`, `smb-shares.json`, `backup.json` and the secrets above into one file, encrypted with a passphrase you pick, and prints how to restore it.
+It saves `/persist/etc/nixos`, with your own modules, `settings.json` and `settings.from-pass.json`, and the secrets above into one file, encrypted with a passphrase you pick, and prints how to restore it.
 
 For your home folder, set up scheduled backups, below, or use Vorta or Pika Backup from `ephemeral apps` under Utilities. All three make encrypted, deduplicated Borg backups, so they can share a repository.
 
@@ -27,7 +29,7 @@ Test a restore now and then.
 
 ## Scheduled backups
 
-The system backs up every 6 hours with [borgmatic](https://torsion.org/borgmatic/), as root, whether anyone is logged in or not. A run is skipped while a laptop is on battery, and one missed while it was off runs at the next start. It goes to a [Hetzner Storage Box](https://www.hetzner.com/storage/storage-box/), [BorgBase](https://www.borgbase.com/), another machine you can reach over SSH, or a folder such as a USB disk's.
+The system backs up every 6 hours with [borgmatic](https://torsion.org/borgmatic/), as root, whether anyone is logged in or not. A run is skipped while a laptop is on battery, and one missed while it was off runs at the next start. It goes to a [Hetzner Storage Box](https://www.hetzner.com/storage/storage-box/), [BorgBase](https://www.borgbase.com/), another machine you can reach over SSH, or a folder on another disk, plugged in when you add it. Give that disk a Linux file system such as ext4 or btrfs: the backups run as a service without root's right to write everywhere, and a FAT or exFAT stick mounted by the desktop is yours alone, so they're likely to fail there.
 
 ```bash
 ephemeral backup setup
@@ -57,9 +59,16 @@ With append-only, borgmatic's pruning still runs, but archives it removes only r
 
 ### What's in them
 
-Your home folder, `/persist/etc` (the machine config and its secrets) and the Secure Boot keys, without caches and what can be fetched or built again: `.cache`, the trash, Steam's games, Flatpak and Podman's downloads, the language package managers' caches, `node_modules`, `.venv` and `.direnv`. A folder with a `CACHEDIR.TAG` file, as Rust's `target` has, or a `.nobackup` file you put there, is left out. [`modules/backup-patterns.lst`](../modules/backup-patterns.lst) has the full list.
+Your home folder, `/persist/etc` (the machine config and its secrets) and the Secure Boot keys, without caches and what can be fetched or built again: `.cache`, the trash, Steam's folder, Flatpak's apps, everything Podman keeps, the language package managers' caches, `node_modules`, `.venv` and `.direnv`. A folder with a `CACHEDIR.TAG` file, as Rust's `target` has, or a `.nobackup` file you put there, is left out. [`modules/backup-patterns.lst`](../modules/backup-patterns.lst) has the full list.
 
-To back up more, such as a server's data in `/persist/var/lib`, add lines in a module of your own. They're read before the built-in ones, so a `+` line keeps something they'd leave out:
+Two of those can hold something nothing brings back:
+
+- **Steam's folder** has the save of any game without Steam Cloud, and what Windows games write into their own Windows folder (`steamapps/compatdata`, Proton's prefixes).
+- **Podman's volumes** have the data of your containers, a database's too.
+
+Add the ones that matter as below, or export them into your home folder.
+
+To back up more, such as a server's data in `/persist/var/lib`, add lines in a module of your own. An `R` line adds a folder, and a `!` line leaves something in it out:
 
 ```nix
 {
@@ -70,11 +79,41 @@ To back up more, such as a server's data in `/persist/var/lib`, add lines in a m
 }
 ```
 
+For something inside a folder the built-in lines leave out, such as your Podman volumes, it takes both an `R` and a `+` line, the first with a slash in front and the second without:
+
+```nix
+{
+  flake.modules.nixos.pc.ephemeral.backup.patterns = [
+    "R /home/alice/.local/share/containers/storage/volumes"
+    "+ home/alice/.local/share/containers/storage/volumes"
+  ];
+}
+```
+
+The same two lines with `.local/share/Steam/steamapps/compatdata/NUMBER/pfx/drive_c/users/steamuser` take the saves of one Windows game; the number is in its Steam store address. `sudo borgmatic list --archive latest --find` and a name shows whether something made it in.
+
+A copy of a database or a virtual machine taken while it runs may not start again, so back up an export instead. For a volume, stop what uses it. A database can write a dump while it runs:
+
+```bash
+mkdir -p ~/exports
+podman stop app && podman volume export app-data --output ~/exports/app-data.tar; podman start app
+podman exec db pg_dumpall -U postgres > ~/exports/db.sql
+```
+
+The next backup has them, as they're in your home folder. To put them back:
+
+```bash
+podman volume create app-data && podman volume import app-data ~/exports/app-data.tar
+podman exec -i db psql -U postgres < ~/exports/db.sql
+```
+
+Try that once into a volume with another name, so you know it works before you need it.
+
 `ephemeral.backup.schedule` changes when it runs, as systemd's `OnCalendar`.
 
 ### Checking on them
 
-`ephemeral doctor` says when the passphrase or key is missing, or the last run failed. Then:
+`ephemeral doctor` says when the last run finished, and warns when the passphrase or key is missing, the last run failed, or none has finished for three days. Then:
 
 ```bash
 journalctl -u borgmatic           # how the last runs went
@@ -91,13 +130,28 @@ borgmatic keeps the last 24 runs, then one a day for a week, one a week for a mo
 Everything below comes from off the old disk: the stick with the file from `ephemeral backup save` and its passphrase, wherever your files were backed up, and your private repo. The order matters: your SSH key for the repo is in your home folder, which comes back in step 4.
 
 1. Install with the same username, so your home folder's paths match.
-2. Restore the file from `ephemeral backup save` over the new install. It puts back `settings.json`, `apps.json`, `backup.json` and the secrets:
+2. Restore the file from `ephemeral backup save` over the new install. It puts back `/persist/etc/nixos`, with the release you were on, and the secrets. If the hardware changed, copy the `hardware-configuration.nix` the installer just wrote out of `/persist/etc/nixos` first, and back after:
 
    ```bash
    sudo -v && nix run nixpkgs#age -- -d <file> | sudo tar -C / -xf -
    ```
 
-   If the hardware changed, keep the `hardware-configuration.nix` the installer just wrote: copy it out of `/persist/etc/nixos` first and back after.
-3. Rebuild with `ephemeral update`. Your settings, apps and scheduled backups are back, with the backups' passphrase and key.
-4. Restore your home folder: `sudo borgmatic extract` as above for scheduled backups, or Vorta or Pika Backup for theirs. That brings back `~/.ssh` too.
-5. Put your own modules back from your private repo: move the installer's `/persist/etc/nixos` aside, clone the repo in its place, copy in the files from step 2 that git leaves out, and run `ephemeral update` again.
+3. If you use `usePassSettings` and an older release saved the file, `settings.from-pass.json` isn't in it: log in with `pass-cli login` and run `ephemeral pass settings` first, or the rebuild goes by `settings.json` alone. Then rebuild with `ephemeral update`, and reboot if it asks for one. Your settings, apps and scheduled backups are back, with the backups' passphrase and key.
+4. Restore your home folder. That brings back `~/.ssh` too. For scheduled backups, log out of the desktop, press Ctrl+Alt+F3, log in there, and pick the archive by its date. Don't use `latest`: the schedule is on again, so the newest one may be of the empty new home.
+
+   ```bash
+   sudo borgmatic list
+   sudo borgmatic extract --archive NAME --path home/$USER --destination /
+   ```
+
+   For Vorta or Pika Backup, restore from the app.
+5. Your own modules came back in step 2, unless an older release saved the file. The git history isn't in it: to go on with your private repo, move `/persist/etc/nixos` aside, clone the repo in its place, copy in the files git leaves out (`.gitignore` lists them), and run `ephemeral update` again.
+
+### Without the file from `ephemeral backup save`
+
+The Borg repository and its passphrase are enough. In place of steps 2 and 3:
+
+1. Run `ephemeral backup setup`, type the passphrase the repository already has, and give the repository's address. Add the key it shows at the storage box or BorgBase.
+2. Run `ephemeral update`. Leave out `borgmatic repo-create`: the repository is there already.
+
+Then go on with step 4. The machine config is in the archive too, under `persist/etc/nixos`. The Control D id, the SMB passwords and the Wi-Fi networks are under `persist/etc`.

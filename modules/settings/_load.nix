@@ -1,18 +1,24 @@
-{ lib, flakeRoot }:
-
 let
   readData = import ./_read-data.nix;
-
+in
+{
+  lib,
+  flakeRoot,
   # a missing file must not become username nixuser
-  fromSettings = readData (flakeRoot + "/settings") (throw ''
+  fromSettings ? readData (flakeRoot + "/settings") (throw ''
     settings.json is not in this flake.
     Installed machine:
-      sudo nixos-rebuild switch --flake path:/persist/etc/nixos#nixos
+      ephemeral update
     Or copy /persist/etc/nixos/settings.json next to flake.nix.
-  '');
+  ''),
+}:
 
+let
   # the pass file can't turn itself on
-  usePass = fromSettings.usePassSettings or false;
+  usePass =
+    lib.warnIf (fromSettings.usePassSettings or false)
+      "usePassSettings goes away in the next major version. Copy the values from settings.from-pass.json into settings.json and set it to false. For the Control D id there's `ephemeral dns --from-pass`; the SSH agent doesn't use it."
+      (fromSettings.usePassSettings or false);
 
   # Only what settings-from-pass writes, so the file can't turn off OpenSnitch or the like. The
   # Proton Pass item is trusted for these, except that it can only turn Control D on: someone who
@@ -52,9 +58,8 @@ let
   merged' =
     if (merged.desktop or "") == "handheld" then
       throw ''
-        The handheld desktop was taken out in v6.0.0 while it's reworked.
-        Set desktop to plasma, gnome or niri in settings.json, or stay on v5.6.0 by keeping that
-        tag in flake.nix.
+        The handheld desktop was taken out in v6.0.0.
+        Set desktop to plasma, gnome or niri in settings.json.
       ''
     else if (merged.controldResolver or "") != "" then
       throw ''
@@ -75,5 +80,8 @@ let
       }
     ];
   };
+  settings = evaluated.config.ephemeral.settings;
 in
-evaluated.config.ephemeral.settings
+# all of them now: a type is only checked once something reads the value, so a mistake in a setting
+# that's off would otherwise wait for the day it's turned on
+builtins.deepSeq settings settings

@@ -39,6 +39,11 @@ let
         ++ lib.optional (builtins.pathExists own) (template.import-tree own)
         ++ modules;
         systems = [ "x86_64-linux" ];
+        # An ordinary NixOS module in modules/ asks for pkgs first, and Nix would say only that it's
+        # missing, somewhere in nixpkgs. This way the error names the file and what it set.
+        _module.args.pkgs = template.nixpkgs.lib.mkDefault (
+          throw "a file in modules/ takes pkgs at its top; put NixOS options in flake.modules.nixos.pc, as in docs/customizing.md"
+        );
         ephemeral.hosts.nixos.root = root;
       };
 in

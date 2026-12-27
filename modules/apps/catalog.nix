@@ -60,14 +60,7 @@ in
               description = "Picked unless apps.json has -<name>, so an older apps.json keeps it.";
             };
             desktops = mkOption {
-              type = types.listOf (
-                types.enum [
-                  "gnome"
-                  "plasma"
-                  "niri"
-                  "umbriel"
-                ]
-              );
+              type = types.listOf (types.enum (lib.remove "none" (import ../settings/_rules.nix).desktop));
               default = [ ];
               description = "Only offered and installed on these desktops; empty for all of them.";
             };

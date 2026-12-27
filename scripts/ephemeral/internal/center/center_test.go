@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"ephemeral/internal/commands"
+	"ephemeral/internal/style"
 )
 
 var table = []commands.Command{
@@ -27,6 +28,13 @@ type recorder struct {
 }
 
 func start(t *testing.T, w, h int, installed ...string) (Model, *recorder) {
+	return startIn(t, "xterm-256color", w, h, installed...)
+}
+
+func startIn(t *testing.T, term string, w, h int, installed ...string) (Model, *recorder) {
+	t.Setenv("EPHEMERAL_CONSOLE_GLYPHS", "")
+	t.Setenv("TERM", term)
+	style.G = style.Pick()
 	rec := &recorder{}
 	have := map[string]bool{}
 	for _, n := range installed {
@@ -163,6 +171,28 @@ func TestTheDoctorsReportIsShownAndScrolls(t *testing.T) {
 	}
 }
 
+func TestAReportSaysItsRunningAndStartsOnce(t *testing.T) {
+	m, rec := start(t, 100, 30, all...)
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(Model)
+	if !strings.Contains(m.View(), "Check this machine: running") {
+		t.Fatalf("nothing says the check is running:\n%s", ansi.Strip(m.View()))
+	}
+	next, again := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if again != nil {
+		t.Fatalf("Enter started it a second time")
+	}
+	next, _ = next.(Model).Update(cmd())
+	m = next.(Model)
+	if m.output == nil || m.running != "" || len(rec.captured) != 1 {
+		t.Fatalf("once it's done: output %v, running %q, captured %v", m.output != nil, m.running, rec.captured)
+	}
+	press(m, "q", "enter")
+	if len(rec.captured) != 2 {
+		t.Fatalf("it can't be run again: %v", rec.captured)
+	}
+}
+
 func TestEveryLineFitsAtAnySize(t *testing.T) {
 	for _, s := range [][2]int{{120, 40}, {60, 12}, {30, 6}, {20, 4}} {
 		m, _ := start(t, s[0], s[1], all...)
@@ -202,6 +232,13 @@ func TestTheSelectionShowsWithoutColour(t *testing.T) {
 	}
 	if !strings.HasPrefix(ansi.Strip(m.View()), "EPHEMERAL NIX / MENU") {
 		t.Fatalf("header: %q", strings.Split(ansi.Strip(m.View()), "\n")[0])
+	}
+}
+
+func TestTheLinuxConsoleGetsGlyphsItsFontHas(t *testing.T) {
+	m, _ := startIn(t, "linux", 100, 30, all...)
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "> Check this machine") || strings.Contains(v, "›") {
+		t.Fatalf("on the console:\n%s", v)
 	}
 }
 

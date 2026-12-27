@@ -58,6 +58,14 @@
             echo "secureBoot: $efi isn't signed with this machine's key; sbctl's output is above" >&2
             exit 1
           fi
+          # Nor does it look at whether the menu's checksum went into Limine. Without one, Limine takes
+          # any menu, so a change to the boot partition could start another kernel, while the firmware
+          # still says Secure Boot is on.
+          if ${pkgs.gnugrep}/bin/grep -qaE '\+\+CONFIG_B2SUM_SIGNATURE\+\+0{128}' "$efi"; then
+            echo "secureBoot: $efi doesn't have the boot menu's checksum, so Limine wouldn't notice a changed menu" >&2
+            echo "Run ephemeral update again; if it stays, please report it (ephemeral report)." >&2
+            exit 1
+          fi
           signed=1
         done
         if ((!signed)); then
@@ -72,15 +80,15 @@
         setup=$(flag SetupMode)
         if [[ $cert != ${dir}/* ]]; then
           echo "secureBoot: the keys aren't on /persist yet, so they aren't enrolled this time." >&2
-          echo "Once this rebuild has finished, run ephemeral-update once more to enroll them." >&2
+          echo "Once this rebuild has finished, run ephemeral update once more to enroll them." >&2
         # the variables can be hidden from Linux while Secure Boot is on; the kernel's copy of
         # what the firmware told it at boot (3 for enabled) still says so
         elif [[ -z $setup && $(${pkgs.coreutils}/bin/od -An -tu1 -j492 -N1 /sys/kernel/boot_params/data 2>/dev/null | ${pkgs.coreutils}/bin/tr -d ' ') != 3 ]]; then
           echo "secureBoot: the firmware doesn't say whether it's in Setup Mode, so the keys aren't enrolled." >&2
-          echo "Look in its Secure Boot settings for Secure Boot being turned off or hidden altogether (docs/troubleshooting.md)." >&2
+          echo "Look in its Secure Boot settings for Secure Boot being turned off or hidden altogether (/etc/ephemeral/docs/troubleshooting.md)." >&2
         elif [[ $setup == 0 && $(flag SecureBoot) != 1 ]]; then
           echo "secureBoot: Secure Boot is off and the firmware isn't in Setup Mode, so the keys aren't enrolled." >&2
-          echo "If they already are, turn Secure Boot on in the firmware. If not, put it in Setup Mode and run ephemeral-update (docs/security.md)." >&2
+          echo "If they already are, turn Secure Boot on in the firmware. If not, put it in Setup Mode and run ephemeral update (/etc/ephemeral/docs/security.md)." >&2
         elif [[ $setup == 1 ]]; then
           # Linux marks firmware variables immutable against accidental deletion, and sbctl won't
           # write over a KEK or db the firmware kept when only its PK was deleted
@@ -108,8 +116,10 @@
       # fwupd installs BIOS updates through its own EFI program, which the firmware refuses with
       # Secure Boot on unless it's signed with a key it trusts. NixOS copies the program to
       # /run/fwupd-efi so a signed copy can go next to it; the key stays on /persist and nothing
-      # signed goes into the store. Without shim, fwupd starts the signed copy itself.
-      services.fwupd.uefiCapsuleSettings.DisableShimForSecureBoot = true;
+      # signed goes into the store. nixpkgs' Limine module tells fwupd to start the signed copy itself,
+      # without shim. Its own service that signs the same files runs outside the sandbox and doesn't
+      # wait for there to be keys, so it's off.
+      systemd.services.fwupd-efi.enable = false;
       systemd.services.fwupd-efi-sign = {
         description = "Sign fwupd's EFI program with this machine's Secure Boot key";
         wantedBy = [

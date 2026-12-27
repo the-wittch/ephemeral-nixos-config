@@ -4,7 +4,9 @@
     {
       networking.hostName = config.ephemeral.settings.hostname;
       nixpkgs.hostPlatform = lib.mkDefault "x86_64-linux";
-      system.stateVersion = "25.05";
+      # What a machine was installed with, never raised here: services read it to know which format
+      # their data is in. A new machine can set its own, as docs/customizing.md says.
+      system.stateVersion = lib.mkDefault "25.05";
 
       # systemd waits 90 seconds for a service that won't stop, which holds up every shutdown it
       # happens on; nothing here needs that long to save its state

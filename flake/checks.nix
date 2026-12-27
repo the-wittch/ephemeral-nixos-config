@@ -54,7 +54,9 @@ let
         inputs = { };
       };
       root = ../tests/gnome-full;
-      modules = docExamples;
+      modules = docExamples ++ [
+        { ephemeral.hosts.nixos.hardware = ../tests/hardware-configuration.nix; }
+      ];
     }).nixosConfigurations.nixos;
   withPassSshAgent = nixos.extendModules {
     modules = [ config.ephemeral.aspects.nixos.passSshAgent ];
@@ -67,7 +69,7 @@ let
       minimal-plasma
       passSshAgent
       extras
-      ../tests/plasma-minimal/hardware-configuration.nix
+      ../tests/hardware-configuration.nix
       {
         ephemeral.settings = {
           username = "alice";
@@ -87,29 +89,77 @@ let
   defaults = lib.mapAttrs (_: option: option.default) (
     lib.filterAttrs (_: option: option ? default) nixos.options.ephemeral.settings
   );
-  example = lib.importJSON ../settings.example.json;
-  differ = lib.filter (name: example.${name} or null != defaults.${name}) (lib.attrNames defaults);
   rules = import ../modules/settings/_rules.nix;
-  settingsDoc = builtins.readFile ../docs/settings.md;
-  # docs/settings.md names each one in backticks, in its table, and in a setting's own row every
-  # value it can be
+  settingsRows = lib.filter (lib.hasPrefix "| `") (
+    lib.splitString "\n" (builtins.readFile ../docs/settings.md)
+  );
+  # docs/settings.md has a row for each one, with its default, and every value it can be
+  settingsRow =
+    name:
+    "| `${name}` | ${
+      if defaults ? ${name} then "`${builtins.toJSON defaults.${name}}`" else "none"
+    } | ";
+  unknownRows = lib.filter (
+    row: !lib.any (name: lib.hasPrefix "| `${name}` |" row) options
+  ) settingsRows;
   undocumented =
-    lib.filter (name: !lib.hasInfix "`${name}`" settingsDoc) options
+    lib.filter (name: !lib.any (lib.hasPrefix (settingsRow name)) settingsRows) options
     ++ lib.concatLists (
       lib.mapAttrsToList (
         name: allowed:
         let
-          row = lib.findFirst (lib.hasPrefix "| `${name}` |") "" (lib.splitString "\n" settingsDoc);
+          row = lib.findFirst (lib.hasPrefix "| `${name}` |") "" settingsRows;
         in
         map (value: "${name} = ${value}") (lib.filter (value: !lib.hasInfix "`${value}`" row) allowed)
       ) (lib.filterAttrs (_: builtins.isList) rules)
     );
+  desktops = lib.remove "none" rules.desktop;
   # each desktop in each profile; tests/<desktop>-<profile> has its settings
   hostsUnderTest = lib.concatMap (
     desktop: map (profile: "${desktop}-${profile}") rules.profile
   ) rules.desktop;
   warningsOf = name: lib.concatStrings config.flake.nixosConfigurations.${name}.config.warnings;
   minimalWarns = warningsOf "plasma-minimal";
+  # the cases scripts-behaviour runs scripts/lib/apps.sh through
+  appRule = lib.importJSON ../tests/app-rule.json;
+  wronglyPicked = lib.filter (
+    case:
+    lib.naturalSort (
+      import ../modules/apps/_picked.nix {
+        inherit lib;
+        inherit (appRule) catalog;
+        inherit (case) desktop;
+        entries = case.apps;
+      }
+    ) != case.picked
+  ) appRule.cases;
+  # a setting turned on in a module after the machine was put together from settings.json
+  forcedWarns =
+    lib.concatStrings
+      (config.flake.nixosConfigurations.gnome-minimal.extendModules {
+        modules = [ { ephemeral.settings.useTailscale = lib.mkForce true; } ];
+      }).config.warnings;
+  # GNOME and Plasma come with one; without any, GParted and other pkexec apps can't ask for a password
+  noPolkitAgent = lib.filter (
+    desktop:
+    let
+      c = config.flake.nixosConfigurations."${desktop}-full".config;
+      settings = c.home-manager.users.${c.ephemeral.settings.username}.programs.noctalia.settings or { };
+    in
+    !(
+      c.services.desktopManager.gnome.enable
+      || c.services.desktopManager.plasma6.enable
+      || settings.shell.polkit_agent or false
+    )
+  ) desktops;
+  # docs/customizing.md says anything with an option can be turned off, the theme included
+  withoutStylix = lib.concatMapStrings (
+    desktop:
+    (config.flake.nixosConfigurations."${desktop}-full".extendModules {
+      modules = [ { stylix.enable = lib.mkForce false; } ];
+    }).config.system.build.toplevel.drvPath
+    + "\n"
+  ) rules.desktop;
   hostDrvs = lib.concatMapStrings (
     name: config.flake.nixosConfigurations.${name}.config.system.build.toplevel.drvPath + "\n"
   ) hostsUnderTest;
@@ -119,7 +169,6 @@ let
   parityOptions = [
     "services.xserver.enable"
     "services.displayManager.gdm.enable"
-    "services.displayManager.sddm.enable"
     "services.displayManager.plasma-login-manager.enable"
     "services.displayManager.noctalia-greeter.enable"
     "services.displayManager.defaultSession"
@@ -156,12 +205,7 @@ let
         ++ lib.subtractLists (persisted minimal) (persisted full);
     in
     map (item: { inherit desktop item; }) (differs ++ map (d: "persist:${d}") onlyOne);
-  allDrift = lib.concatMap drift [
-    "gnome"
-    "niri"
-    "plasma"
-    "umbriel"
-  ];
+  allDrift = lib.concatMap drift desktops;
   # for .github/drv-diff.sh: a refactor that only moves code leaves all of these unchanged
   systemDrvs =
     lib.mapAttrs (
@@ -185,6 +229,7 @@ in
 {
   ephemeral.hosts = lib.genAttrs hostsUnderTest (name: {
     root = ../tests/${name};
+    hardware = ../tests/hardware-configuration.nix;
   });
 
   perSystem =
@@ -234,12 +279,21 @@ in
             builtins.unsafeDiscardStringContext withDocExamples.config.system.build.toplevel.drvPath
           );
         desktops-eval =
-          assert lib.assertMsg (lib.hasInfix "extras, usePassSshAgent: only on the full profile" minimalWarns)
+          assert lib.assertMsg
+            (lib.hasInfix "extras, usePassSshAgent, the shares in smb-shares.json: only on the full profile" minimalWarns)
             "profile minimal didn't warn about full-only settings:\n${minimalWarns}";
           assert lib.assertMsg (
             !lib.hasInfix "only on the full profile" (warningsOf "niri-full")
           ) "profile full warned about full-only settings";
+          assert lib.assertMsg (lib.hasInfix "useTailscale: a module changes it" forcedWarns)
+            "changing a setting in a module gave no warning:\n${forcedWarns}";
+          assert lib.assertMsg (
+            noPolkitAgent == [ ]
+          ) "nothing asks for a password for pkexec on: ${toString noPolkitAgent}";
           pkgs.writeText "desktops-eval" (builtins.unsafeDiscardStringContext hostDrvs);
+        without-stylix = pkgs.writeText "without-stylix" (
+          builtins.unsafeDiscardStringContext withoutStylix
+        );
         desktop-parity =
           assert lib.assertMsg (unexplained == [ ]) ''
             full and minimal differ here. Fix it, or add it to allowedDrift in flake/checks.nix with the reason:
@@ -250,19 +304,19 @@ in
               ${lib.concatStringsSep "\n  " stale}
           '';
           pkgs.runCommand "desktop-parity" { } "touch $out";
-        apps-eval = pkgs.writeText "apps-eval" (
-          builtins.unsafeDiscardStringContext withAllApps.config.system.build.toplevel.drvPath
-        );
-        settings-example =
-          assert lib.assertMsg (options == lib.attrNames example && differ == [ ]) ''
-            settings.example.json has to list every setting with its default.
-              missing: ${toString (lib.subtractLists (lib.attrNames example) options)}
-              unknown: ${toString (lib.subtractLists options (lib.attrNames example))}
-              different from the defaults in modules/settings/_schema.nix:${toString differ}
-          '';
+        apps-eval =
           assert lib.assertMsg (
-            undocumented == [ ]
-          ) "docs/settings.md doesn't describe: ${toString undocumented}";
+            wronglyPicked == [ ]
+          ) "a rebuild picks other apps for: ${builtins.toJSON wronglyPicked}";
+          pkgs.writeText "apps-eval" (
+            builtins.unsafeDiscardStringContext withAllApps.config.system.build.toplevel.drvPath
+          );
+        settings-example =
+          assert lib.assertMsg (undocumented == [ ])
+            "docs/settings.md needs a row with the default from modules/settings/_schema.nix, and every value, for: ${toString undocumented}";
+          assert lib.assertMsg (
+            unknownRows == [ ]
+          ) "docs/settings.md has rows for settings there aren't: ${toString unknownRows}";
           pkgs.runCommand "settings-example" { } "touch $out";
       };
     };
