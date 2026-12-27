@@ -10,7 +10,7 @@ Breaking changes are listed first in each release, with what to do about them. R
 
 ### Changed
 
-- Luciole, the file manager on niri and Umbriel, is 1.3.0. Extracting an archive no longer replaces a folder that's already there, copying and moving work again on NTFS, NFS and many network mounts, and drives that aren't mounted yet are in the sidebar.
+- Luciole, the file manager on niri and Umbriel, is 1.3.0. Extracting an archive no longer replaces a folder that's already there, copying to NTFS, FAT or exFAT changes the characters they don't allow in names to `_`, and moving something within one SFTP, SMB or WebDAV share no longer downloads and uploads it again when the server can rename.
 
 ## 7.0.0
 
