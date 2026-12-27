@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sort"
 	"strings"
@@ -386,6 +387,8 @@ func (m Model) screen() string {
 // ExecRunner gives the terminal to the command with Bubble Tea's ExecProcess.
 func ExecRunner(argv []string, pause bool, done func(error) tea.Msg) tea.Cmd {
 	cmd := exec.Command(argv[0], argv[1:]...)
+	// it needs the terminal, which the screen's own output isn't always
+	cmd.Stdout = os.Stdout
 	if !pause {
 		return tea.ExecProcess(cmd, done)
 	}
@@ -398,8 +401,12 @@ type pausing struct {
 }
 
 func (p *pausing) SetStdin(r io.Reader)  { p.cmd.Stdin = r }
-func (p *pausing) SetStdout(w io.Writer) { p.cmd.Stdout = w }
 func (p *pausing) SetStderr(w io.Writer) { p.cmd.Stderr = w }
+func (p *pausing) SetStdout(w io.Writer) {
+	if p.cmd.Stdout == nil {
+		p.cmd.Stdout = w
+	}
+}
 
 func (p *pausing) Run() error {
 	err := p.cmd.Run()

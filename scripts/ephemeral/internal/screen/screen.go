@@ -41,7 +41,7 @@ func NewCommand(argv []string) Command {
 	}
 }
 
-var options = []tea.ProgramOption{tea.WithColorProfile(style.Profile)}
+var options = []tea.ProgramOption{tea.WithColorProfile(style.Profile), tea.WithOutput(screenOutput())}
 
 // Run shows the screen until it quits, and returns it as it was then.
 func Run(m tea.Model) (tea.Model, error) {
