@@ -68,6 +68,8 @@ ephemeral update
 
 Stores your resolver id in `/persist/etc/controld-resolver` (root only, never in the Nix store) and sets `useControlD`. All DNS then goes over TLS to Control D, with no fallback servers. The id is part of the server name, `<id>-<hostname>.dns.controld.com`, which TLS sends unencrypted, so your network can see both. The hostname is how Control D tells your devices apart in its dashboard and logs; renaming the machine shows up there as a new device. It tells Control D which settings to use; it doesn't log you in.
 
+With the id in Proton Pass, `ephemeral dns --from-pass` takes it from there and turns Control D on without asking anything. It reads `pass://Personal/nixos-settings/controldResolver`; give it another `pass://VAULT/ITEM/FIELD` if yours is somewhere else.
+
 ## SMB shares
 
 ```bash
@@ -274,6 +276,8 @@ direnv allow
 ```
 
 ## Proton Pass
+
+The [SSH agent](#ssh-agent), the [Control D id](#control-d) and the [backup passphrase](backup.md) can each come from Proton Pass by themselves. `usePassSettings`, below, isn't needed for any of them and goes away in the next major version; put those values in `settings.json` instead.
 
 `ephemeral pass settings` reads an item (vault `passSettingsVault` and item `passSettingsItem`, by default `Personal` and `nixos-settings`) and writes `settings.from-pass.json`, which is merged over `settings.json` when `usePassSettings` is true. Fields it understands, and the only ones the rebuild takes from that file:
 

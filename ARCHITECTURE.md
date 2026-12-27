@@ -124,7 +124,7 @@ Encrypted DNS and Control D have no plaintext fallback: `boot` checks it with Co
 
 ## Releases and updates
 
-1. **Releases are immutable.** A published tag and its files never change.
+1. **Releases are immutable.** A published tag and its files never change. A release can be deleted once it's 90 days old, but never the newest one, and its version number isn't used again. A machine that pins a deleted one still builds, since its `flake.lock` names the commit.
 2. **Only nixpkgs updates merge on their own**, once CI and the boot tests pass. Every other input is updated in a pull request a person reads first, since its code runs as root on every machine.
 3. **Every release has a changelog entry.** A breaking change goes first, under Breaking, with what to do about it.
 4. **A breaking change gets a new major version**, and the old behaviour gets a clear error or warning that says what to change, not a silent change.

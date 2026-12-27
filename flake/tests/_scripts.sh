@@ -1330,7 +1330,29 @@ for running in yes no; do
     pass "dns: a new id with Control D $([[ $running == yes ]] && echo "running is used at once" || echo "not running yet waits for a rebuild")"
   else fail "dns, running=$running (restarted=$restarted): $(head -c 400 "$work/out")"; fi
 done
-rm "$fakes/systemctl" "$fakes/gum"
+
+# --from-pass asks nothing, so it runs without a terminal, and changes nothing when Pass can't be read
+fake systemctl '[[ $1 == cat ]] && exit 1; echo "systemctl $*" >>"$CALLS"'
+fake pass-cli '[[ $3 == pass://Personal/nixos-settings/controldResolver ]] && echo passid'
+echo oldid >"$ROOT/persist/etc/controld-resolver"
+flake_at v6.0.0
+echo '{"useControlD": false, "encryptedDns": "quad9"}' >"$work/flake/settings.json"
+FLAKE_DIR=$work/flake bash "$dns" --from-pass >"$work/out" 2>&1 </dev/null || true
+if [[ $(<"$ROOT/persist/etc/controld-resolver") == passid ]] &&
+  [[ $(jq -c '[.useControlD, .encryptedDns]' "$work/flake/settings.json") == '[true,"none"]' ]]; then
+  pass "dns --from-pass: writes the id from Proton Pass and turns Control D on"
+else fail "dns --from-pass: $(head -c 400 "$work/out")"; fi
+echo '{"useControlD": false}' >"$work/flake/settings.json"
+for answer in 'exit 1' 'echo "a;b"'; do
+  fake pass-cli "$answer"
+  code=0
+  FLAKE_DIR=$work/flake bash "$dns" --from-pass >"$work/out" 2>&1 </dev/null || code=$?
+  if ((code == 1)) && [[ $(<"$ROOT/persist/etc/controld-resolver") == passid ]] &&
+    [[ $(<"$work/flake/settings.json") == '{"useControlD": false}' ]]; then
+    pass "dns --from-pass: changes nothing when pass-cli gives nothing usable ($answer)"
+  else fail "dns --from-pass, $answer: exit $code: $(head -c 400 "$work/out")"; fi
+done
+rm "$fakes/systemctl" "$fakes/gum" "$fakes/pass-cli"
 
 if ((failures)); then
   echo "$failures failed" >&2

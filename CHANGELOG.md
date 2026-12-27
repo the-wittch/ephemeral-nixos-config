@@ -12,6 +12,13 @@ Breaking changes are listed first in each release, with what to do about them. R
 - `ephemeral shares`, `ephemeral dns` and `ephemeral pass settings` offer to make the config folder yours first, as `ephemeral setup` does. They used to stop half way when it still belonged to root.
 - After restoring a kept system folder, such as `/persist/var/lib/bluetooth`, `ephemeral snapshot restore` says it takes a reboot.
 
+- `usePassSettings` gives a warning: it goes away in the next major version. Copy what's in `settings.from-pass.json` into `settings.json`. The Proton Pass SSH agent doesn't use it and stays as it is.
+- Releases may be deleted once they're 90 days old. A machine that pins one still builds.
+
+### Added
+
+- `ephemeral dns --from-pass` takes the Control D resolver id from Proton Pass.
+
 ### Fixed
 
 - `ephemeral setup` shows your current choices again. Pressing enter through it could turn off encrypted DNS and the extra shell tools, and turn OpenSnitch back on. If you've run it before, check `encryptedDns`, `extras` and `useOpenSnitch` in `settings.json`.
@@ -223,7 +230,7 @@ Breaking changes are listed first in each release, with what to do about them. R
 
 ### Breaking
 
-- The handheld desktop is taken out of releases while it's reworked, with everything that came with it in 5.3.0 to 5.6.0: Game Mode, unlocking the disk with the controller, the `handheld` and `steamRemotePlay` settings, Decky Loader and Proton-GE in the app list, and the 5.6.0 changes to snapshots, backups and `ephemeral update`. A machine with `"desktop": "handheld"` won't build on 6.0.0. Set `desktop` to `plasma`, `gnome` or `niri` first, or keep `v5.6.0` in `flake.nix` until the handheld desktop is back. `handheld` and `steamRemotePlay` left in settings.json only give a warning.
+- The handheld desktop is taken out, with everything that came with it in 5.3.0 to 5.6.0: Game Mode, unlocking the disk with the controller, the `handheld` and `steamRemotePlay` settings, Decky Loader and Proton-GE in the app list, and the 5.6.0 changes to snapshots, backups and `ephemeral update`. A machine with `"desktop": "handheld"` won't build on 6.0.0. Set `desktop` to `plasma`, `gnome` or `niri` first. `handheld` and `steamRemotePlay` left in settings.json only give a warning.
 
 ### Changed
 

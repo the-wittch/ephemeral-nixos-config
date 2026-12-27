@@ -75,7 +75,7 @@ Beside them:
 
 ## What blocks a release
 
-`main` takes nothing that hasn't passed `check`, `boot-test`, the four `desktop-build` jobs and the three `more-boot-tests` jobs: a ruleset requires each of them by name, so renaming or regrouping one means changing the ruleset too. Release pull requests, from `release.sh` (my own release script, kept in a private repo) or the weekly workflow, carry the `boot-test` label, so the VM tests run for every release, and `release.sh` won't merge until they've really run rather than shown as skipped. Release tags can't be moved or deleted once pushed. The installer has its own gates, an install onto a VM disk and a boot of the ISO among them, in its [development notes](https://github.com/the-wittch/ephemeral-nixos/blob/main/docs/development.md).
+`main` takes nothing that hasn't passed `check`, `boot-test`, the four `desktop-build` jobs and the three `more-boot-tests` jobs: a ruleset requires each of them by name, so renaming or regrouping one means changing the ruleset too. Release pull requests, from `release.sh` (my own release script, kept in a private repo) or the weekly workflow, carry the `boot-test` label, so the VM tests run for every release, and `release.sh` won't merge until they've really run rather than shown as skipped. Release tags can't be moved once pushed, and one is only deleted by hand, after 90 days ([ARCHITECTURE.md](../ARCHITECTURE.md#releases-and-updates)). The installer has its own gates, an install onto a VM disk and a boot of the ISO among them, in its [development notes](https://github.com/the-wittch/ephemeral-nixos/blob/main/docs/development.md).
 
 ## Checked by hand
 
