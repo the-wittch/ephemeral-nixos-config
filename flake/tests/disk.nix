@@ -208,7 +208,7 @@ in
                     " && echo theirs > /persist/var/lib/carry-taken/theirs"
                     " && echo ours > /var/lib/carry-taken/ours"
                     # a copy cut off by a power loss
-                    " && install -d /persist/.carry-over/copy/sub"
+                    " && install -d /persist/var/lib/.carry-over/copy/sub"
                 )
                 reboot()
                 machine.succeed("findmnt -n /var/lib/carry-test >/dev/null")
@@ -218,7 +218,7 @@ in
                 machine.succeed("test \"$(cat /var/lib/carry-test.conf)\" = carried")
                 machine.succeed("test \"$(cat /var/lib/carry-taken/theirs)\" = theirs")
                 machine.fail("test -e /var/lib/carry-taken/ours")
-                machine.fail("test -e /persist/.carry-over")
+                machine.fail("test -e /persist/var/lib/.carry-over")
                 rollback = machine.succeed("journalctl -b -u rollback -o cat")
                 assert "/var/lib/carry-test is newly kept" in rollback, f"the reset didn't say so:\n{rollback}"
 

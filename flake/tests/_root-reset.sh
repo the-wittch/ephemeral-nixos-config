@@ -12,7 +12,8 @@ mkdir -p "$top" "$state/bin"
 ln -sfn "$DISK" /dev/mapper/cryptroot
 
 # Each command the reset runs is counted. The FAULT_AT-th fails, or takes the whole script down
-# with it as a power cut would. A copy gets part of the way first.
+# with it. What was written until then stays, so this shows nothing about writes a power cut loses.
+# A copy gets part of the way first.
 for cmd in btrfs cat cp mkdir mv rm sync touch; do
   cat >"$state/bin/$cmd" <<END
 #!$BASH
@@ -82,6 +83,13 @@ disk() {
   close
 } >/dev/null
 
+# received SUBVOLUME: give it the received UUID that btrfs receive does, as its owner can
+# (BTRFS_IOC_SET_RECEIVED_SUBVOL, any 16 bytes)
+received() {
+  python3 -c 'import fcntl, os, sys
+fcntl.ioctl(os.open(sys.argv[1], os.O_RDONLY), 0xC0C89425, bytearray(b"r" * 16 + bytes(184)))' "$1"
+}
+
 check() { # what it should be, then the test
   local what=$1
   shift
@@ -114,7 +122,7 @@ after_clean() {
   check "the marker has this boot's id" [ "$(cat "$top/root/.root-reset" 2>&1)" = "$boot_id" ]
   check "root is writable" touch "$top/root/used"
   check "no root-new is left" no test -e "$top/root-new"
-  check "nothing is left of a copy" [ -z "$(find "$top/persist" -mindepth 1 -maxdepth 1 ! -name var)" ]
+  check "nothing is left of a copy" [ -z "$(find "$top/persist" -name .carry-over)" ]
   if [[ $1 == 1 ]]; then
     if [[ $had_last == 1 ]]; then check "root-prev has the last boot's files" test -e "$top/root-prev/last"; fi
     if [[ -e $top/root-prev ]]; then check "the cleanup is told of root-prev" test -e /run/ephemeral/previous-root; fi
@@ -203,6 +211,85 @@ for keep in 1 0; do
     open
     check "there's a root to boot" test -e "$top/root"
     if [[ $start != new ]]; then check "it's the last boot's" test -e "$top/root/last"; fi
+    close
+  done
+
+  # Subvolumes made by hand under /persist: the kept path itself, the folder it's in, or both. The
+  # path has to stay what it was, whether or not a step fails.
+  for made in "$carry" "${carry%/*}" "${carry%/*} $carry"; do
+    for kind in fail cut; do
+      at=1
+      while :; do
+        disk "root"
+        open
+        rm -rf "$top/persist/var"
+        for path in $made; do
+          mkdir -p "$top/persist/${path%/*}"
+          "$btrfs" -q subvolume create "$top/persist/$path"
+        done
+        mkdir -p "$top/persist/$carry"
+        inode=$(stat -c %i "$top/persist/$carry")
+        close
+        runs=$((runs + 1))
+        FAULT_KIND=$kind FAULT_AT=$at
+        run "$script"
+        hit=$(cat "$state/hit" 2>/dev/null)
+        case="keep=$keep, subvolumes [$made], $kind at $at ($hit)"
+        FAULT_AT=0
+        open
+        check "there's a root to boot" test -e "$top/root"
+        check "a newly kept path is whole" whole
+        note_last
+        close
+        [[ -z $hit ]] || run "$script"
+        open
+        after_clean "$keep"
+        check "a newly kept path is complete" complete
+        if [[ $inode == 256 ]]; then
+          check "it's still a subvolume" [ "$(stat -c %i "$top/persist/$carry")" = 256 ]
+        fi
+        close
+        [[ -n $hit ]] || break
+        at=$((at + 1))
+      done
+    done
+  done
+
+  # Read-only subvolumes with others inside them, in the last boot's root and the one before, with
+  # names made to look like another line of btrfs's list, and links that lead out of the root
+  case="keep=$keep, read-only subvolumes"
+  disk "root prev"
+  open
+  for left in root root-prev; do
+    "$btrfs" -q subvolume create "$top/$left/nested/a b"
+    "$btrfs" -q subvolume create "$top/$left/nested/a b/deeper"
+    "$btrfs" property set -ts "$top/$left/nested/a b" ro true
+    "$btrfs" property set -ts "$top/$left/nested" ro true
+    for name in $'line\nID 256 gen 1 top level 5 path root-prev' 'space ' received; do
+      mkdir -p "$top/$left/$name"
+      "$btrfs" -q subvolume create "$top/$left/$name/outer"
+      "$btrfs" -q subvolume create "$top/$left/$name/outer/inner"
+      "$btrfs" -q subvolume create "$top/$left/$name/outer/inner "
+      "$btrfs" property set -ts "$top/$left/$name/outer" ro true
+    done
+    # what btrfs receive leaves, which needs -f
+    "$btrfs" -q subvolume create "$top/$left/sent"
+    "$btrfs" -q subvolume create "$top/$left/sent/inner"
+    received "$top/$left/sent"
+    "$btrfs" property set -ts "$top/$left/sent" ro true
+    ln -s ../root-blank "$top/$left/link"
+    ln -s ../../root-blank "$top/$left/space /link"
+    mkdir "$top/$left/"$'x\nID 999 gen 1 top level 5 path root-prev'
+    "$btrfs" -q subvolume create "$top/$left/"$'x\nID 999 gen 1 top level 5 path root-prev/link'
+  done
+  had_last=1
+  close
+  for _ in 1 2; do
+    run "$script"
+    open
+    after_clean "$keep"
+    check "root-blank is still read-only" [ "$("$btrfs" property get -ts "$top/root-blank" ro)" = ro=true ]
+    touch "$top/root/last"
     close
   done
 

@@ -38,6 +38,7 @@ in
         nodes.machine = {
           virtualisation.emptyDiskImages = [ 256 ];
           boot.supportedFilesystems.btrfs = true;
+          environment.systemPackages = [ pkgs.python3Minimal ];
         };
         testScript = ''
           machine.wait_for_unit("multi-user.target")

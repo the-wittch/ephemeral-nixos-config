@@ -19,6 +19,29 @@
         ++ map (f: "carry_over f ${lib.escapeShellArg f.file}") (
           lib.filter (f: outsideHome f.file) kept.files
         );
+      # -R also deletes the subvolumes nested inside, at any depth, but a read-only one with another
+      # inside stops it. Anyone can make one in /var/tmp, and it would stop every reset. Their names
+      # are anyone's too, so this walks the folders, which doesn't follow links, and doesn't read
+      # btrfs's list, where a name can pass for another line.
+      deleteRoot = ''
+        delete_root() {
+          local paths path i
+          btrfs subvolume delete -R "$1" && return
+          shopt -s globstar dotglob nullglob
+          paths=("$1"/**/)
+          shopt -u globstar dotglob nullglob
+          # 500 at a time, as one stat for each folder takes minutes on a big /
+          for ((i = 0; i < ''${#paths[@]}; i += 500)); do
+            while IFS= read -r -d "" path; do
+              # a subvolume's top folder is always inode 256
+              if [[ $path == 256/* && ! -L ''${path:4:-1} ]]; then
+                btrfs property set -f -ts "''${path#*/}" ro false
+              fi
+            done < <(stat --printf '%i/%n\0' "''${paths[@]:i:500}")
+          done
+          btrfs subvolume delete -R "$1"
+        }
+      '';
     in
     {
       options.ephemeral.keepPreviousRoot = lib.mkOption {
@@ -45,71 +68,99 @@
             mount -o subvolid=5 /dev/mapper/cryptroot /btrfs_tmp
             trap 'umount /btrfs_tmp' EXIT
 
+            # A reset by an older release, cut off half-way, could leave no root and the last one at
+            # root-prev. Put it back first, so there's a root to boot whatever fails below.
+            if [[ ! -e /btrfs_tmp/root ]]; then
+              for left in root-prev root-new; do
+                if [[ -e /btrfs_tmp/$left ]]; then
+                  mv -T "/btrfs_tmp/$left" /btrfs_tmp/root
+                  break
+                fi
+              done
+            fi
+
             if [[ ! -e /btrfs_tmp/root-blank ]]; then
               echo "ERROR: root-blank subvolume missing" >&2
               exit 1
             fi
 
-            # The new root is ready before the old one goes, so a failure at any step still leaves a
-            # root to boot; root-reset-check then reports that it wasn't reset. -R also deletes the
-            # subvolumes nested inside, at any depth.
-            if [[ -e /btrfs_tmp/root-new ]]; then
-              btrfs subvolume delete -R /btrfs_tmp/root-new
-            fi
+            ${deleteRoot}
+            # The old root isn't touched until the new one is ready, and they trade places in one
+            # step, so a failure or a power cut anywhere leaves a root to boot; root-reset-check then
+            # reports it if it wasn't reset. The boot before last's root goes at every boot, whether
+            # it's kept or not. It goes first, so a full disk can't keep it: btrfs frees its space in
+            # the background, by the next boot if not in time for this one.
+            for left in root-prev root-new; do
+              if [[ -e /btrfs_tmp/$left ]]; then
+                delete_root "/btrfs_tmp/$left"
+              fi
+            done
             btrfs subvolume snapshot /btrfs_tmp/root-blank /btrfs_tmp/root-new
             cat /proc/sys/kernel/random/boot_id > /btrfs_tmp/root-new/.root-reset
 
             # A path kept since the last boot is still empty on /persist, as the rebuild left it, and
             # what was written there until the reboot is in the old root. Copy it across before the
             # old root goes, so keeping a path keeps what's in it. Only into an empty or missing
-            # place, so nothing on /persist is ever overwritten. A failed copy is reported and the
-            # boot goes on, as it would have without it.
+            # place, so nothing on /persist is ever overwritten. It gets its name once all of it is on
+            # the disk, so a copy that was cut off starts again. After a failed one the old root
+            # stays, with what's in it, and the boot goes on without a reset. The copy is made beside
+            # its place, as a rename can't leave a subvolume, and an empty subvolume, made by hand to
+            # leave a folder out of the snapshots, stays one: the copy is one too and trades places.
             carry_over() {
-              local old=/btrfs_tmp/root$2 new=/btrfs_tmp/persist$2 from to
+              local old=/btrfs_tmp/root$2 new=/btrfs_tmp/persist$2 staging trade=
+              staging=$(dirname "$new")/.carry-over
+              if [[ -e $staging || -L $staging ]]; then
+                rm -rf "$staging"
+              fi
               if [[ $1 == d ]]; then
                 [[ -d $old && ! -L $old && -n $(ls -A "$old") ]] || return 0
                 if [[ -e $new || -L $new ]]; then
                   [[ -d $new && ! -L $new && -z $(ls -A "$new") ]] || return 0
-                  from=$old/. to=$new/
-                else
-                  from=$old to=$new
                 fi
               else
                 [[ -f $old && ! -L $old && -s $old ]] || return 0
                 if [[ -e $new || -L $new ]]; then
                   [[ -f $new && ! -L $new && ! -s $new ]] || return 0
                 fi
-                from=$old to=$new
               fi
-              if mkdir -p "$(dirname "$new")" && cp -a --reflink=auto "$from" "$to"; then
+              if [[ -d $new && $(stat -c %i "$new") == 256 ]]; then
+                trade=1
+              fi
+              if mkdir -p "$(dirname "$new")" && mkdir -m 0700 "$staging" &&
+                { [[ -z $trade ]] || btrfs subvolume snapshot "$new" "$staging/copy"; } &&
+                cp -a --reflink=auto -T "$old" "$staging/copy" && sync -f "$staging" &&
+                mv -T ''${trade:+--exchange} --no-copy "$staging/copy" "$new"; then
+                rm -rf "$staging"
                 echo "$2 is newly kept; what was in it is now on /persist"
               else
-                echo "$2 is newly kept, but what was in it couldn't be copied to /persist" >&2
+                echo "$2 is newly kept, but what was in it couldn't be copied to /persist, so / isn't reset at this boot" >&2
+                rm -rf "$staging"
+                return 1
               fi
             }
             if [[ -e /btrfs_tmp/root && -d /btrfs_tmp/persist ]]; then
-              :
-              ${lib.concatMapStrings (c: "${c} || true\n") carryOver}
+              copied=1
+              ${lib.concatMapStrings (c: "${c} || copied=\n") carryOver}
+              [[ -n $copied ]] || exit 1
             fi
 
-            # the boot before last's root goes at every boot, whether it's kept or not
-            if [[ -e /btrfs_tmp/root-prev ]]; then
-              btrfs subvolume delete -R /btrfs_tmp/root-prev
-            fi
             if [[ -e /btrfs_tmp/root ]]; then
+              # the new root takes the name the old one gets, so the trade is the last step
+              mv -T /btrfs_tmp/root-new /btrfs_tmp/root-prev
+              mv -T --exchange /btrfs_tmp/root-prev /btrfs_tmp/root
               ${
                 if keepPrevious then
                   ''
-                    mv /btrfs_tmp/root /btrfs_tmp/root-prev
                     # /run goes with the boot into the system, where the cleanup looks for it
                     mkdir -p /run/ephemeral
                     touch /run/ephemeral/previous-root
                   ''
                 else
-                  "btrfs subvolume delete -R /btrfs_tmp/root"
+                  "delete_root /btrfs_tmp/root-prev"
               }
+            else
+              mv -T /btrfs_tmp/root-new /btrfs_tmp/root
             fi
-            mv /btrfs_tmp/root-new /btrfs_tmp/root
           '';
         };
 
@@ -133,12 +184,13 @@
             NoNewPrivileges = true;
           };
           script = ''
+            ${deleteRoot}
             read -r up _ </proc/uptime
             ((''${up%.*} >= MAX_AGE)) || exit 0
             top=$(mktemp -d)
             mount -o subvolid=5 /dev/mapper/cryptroot "$top"
             if [[ -e $top/root-prev ]]; then
-              btrfs subvolume delete -R "$top/root-prev"
+              delete_root "$top/root-prev"
             fi
             umount "$top"
             rm /run/ephemeral/previous-root

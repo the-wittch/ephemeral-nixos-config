@@ -68,9 +68,9 @@ Where things go:
 ## The ephemeral root
 
 1. **`/` is reset to the empty, read-only `root-blank` at every boot**, in the initrd, before `/` is mounted.
-2. **A failed reset doesn't stop the boot, but it's never silent.** `root-reset-check` fails, and `ephemeral-doctor` says so and how to fix it.
+2. **A failed reset doesn't stop the boot, but it's never silent.** `root-reset-check` fails, and `ephemeral-doctor` says so and how to fix it. The new root is finished before the old one is touched, and they trade names in one step, so there's a root to boot wherever the reset stops.
 3. **Everything that has to survive a reboot is listed in `preservation.preserveAt."/persist"`**, by the feature that needs it, with its owner and mode when they aren't root and 0755, since preservation sets them at every boot. The boot test reads that list and checks each entry survives.
-4. **A newly kept path keeps what was in it.** Before deleting the old root, the reset copies each kept path that's still empty on `/persist` from it, and never into a place that has something in it. A failed copy is reported and doesn't stop the reset. The disk test, which boots the real rollback, checks the copy, its owner and mode, and that a place with something in it is left alone.
+4. **A newly kept path keeps what was in it.** Before deleting the old root, the reset copies each kept path that's still empty on `/persist` from it, and never into a place that has something in it. A copy gets its name on `/persist` once it's complete, so one that was cut off starts again. A failed one stops the reset, not the boot: the old root is the only place with those files, so it isn't deleted until they're copied. The disk test, which boots the real rollback, checks the copy, its owner and mode, and that a place with something in it is left alone.
 5. **`/persist` is never reset or reformatted**, except by a reinstall the user has confirmed.
 
 ## Disk and encryption
