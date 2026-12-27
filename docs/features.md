@@ -79,7 +79,7 @@ ephemeral shares
 ephemeral update
 ```
 
-Asks for the server, share, user and password. The password goes to `/persist/etc/smb/<label>.creds` (root only) and the mount to the gitignored `smb-shares.json`, which is the only list of them. Shares are only mounted on the full system. Mounts use SMB 3.1.1 with encryption (`seal`), and don't block booting if the server is away.
+Asks for a label, the server, share, mount point, user and password, all on one form, and shows what it adds or replaces before it saves. It removes a share too. The password goes to `/persist/etc/smb/<label>.creds` (root only) and the mount to the gitignored `smb-shares.json`, which is the only list of them. Shares are only mounted on the full system. Mounts use SMB 3.1.1 with encryption (`seal`), and don't block booting if the server is away.
 
 ## NVIDIA
 

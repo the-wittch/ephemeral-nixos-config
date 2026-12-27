@@ -324,6 +324,10 @@ func TestEveryScreenFitsItsWindow(t *testing.T) {
 			m, _ = press(m, "down")
 			fits(f, f)
 			if m.fields[m.cursor].typed() {
+				m, _ = press(m, "typed")
+				if want := map[bool]string{true: "typed", false: "*****"}[f != "Password"]; !strings.Contains(text(m), want) {
+					t.Errorf("%v: what's typed in %s isn't there:\n%s", size, f, text(m))
+				}
 				m, _ = press(m, long)
 				fits(f+", filled in", f)
 			}
@@ -331,6 +335,12 @@ func TestEveryScreenFitsItsWindow(t *testing.T) {
 		c.says = `{"errors": {"place": "` + long + `"}}`
 		m = review(t, m)
 		fits("a reason", "Place")
+		c.says = `{"errors": {}, "changes": [{"name": "Name", "from": "short", "to": "a line of its own, end"}]}`
+		m = review(t, m)
+		if size[1] > 6 { // the smallest one has to be scrolled
+			fits("a change that doesn't fit next to its name", "end")
+		}
+		m, _ = press(m, "esc")
 		c.says = `{"errors": {}, "changes": [{"name": "Name", "from": "` + long + `", "to": "` + long + `"}], "notes": ["` + long + `"]}`
 		m = review(t, m)
 		fits("the review", "Save and go")

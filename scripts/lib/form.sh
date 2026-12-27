@@ -77,5 +77,5 @@ form_result() {
 # shellcheck disable=SC2329 # not every command calls it
 form_accept() {
   local k
-  for k in "${!form_errors[@]}"; do die "${form_errors[$k]}, so nothing was changed"; done
+  for k in "${!form_errors[@]}"; do die "${form_errors[$k]%.}, so nothing was changed"; done
 }

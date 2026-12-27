@@ -9,6 +9,7 @@ Breaking changes are listed first in each release, with what to do about them. R
 - `ephemeral setup` is one form instead of a row of questions. You can go back to any answer, one that's refused stays there with the reason next to it, and everything that changes is shown before it's saved. Leaving it at any point changes nothing.
 - `ephemeral setup` asks for the resolver id when you pick Control D, so `ephemeral dns` isn't needed after it.
 - `ephemeral apps` shows the categories and their apps next to each other, with how many are waiting to be added and removed. Searching can untick an app too, and stays open while you tick several.
+- `ephemeral shares` is one form too, so a mistake in one field no longer loses the others. It shows which share a label replaces before it saves.
 ## 6.11.1
 
 ### Changed

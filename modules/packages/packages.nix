@@ -181,7 +181,7 @@ in
           description = "add or remove SMB shares";
           words = [ "shares" ];
           deps = [
-            gum
+            ephemeral
             coreutils
             jq
             util-linux

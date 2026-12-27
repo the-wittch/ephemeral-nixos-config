@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2154 # the colour_ names come from the prelude
+# shellcheck disable=SC2154,SC2034,SC2004 # the form_ names come from the prelude
 
 set -euo pipefail
-
-if ! command -v gum >/dev/null; then
-  echo "Need gum on PATH (rebuild so ephemeral shares is installed)." >&2
-  exit 1
-fi
 
 usage() {
   cat <<'USAGE'
@@ -21,17 +16,17 @@ case ${1:-} in
     usage
     exit 0
     ;;
-  "") ;;
+  "" | --form | --check) (($# <= 1)) || usage_error ;;
   *) usage_error ;;
 esac
 
-require_tty
+[[ -n ${1:-} ]] || require_tty
 flake=$(require_flake)
 SHARES_JSON="$flake/smb-shares.json"
 CREDS_DIR=/persist/etc/smb
 # up to 6.10.5 the shares were kept here too, and smb-shares.json was written from it
 OLD_LIST="$CREDS_DIR/shares.list"
-own_flake "$flake"
+[[ -n ${1:-} ]] || own_flake "$flake"
 
 shares() {
   if [[ -f $SHARES_JSON ]]; then cat "$SHARES_JSON"; else echo '[]'; fi
@@ -68,132 +63,148 @@ take_old_list() {
   sudo mv -f "$OLD_LIST" "$OLD_LIST.old"
 }
 
-# "<label>  //<server>/<share> → <mount point>", one per share, in the file's order
+# the shares as "<label>", "//<server>/<share> → <mount point>" and the entry itself, a line each
 rows() {
-  shares | jq -r '.[] | (.credentials | split("/") | last | rtrimstr(".creds")) as $l
-    | "\($l + " " * ([0, 12 - ($l | length)] | max)) //\(.server)/\(.share) → \(.mountPoint)"'
+  shares | jq -r '.[] | (.credentials | split("/") | last | rtrimstr(".creds")),
+    "//\(.server)/\(.share) → \(.mountPoint)", tojson'
 }
 
-list_shares() {
-  local rows
-  rows=$(rows)
-  if [[ -z $rows ]]; then
-    gum style --foreground "$colour_muted" "No SMB shares configured yet."
-    return
+questions() {
+  local label where entry add='{"when": {"what": ["add"]}}'
+  local -a list=() notes=() actions=(add "Add / update share" "")
+  while IFS= read -r label && IFS= read -r where && IFS= read -r entry; do
+    list+=("$entry" "$(printf '%-12s %s' "$label" "$where")" "")
+    notes+=("$(printf '%-12s %s' "$label" "$where")")
+  done < <(rows)
+  if ((${#list[@]})); then
+    actions+=(remove "Remove share" "")
+  else
+    notes=("No SMB shares configured yet.")
   fi
-  gum style --border rounded --padding "0 1" --border-foreground "$colour_line" <<<"$rows"
+
+  form_field what choice "What do you want to do?" add "{\"options\": $(form_options "${actions[@]}")}"
+  form_field label text "Share label (creds filename)" "" \
+    "$(jq -c '. + {placeholder: "such as files", help: "the label of a share that is there replaces that one"}' <<<"$add")"
+  form_field server text "Server hostname or IP" "" "$(jq -c '. + {placeholder: "such as nas.local"}' <<<"$add")"
+  form_field share text "Share name" "" "$(jq -c '. + {placeholder: "such as files"}' <<<"$add")"
+  form_field mount text "Mount point" "" \
+    "$(jq -c '. + {placeholder: "such as /mnt/files", follow: {id: "share", prefix: "/mnt/"}}' <<<"$add")"
+  form_field user text "Username" "" "$(jq -c '. + {placeholder: "such as shareuser"}' <<<"$add")"
+  form_field password password "Password" "" "$add"
+  if ((${#list[@]})); then
+    form_field which choice "Remove which share?" "${list[0]}" \
+      "{\"options\": $(form_options "${list[@]}"), \"when\": {\"what\": [\"remove\"]}}"
+  fi
+  form_print "SMB shares" "$(form_options save "Save" "then rebuild with: ephemeral update")" "${notes[@]}"
+}
+
+# what the answers do, or what's wrong with them. Nothing in here may print the password or give
+# it to another program.
+weigh() {
+  local k label where entry was=none used=0
+  case ${given[what]:-} in
+    add)
+      for k in label server share mount user password; do
+        [[ -n ${given[$k]:-} ]] || form_errors[$k]="This can't be empty."
+      done
+      if [[ -n ${given[label]:-} && ! ${given[label]} =~ ^[A-Za-z0-9_-]+$ ]]; then
+        form_errors[label]="Label must be alphanumeric / _ / -"
+      fi
+      if [[ -n ${given[server]:-} && ! ${given[server]} =~ ^[A-Za-z0-9._:-]+$ ]]; then
+        form_errors[server]="Server must be a hostname or IP."
+      fi
+      if [[ -n ${given[share]:-} && ! ${given[share]} =~ ^[A-Za-z0-9._\$\ -]+$ ]]; then
+        form_errors[share]="Share name: letters, digits, space, . _ - \$ only."
+      fi
+      if [[ -n ${given[mount]:-} ]] &&
+        { [[ ! ${given[mount]} =~ ^/[A-Za-z0-9._/-]+$ || ${given[mount]} == *..* ]] ||
+          [[ ${given[mount]} != /mnt/?* && ${given[mount]} != /media/?* && ${given[mount]} != "$HOME"/?* ]]; }; then
+        form_errors[mount]="Mount point must be under /mnt, /media, or $HOME."
+      fi
+      for k in user password; do
+        [[ ${given[$k]:-} != *$'\n'* ]] || form_errors[$k]="Username and password must be one line."
+      done
+      ((${#form_errors[@]} == 0)) || return 0
+      while IFS= read -r label && IFS= read -r where && IFS= read -r entry; do
+        [[ $(jq -r .credentials <<<"$entry") == "$CREDS_DIR/${given[label]}.creds" ]] || continue
+        used=$((used + 1))
+        was=$where
+      done < <(rows)
+      if ((used > 1)); then
+        form_errors[label]="$used shares use the login '${given[label]}', so pick another label."
+        return 0
+      fi
+      form_change "${given[label]}" "${was/ → / on }" "//${given[server]}/${given[share]} on ${given[mount]}, as ${given[user]}"
+      ;;
+    remove)
+      while IFS= read -r label && IFS= read -r where && IFS= read -r entry; do
+        [[ $entry == "${given[which]:-}" ]] || continue
+        form_change "$label" "${where/ → / on }" removed
+        return 0
+      done < <(rows)
+      form_errors[which]="That share isn't in $SHARES_JSON."
+      ;;
+    *) form_errors[what]="It's add or remove." ;;
+  esac
 }
 
 add_share() {
-  local name server share mount user pass creds used
-
-  name=$(gum input --header "Share label (creds filename)" --placeholder "files") || return 0
-  [[ -z $name ]] && return 0
-  if [[ ! $name =~ ^[A-Za-z0-9_-]+$ ]]; then
-    gum style --foreground "$colour_critical" "Label must be alphanumeric / _ / -"
-    return 1
-  fi
-
-  server=$(gum input --header "Server hostname or IP" --placeholder "nas.local") || return 0
-  share=$(gum input --header "Share name" --placeholder "files") || return 0
-  mount=$(gum input --header "Mount point" --placeholder "/mnt/files" --value "/mnt/${share}") || return 0
-  user=$(gum input --header "Username" --placeholder "shareuser") || return 0
-  pass=$(gum input --header "Password" --placeholder "••••••••" --password) || return 0
-
-  if [[ -z $server || -z $share || -z $mount || -z $user || -z $pass ]]; then
-    gum style --foreground "$colour_critical" "All fields are required."
-    return 1
-  fi
-  if [[ ! $server =~ ^[A-Za-z0-9._:-]+$ ]]; then
-    gum style --foreground "$colour_critical" "Server must be a hostname or IP."
-    return 1
-  fi
-  if [[ ! $share =~ ^[A-Za-z0-9._\$\ -]+$ ]]; then
-    gum style --foreground "$colour_critical" "Share name: letters, digits, space, . _ - \$ only."
-    return 1
-  fi
-  if [[ ! $mount =~ ^/[A-Za-z0-9._/-]+$ || $mount == *..* ]] ||
-    [[ $mount != /mnt/?* && $mount != /media/?* && $mount != "$HOME"/?* ]]; then
-    gum style --foreground "$colour_critical" "Mount point must be under /mnt, /media, or $HOME."
-    return 1
-  fi
-  if [[ $user == *$'\n'* || $pass == *$'\n'* ]]; then
-    gum style --foreground "$colour_critical" "Username and password must be one line."
-    return 1
-  fi
-
-  creds="$CREDS_DIR/${name}.creds"
-  used=$(shares | jq --arg c "$creds" 'map(select(.credentials == $c)) | length')
-  if ((used > 1)); then
-    gum style --foreground "$colour_critical" "$used shares use the login '$name', so pick another label."
-    return 1
-  elif ((used)); then
-    gum confirm "Label '$name' exists. Replace it?" || return 0
-  fi
-
+  local creds="$CREDS_DIR/${given[label]}.creds"
   # the login goes in place last: when the list can't be saved, a share that's replaced keeps its own
-  if ! printf 'username=%s\npassword=%s\n' "$user" "$pass" |
+  if ! printf 'username=%s\npassword=%s\n' "${given[user]}" "${given[password]}" |
     sudo install -D -m 600 -o root -g root /dev/stdin "$creds.new"; then
     sudo rm -f "$creds.new"
     die "could not write $creds, so nothing was changed"
   fi
   # shellcheck disable=SC2016 # jq's variables
-  if ! (save --arg server "$server" --arg share "$share" --arg mountPoint "$mount" --arg credentials "$creds" \
+  if ! (save --arg server "${given[server]}" --arg share "${given[share]}" --arg mountPoint "${given[mount]}" --arg credentials "$creds" \
     'map(select(.credentials != $credentials)) + [{$server, $share, $mountPoint, $credentials}]'); then
     sudo rm -f "$creds.new"
     exit 1
   fi
   sudo mv -f "$creds.new" "$creds" ||
     die "$SHARES_JSON has the share, but its login is still in $creds.new; move it to $creds"
-  gum style --foreground "$colour_success" "Wrote $creds and $SHARES_JSON"
+  echo "Wrote $creds and $SHARES_JSON"
 }
 
 remove_share() {
-  local choice entry='' n
-  local -a all
-  mapfile -t all < <(rows)
-  if ((${#all[@]} == 0)); then
-    gum style --foreground "$colour_muted" "Nothing to remove."
-    return 0
-  fi
-  choice=$(printf '%s\n' "${all[@]}" | gum choose --header "Remove which share?") || return 0
-  for n in "${!all[@]}"; do
-    [[ ${all[n]} != "$choice" ]] || entry=$(shares | jq -c ".[$n]")
-  done
-  [[ -n $entry ]] || return 0
-  gum confirm "Remove '${choice%% *}'?" || return 0
+  local entry=${given[which]}
   # shellcheck disable=SC2016 # jq's variables
   save --argjson e "$entry" 'map(. == $e) as $same | del(.[$same | index(true) // empty])'
   # two shares can have the same login
   # shellcheck disable=SC2016
   shares | jq -e --argjson e "$entry" 'any(.credentials == $e.credentials)' >/dev/null ||
     sudo rm -f "$(jq -r .credentials <<<"$entry")"
-  gum style --foreground "$colour_success" "Removed ${choice%% *}"
+  echo "Removed ${form_changes[0]}"
 }
 
 if [[ -e $SHARES_JSON || -L $SHARES_JSON ]] && ! one_json "$SHARES_JSON" 'type == "array" and all(type == "object" and
     ([.server, .share, .mountPoint, .credentials] | all(type == "string")))'; then
   die "$SHARES_JSON isn't a list of shares, so nothing was changed. Fix it, or delete it to start again"
 fi
+
+case ${1:-} in
+  --form)
+    questions
+    exit 0
+    ;;
+  --check)
+    read_answers "$(cat)"
+    weigh
+    form_result
+    exit 0
+    ;;
+esac
 take_old_list
 
-gum style --bold --foreground "$colour_accent" "SMB share setup"
-echo
-list_shares
-echo
-
-action=$(gum choose --header "What do you want to do?" \
-  "Add / update share" \
-  "Remove share" \
-  "Quit") || exit 0
-
-case $action in
-  "Add / update share") add_share ;;
-  "Remove share") remove_share ;;
-  *) exit 0 ;;
-esac
+answers=$(ask_screen form)
+[[ -n $answers ]] || exit 0
+read_answers "$answers"
+weigh
+form_accept
+if [[ ${given[what]} == add ]]; then add_share; else remove_share; fi
 
 echo
-gum style --bold "Next:"
-gum style "  ephemeral update"
-gum style "  findmnt /mnt/<share>"
+echo "Next:"
+echo "  ephemeral update"
+echo "  findmnt /mnt/<share>"

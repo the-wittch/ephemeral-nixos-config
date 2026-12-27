@@ -437,7 +437,7 @@ func (m model) keyReviewing(name string) (tea.Model, tea.Cmd) {
 	return m, tea.Quit
 }
 
-// labels is how wide the column of labels is
+// labels is how wide the column of labels is; a narrow window has to have room for the answer too
 func (m model) labels() int {
 	w := 0
 	for _, f := range m.fields {
@@ -445,7 +445,7 @@ func (m model) labels() int {
 			w = max(w, ansi.StringWidth(f.Label))
 		}
 	}
-	return min(w, 34)
+	return min(w, 36, max(m.width-26, 10))
 }
 
 func (m model) row(i, labels int) []string {
@@ -457,7 +457,7 @@ func (m model) row(i, labels int) []string {
 	case "note":
 		return m.wrapped(f.Label, 4, style.MutedS.Render)
 	}
-	label := screen.Pad(f.Label, labels)
+	label := screen.Pad(style.Fit(f.Label, labels), labels)
 	if at {
 		label = style.Bold.Render(label)
 	}
@@ -556,7 +556,12 @@ func (m model) changes() []string {
 		if from > 0 {
 			line += screen.Pad(c.From, min(from, 30)) + " " + style.FaintS.Render(style.G.Arrow) + " "
 		}
-		out = append(out, line+style.Bold.Render(c.To))
+		if ansi.StringWidth(line+c.To) < m.width {
+			out = append(out, line+style.Bold.Render(c.To))
+			continue
+		}
+		out = append(out, line)
+		out = append(out, m.wrapped(c.To, name+4, style.Bold.Render)...)
 	}
 	if len(m.result.Changes) == 0 {
 		out = append(out, "  Nothing changes.")

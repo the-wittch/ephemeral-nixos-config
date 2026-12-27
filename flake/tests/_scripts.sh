@@ -978,10 +978,11 @@ fake_form=$(
 [[ $1 == --screen && $2 == form ]] || exit 1
 shift 2
 form=$("$@" --form </dev/null) || exit 1
+[[ ${ACTION:-} != quit ]] || exit 0
 jq -r '(.notes[], (.fields[] | select(.type == "note") | .label))' <<<"$form"
-filled=$(jq -c --arg answers "${ANSWERS:-}" '
+filled=$(jq -c '
   def meets($v): to_entries | map(.key as $k | .value | index($v[$k]) != null);
-  ($answers | split("\n") | map(select(. != "") | index("=") as $i | {k: .[:$i], v: .[$i + 1:]})) as $a
+  (env.ANSWERS // "" | split("\n") | map(select(. != "") | index("=") as $i | {k: .[:$i], v: .[$i + 1:]})) as $a
   | reduce .fields[] as $f ({v: {}, rows: []};
       .v as $v
       | if $f.id == "" or ($f.when // {} | meets($v) | all | not) or ($f.unless // {} | meets($v) | any) then .
@@ -2004,23 +2005,16 @@ if ((cut)) && [[ ! -e $fh/.thunderbird ]] && from_flatpak && [[ -d $fh/.thunderb
   pass "from Flatpak: a copy that was cut off is made again, Thunderbird's profile included"
 else fail "from Flatpak: a copy cut off ($cut): $(head -c 300 "$work/out")"; fi
 
-# shares: smb-shares.json is the only list, and what's only in the old shares.list goes into it. This
-# gum takes its answers from a file, a line each; for a menu, the first row that starts with it
-fake gum 'next() { head -n 1 "$ANSWERS"; sed -i 1d "$ANSWERS"; }
-case $1 in
-  choose) a=$(next); if [[ -t 0 ]]; then printf "%s\n" "$a"; else grep -m1 "^$a" || exit 1; fi ;;
-  input) next ;;
-  style) [[ -t 0 ]] || cat; printf "%s\n" "${*: -1}" ;;
-esac'
+# shares: smb-shares.json is the only list, and what's only in the old shares.list goes into it
+fake ephemeral "$fake_form"
 smb=$(tool smb-setup)
 smbdir=$ROOT/persist/etc/smb
 sj=$work/flake/smb-shares.json
 one() { # <label> <share>: an entry as smb-shares.json has it
   jq -nc --arg l "$1" --arg s "$2" '{server: "nas", share: $s, mountPoint: "/mnt/\($s)", credentials: "/persist/etc/smb/\($l).creds"}'
 }
-shares_run() { # <answers>...
-  printf '%s\n' "$@" >"$work/answers"
-  ANSWERS=$work/answers on_tty '' bash "$smb"
+shares_run() { # <"start of a question=answer">...
+  ANSWERS=$(printf '%s\n' "$@") RESULT=$work/result on_tty '' bash "$smb"
 }
 shares_at() { # <old list, or nothing> <entries>...
   flake_at v6.0.0
@@ -2030,25 +2024,27 @@ shares_at() { # <old list, or nothing> <entries>...
   (($# == 0)) || printf '%s\n' "$@" | jq -s . >"$sj"
 }
 has() { [[ $(jq -c 'map(.share) | sort' "$sj") == "$1" ]]; }
-new=(files2 nas new /mnt/new bob secret)
+adding="What do you want=^Add"
+removing="What do you want=^Remove"
+new=("Share label=files2" Server=nas "Share name=new" "Mount point=/mnt/new" Username=bob Password=secret)
 shares_at '' "$(one a one)" "$(one b two)"
-shares_run "Add / update share" "${new[@]}" || true
+shares_run "$adding" "${new[@]}" || true
 if has '["new","one","two"]' && [[ $(jq -r '.[2].credentials' "$sj") == /persist/etc/smb/files2.creds ]] &&
   grep -qx 'password=secret' "$smbdir/files2.creds"; then
   pass "shares: adding one keeps the ones that are only in smb-shares.json"
 else fail "shares only in the file: $(cat "$sj") $(tail -c 300 "$work/out")"; fi
 shares_at 'a|nas|one|/mnt/one\nb|nas|two|/mnt/two\n'
-shares_run "Add / update share" "${new[@]}" || true
+shares_run "$adding" "${new[@]}" || true
 if has '["new","one","two"]' && [[ $(jq -c '.[0]' "$sj") == "$(one a one)" && ! -e $smbdir/shares.list && -s $smbdir/shares.list.old ]]; then
   pass "shares: the ones only in the old shares.list go into smb-shares.json, and the list is put aside"
 else fail "shares only in the old list: $(cat "$sj") $(tail -c 300 "$work/out")"; fi
 shares_at 'a|nas|one|/mnt/one\nb|nas|two|/mnt/two\n' "$(one a one)" "$(one c three)"
-shares_run "Quit" || true
+ACTION=quit shares_run || true
 if has '["one","three","two"]'; then
   pass "shares: with some in each, all of them are kept, and the ones in both once"
 else fail "shares in both: $(cat "$sj") $(tail -c 300 "$work/out")"; fi
-shares_run "Remove share" b || true
-shares_run "Quit" || true
+shares_run "$removing" "Remove which=^b " || true
+ACTION=quit shares_run || true
 if has '["one","three"]'; then
   pass "shares: one that's removed doesn't come back from the old list"
 else fail "shares remove: $(cat "$sj") $(tail -c 300 "$work/out")"; fi
@@ -2056,7 +2052,7 @@ shares_at 'a|nas|one|/mnt/one\n' "$(one b two)"
 cp "$fakes/sudo" "$work/fake-sudo"
 fake sudo '[[ $1 != cat ]] || exit 1; exec "$FAKE_SUDO" "$@"'
 code=0
-FAKE_SUDO=$work/fake-sudo shares_run "Add / update share" "${new[@]}" || code=$?
+FAKE_SUDO=$work/fake-sudo shares_run "$adding" "${new[@]}" || code=$?
 mv "$work/fake-sudo" "$fakes/sudo"
 if ((code == 1)) && has '["two"]' && [[ -e $smbdir/shares.list ]] && grep -q "can't read" "$work/out"; then
   pass "shares: an old list that can't be read stops it, with both files as they were"
@@ -2064,7 +2060,7 @@ else fail "shares with an unreadable list exited $code: $(cat "$sj") $(tail -c 3
 shares_at ''
 printf '[{"server": "nas",}]\n' >"$sj"
 code=0
-shares_run "Add / update share" "${new[@]}" || code=$?
+shares_run "$adding" "${new[@]}" || code=$?
 if ((code == 1)) && [[ $(<"$sj") == '[{"server": "nas",}]' && ! -e $smbdir/files2.creds ]]; then
   pass "shares: a smb-shares.json it can't read is left as it is"
 else fail "shares with a broken file exited $code: $(cat "$sj")"; fi
@@ -2076,22 +2072,21 @@ same() { cmp -s "$sj" "$work/sj" && cmp -s "$smbdir/files2.creds" "$work/creds" 
 cp "$fakes/sudo" "$work/fake-sudo"
 fake sudo '[[ $1 != install ]] || { cat >/dev/null; exit 1; }; exec "$FAKE_SUDO" "$@"'
 code=0
-FAKE_SUDO=$work/fake-sudo shares_run "Add / update share" "${new[@]}" || code=$?
+FAKE_SUDO=$work/fake-sudo shares_run "$adding" "${new[@]}" || code=$?
 mv "$work/fake-sudo" "$fakes/sudo"
 if ((code == 1)) && same && grep -q "nothing was changed" "$work/out"; then
   pass "shares: when the password can't be saved, nothing is changed"
 else fail "shares with a failing password exited $code: $(cat "$sj") $(tail -c 300 "$work/out")"; fi
 fake mv '[[ ${*: -1} != */smb-shares.json ]] || exit 1; exec "$REAL_MV" "$@"'
 code=0
-REAL_MV=$(PATH=${PATH#*:} command -v mv) shares_run "Add / update share" "${new[@]}" || code=$?
+REAL_MV=$(PATH=${PATH#*:} command -v mv) shares_run "$adding" "${new[@]}" || code=$?
 rm "$fakes/mv"
 if ((code == 1)) && same && ! grep -q Wrote "$work/out"; then
   pass "shares: when the list can't be saved, the share it would replace keeps its password"
 else fail "shares with a failing list exited $code: $(ls "$smbdir") $(cat "$smbdir"/*) $(tail -c 300 "$work/out")"; fi
 chmod 555 "$work/flake"
 code=0
-printf '%s\n' "Add / update share" "${new[@]}" >"$work/answers"
-USER=$(id -un) ANSWERS=$work/answers on_tty 'n\n' bash "$smb" || code=$?
+USER=$(id -un) ANSWERS=$(printf '%s\n' "$adding" "${new[@]}") on_tty 'n\n' bash "$smb" || code=$?
 chmod 755 "$work/flake"
 if ((code == 1)) && same && grep -q "belongs to root" "$work/out"; then
   pass "shares: a config folder that's root's and stays root's changes nothing"
@@ -2099,15 +2094,54 @@ else fail "shares in root's folder exited $code: $(tail -c 300 "$work/out")"; fi
 # two shares on one login, as someone editing the file by hand would have them
 shares_at '' "$(one nas one)" "$(one nas two)"
 : >"$smbdir/nas.creds"
-shares_run "Remove share" "nas  *//nas/one" || true
+shares_run "$removing" "Remove which=^nas  *//nas/one" || true
 kept=$(jq -c 'map(.share)' "$sj")
 still=no
 [[ -e $smbdir/nas.creds ]] && still=yes
-shares_run "Remove share" nas || true
+shares_run "$removing" "Remove which=^nas" || true
 if [[ $kept == '["two"]' && $still == yes && $(jq -c . "$sj") == '[]' ]]; then
   pass "shares: removing one keeps the login another share uses"
 else fail "shares with one login: $kept $still $(cat "$sj") $(tail -c 300 "$work/out")"; fi
-rm "$fakes/gum"
+# what the screen asks shares for: neither saves anything, uses sudo or repeats the password
+shares_at '' "$(one files2 one)" "$(one nas two)" "$(one nas three)"
+cp "$sj" "$work/sj"
+cp "$fakes/sudo" "$work/fake-sudo"
+fake sudo 'echo "sudo $*" >>"$CALLS"; exit 1'
+shares_check() { # <answers> <jq test> <what the test is of>
+  code=0
+  printf '%s' "$1" | bash "$smb" --check >"$work/out" 2>&1 || code=$?
+  if ((code == 0)) && jq -e "$2" "$work/out" >/dev/null && cmp -s "$sj" "$work/sj" && [[ ! -s $calls ]] && ! grep -q hunter2 "$work/out"; then
+    pass "shares --check: $3"
+  else fail "shares --check: $3: exit $code $(<"$calls") $(head -c 400 "$work/out")"; fi
+}
+full='{"what": "add", "label": "new", "server": "nas", "share": "a b$", "mount": "/mnt/x", "user": "bob", "password": "hunter2"}'
+shares_check "$full" '. == {errors: {}, changes: [{name: "new", from: "none", to: "//nas/a b$ on /mnt/x, as bob"}]}' "a new share, without its password"
+shares_check "$(jq '.label = "files2"' <<<"$full")" '.errors == {} and .changes[0].from == "//nas/one on /mnt/one"' "says which share a label replaces"
+shares_check "$(jq '.label = "nas"' <<<"$full")" '.errors | keys == ["label"]' "a login two shares use isn't replaced"
+shares_check '{"what": "add"}' '.errors | keys == ["label", "mount", "password", "server", "share", "user"]' "every field has to be filled in"
+shares_check '{"what": "add", "label": "a b", "server": "nas/x", "share": "a/b", "mount": "/mnt/../etc", "user": "a\nb", "password": "hunter2\nb"}' \
+  '.errors | keys == ["label", "mount", "password", "server", "share", "user"]' "names every field that's wrong, at once"
+shares_check "$(jq '.mount = "/etc/x"' <<<"$full")" '.errors | keys == ["mount"]' "a mount point outside the usual places is refused"
+shares_check "$(jq -nc --arg e "$(one files2 one)" '{what: "remove", which: $e}')" \
+  '. == {errors: {}, changes: [{name: "files2", from: "//nas/one on /mnt/one", to: "removed"}]}' "removing one"
+shares_check '{"what": "remove", "which": "{}"}' '.errors | keys == ["which"]' "a share that isn't there can't be removed"
+code=0
+bash "$smb" --form >"$work/out" 2>&1 </dev/null || code=$?
+if ((code == 0)) && jq -e '(.notes | length) == 3 and ([.fields[] | select(.type == "password") | .id, .value] == ["password", ""])' "$work/out" >/dev/null && [[ ! -s $calls ]]; then
+  pass "shares --form: the shares there are, and a password field that's a password's"
+else fail "shares --form exited $code: $(<"$calls") $(head -c 400 "$work/out")"; fi
+mv "$work/fake-sudo" "$fakes/sudo"
+# the password, all the way: into the file and nowhere else
+shares_at ''
+fake jq 'echo "jq $*" >>"$CALLS"; exec "$REAL_JQ" "$@"'
+: >"$calls"
+REAL_JQ=$(PATH=${PATH#*:} command -v jq) shares_run "$adding" "${new[@]/%=secret/=hunter2 \"x\' \$y}" || true
+rm "$fakes/jq"
+if grep -qxF "password=hunter2 \"x' \$y" "$smbdir/files2.creds" && grep -q "^jq" "$calls" &&
+  ! grep -q hunter2 "$calls" "$work/out" "$work/result" "$sj"; then
+  pass "shares: the password only goes into its file, as it was typed"
+else fail "shares: the password: $(cat "$smbdir/files2.creds") $(grep hunter2 "$calls") $(tail -c 300 "$work/out")"; fi
+rm "$fakes/ephemeral"
 
 # dns: a new id for Control D that's already running is put in use by restarting the resolver,
 # since a rebuild would need the DNS that's broken; when it isn't running yet, it says to rebuild
