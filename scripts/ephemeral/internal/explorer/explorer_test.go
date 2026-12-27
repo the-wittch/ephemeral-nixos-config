@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"ephemeral/internal/style"
@@ -56,14 +56,17 @@ func run(t *testing.T, m model, cmd tea.Cmd, keys ...string) model {
 	}
 	settle()
 	for _, k := range keys {
-		var msg tea.KeyMsg
+		var msg tea.KeyPressMsg
 		switch k {
 		case "up", "down", "left", "right", "enter", "esc", "tab", "backspace", " ":
-			msg = tea.KeyMsg{Type: map[string]tea.KeyType{"up": tea.KeyUp, "down": tea.KeyDown, "left": tea.KeyLeft,
-				"right": tea.KeyRight, "enter": tea.KeyEnter, "esc": tea.KeyEsc, "tab": tea.KeyTab,
+			msg = tea.KeyPressMsg{Code: map[string]rune{"up": tea.KeyUp, "down": tea.KeyDown, "left": tea.KeyLeft,
+				"right": tea.KeyRight, "enter": tea.KeyEnter, "esc": tea.KeyEscape, "tab": tea.KeyTab,
 				"backspace": tea.KeyBackspace, " ": tea.KeySpace}[k]}
+			if k == " " {
+				msg.Text = k
+			}
 		default:
-			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+			msg = tea.KeyPressMsg{Code: tea.KeyExtended, Text: k}
 		}
 		var next tea.Model
 		next, cmd = m.Update(msg)
@@ -134,7 +137,7 @@ func TestFilterKeepsTheFoldersThatLeadToAMatch(t *testing.T) {
 	if got := strings.Join(names(m), ","); got != "/,/var,/var/lib,/var/lib/libvirt" {
 		t.Fatalf("filtered rows %q", got)
 	}
-	if !strings.Contains(m.View(), "only") {
+	if !strings.Contains(m.View().Content, "only") {
 		t.Fatalf("the header doesn't say a filter is on")
 	}
 }
@@ -184,8 +187,8 @@ func TestAFolderThatCantBeReadSaysWhy(t *testing.T) {
 	m, _ := start(t, 120, 30)
 	m.root.children = append(m.root.children, &node{entry: dir("/gone", "unknown"), parent: m.root})
 	m = run(t, m, nil, "end", "right")
-	if !strings.Contains(m.View(), "no such folder /gone") {
-		t.Fatalf("the error isn't shown:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "no such folder /gone") {
+		t.Fatalf("the error isn't shown:\n%s", m.View().Content)
 	}
 }
 
@@ -193,7 +196,7 @@ func TestEveryLineFitsWideNarrowAndTiny(t *testing.T) {
 	for _, size := range [][2]int{{140, 40}, {96, 24}, {60, 20}, {30, 8}} {
 		m, _ := start(t, size[0], size[1])
 		m = run(t, m, nil, "down", "down", "down", "right")
-		for _, view := range []string{m.View(), run(t, m, nil, "tab").View(), run(t, m, nil, "?").View()} {
+		for _, view := range []string{m.View().Content, run(t, m, nil, "tab").View().Content, run(t, m, nil, "?").View().Content} {
 			lines := strings.Split(view, "\n")
 			for _, l := range lines {
 				if w := ansi.StringWidth(l); w > size[0] {
@@ -201,7 +204,7 @@ func TestEveryLineFitsWideNarrowAndTiny(t *testing.T) {
 				}
 			}
 		}
-		if size[0] >= wideAt && !strings.Contains(m.View(), "AFTER A REBOOT") {
+		if size[0] >= wideAt && !strings.Contains(m.View().Content, "AFTER A REBOOT") {
 			t.Fatalf("at %d wide the details aren't beside the tree", size[0])
 		}
 	}
@@ -215,14 +218,14 @@ func TestResizingKeepsTheSelection(t *testing.T) {
 	if m.selected().entry.Path != "/home" || m.wide() {
 		t.Fatalf("after shrinking: %s, wide %v", m.selected().entry.Path, m.wide())
 	}
-	if !strings.Contains(m.View(), "PERSISTENT") {
-		t.Fatalf("the narrow view lost the selected path's class:\n%s", ansi.Strip(m.View()))
+	if !strings.Contains(m.View().Content, "PERSISTENT") {
+		t.Fatalf("the narrow view lost the selected path's class:\n%s", ansi.Strip(m.View().Content))
 	}
 }
 
 func TestOddNamesCantMoveTheCursor(t *testing.T) {
 	m, _ := start(t, 120, 30)
-	if strings.Contains(m.View(), "odd\nname") || !strings.Contains(m.View(), "odd?name") {
+	if strings.Contains(m.View().Content, "odd\nname") || !strings.Contains(m.View().Content, "odd?name") {
 		t.Fatalf("a newline in a name reached the screen")
 	}
 }
@@ -230,7 +233,7 @@ func TestOddNamesCantMoveTheCursor(t *testing.T) {
 func TestHelpExplainsEveryClassAndClosesOnAnyKey(t *testing.T) {
 	m, _ := start(t, 120, 40)
 	m = run(t, m, nil, "?")
-	v := m.View()
+	v := m.View().Content
 	for _, w := range []string{"PERSISTENT", "EPHEMERAL", "MIXED", "UNKNOWN", "UNVERIFIED", "quit"} {
 		if !strings.Contains(v, w) {
 			t.Fatalf("help leaves out %s", w)
@@ -263,7 +266,7 @@ func TestTheCursorShowsWithoutColour(t *testing.T) {
 	m, _ := start(t, 120, 30)
 	m = run(t, m, nil, "down")
 	var marked []string
-	for _, l := range strings.Split(ansi.Strip(m.View()), "\n") {
+	for _, l := range strings.Split(ansi.Strip(m.View().Content), "\n") {
 		if strings.HasPrefix(strings.TrimSpace(l), "›") {
 			marked = append(marked, l)
 		}
@@ -284,7 +287,7 @@ func TestTheHeaderNamesTheScreenAndTheRelease(t *testing.T) {
 	m := newModel(load)
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m = run(t, next.(model), next.(model).Init())
-	head := strings.Split(ansi.Strip(m.View()), "\n")[0]
+	head := strings.Split(ansi.Strip(m.View().Content), "\n")[0]
 	if !strings.HasPrefix(head, "EPHEMERAL NIX / PERSISTENCE") || !strings.HasSuffix(head, "v5.1.0") {
 		t.Fatalf("header %q", head)
 	}
@@ -301,11 +304,11 @@ func TestAnOlderDoctorSaysSoInOneLine(t *testing.T) {
 	m := newModel(engineLoader(old))
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
 	m = run(t, next.(model), next.(model).Init())
-	v := ansi.Strip(m.View())
+	v := ansi.Strip(m.View().Content)
 	if !strings.Contains(v, "older than config 5.1.0") || strings.Contains(v, "With nothing") {
 		t.Fatalf("the view:\n%s", v)
 	}
-	if lines := strings.Split(m.View(), "\n"); len(lines) > 20 || !strings.HasPrefix(ansi.Strip(lines[0]), "EPHEMERAL NIX") {
+	if lines := strings.Split(m.View().Content, "\n"); len(lines) > 20 || !strings.HasPrefix(ansi.Strip(lines[0]), "EPHEMERAL NIX") {
 		t.Fatalf("the error pushed the header off: %d lines, first %q", len(lines), ansi.Strip(lines[0]))
 	}
 }
@@ -316,7 +319,7 @@ func TestAnErrorWithNewlinesStaysOneLine(t *testing.T) {
 	m = run(t, m, nil, "end", "right")
 	gone := m.selected()
 	gone.err = "first\nsecond\nthird"
-	if lines := strings.Split(m.View(), "\n"); len(lines) > 20 || !strings.HasPrefix(ansi.Strip(lines[0]), "EPHEMERAL NIX") {
+	if lines := strings.Split(m.View().Content, "\n"); len(lines) > 20 || !strings.HasPrefix(ansi.Strip(lines[0]), "EPHEMERAL NIX") {
 		t.Fatalf("%d lines, first %q", len(lines), ansi.Strip(lines[0]))
 	}
 }
@@ -330,11 +333,11 @@ func TestAFolderNeverReadShowsOnlyWhy(t *testing.T) {
 	m := newModel(broken)
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
 	m = next.(model)
-	if v := ansi.Strip(m.View()); !strings.Contains(v, "reading…") || strings.Contains(v, "CLASS") {
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "reading…") || strings.Contains(v, "CLASS") {
 		t.Fatalf("before the first read:\n%s", v)
 	}
 	m = run(t, m, m.Init())
-	v := ansi.Strip(m.View())
+	v := ansi.Strip(m.View().Content)
 	for _, made := range []string{"CLASS", "EXISTS", "needs sudo", "? (?)", "BACKUPS"} {
 		if strings.Contains(v, made) {
 			t.Fatalf("it shows %q for a folder it never read:\n%s", made, v)
@@ -342,5 +345,27 @@ func TestAFolderNeverReadShowsOnlyWhy(t *testing.T) {
 	}
 	if !strings.Contains(v, "COULDN'T READ") {
 		t.Fatalf("it doesn't say why:\n%s", v)
+	}
+}
+
+func TestPasteGoesInTheFieldBeingTyped(t *testing.T) {
+	m, _ := start(t, 120, 30)
+	paste := func(m model, s string) model {
+		next, _ := m.Update(tea.PasteMsg{Content: s})
+		return next.(model)
+	}
+	// nothing is being typed, so it isn't taken for keys either
+	if m = paste(m, "q"); m.typed != "" || m.mode != browsing {
+		t.Fatalf("typed %q", m.typed)
+	}
+	m = paste(run(t, m, nil, "/"), "home")
+	if got := strings.Join(names(m), ","); got != "/,/home" {
+		t.Fatalf("searching for what was pasted shows %q", got)
+	}
+	m = run(t, m, nil, "esc", "g")
+	m.typed = ""
+	m = run(t, paste(m, "/var/lib"), nil, "enter")
+	if m.selected().entry.Path != "/var/lib" {
+		t.Fatalf("g went to %s", m.selected().entry.Path)
 	}
 }

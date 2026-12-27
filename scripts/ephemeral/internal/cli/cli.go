@@ -230,7 +230,7 @@ func table(w io.Writer, ls []line) {
 
 func help(e Env, w io.Writer) {
 	if e.IsTTY() {
-		fmt.Fprintln(w, style.Wordmark()+style.MutedS.Render(" / ")+style.Label("commands"))
+		fmt.Fprintln(style.Out(w), style.Wordmark()+style.MutedS.Render(" / ")+style.Label("commands"))
 		fmt.Fprintln(w)
 	}
 	fmt.Fprintln(w, "ephemeral [command] [its options]\n\nLook after this Ephemeral Nix machine:")

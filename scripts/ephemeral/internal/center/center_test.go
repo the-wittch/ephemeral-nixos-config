@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"ephemeral/internal/commands"
@@ -62,13 +62,13 @@ func startIn(t *testing.T, term string, w, h int, installed ...string) (Model, *
 
 func press(m Model, keys ...string) Model {
 	for _, k := range keys {
-		var msg tea.KeyMsg
+		var msg tea.KeyPressMsg
 		switch k {
 		case "up", "down", "enter", "esc", "end", "home":
-			msg = tea.KeyMsg{Type: map[string]tea.KeyType{"up": tea.KeyUp, "down": tea.KeyDown, "enter": tea.KeyEnter,
-				"esc": tea.KeyEsc, "end": tea.KeyEnd, "home": tea.KeyHome}[k]}
+			msg = tea.KeyPressMsg{Code: map[string]rune{"up": tea.KeyUp, "down": tea.KeyDown, "enter": tea.KeyEnter,
+				"esc": tea.KeyEscape, "end": tea.KeyEnd, "home": tea.KeyHome}[k]}
 		default:
-			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+			msg = tea.KeyPressMsg{Code: tea.KeyExtended, Text: k}
 		}
 		next, cmd := m.Update(msg)
 		m = next.(Model)
@@ -109,8 +109,8 @@ func TestTheSmallInstallLeavesOutWhatItHasnt(t *testing.T) {
 	if got != "[SYSTEM] | Check this machine | Update | [DATA] | What survives a reboot | Quit" {
 		t.Fatalf("small install menu: %s", got)
 	}
-	if !strings.Contains(m.View(), "4 more come with the full system") {
-		t.Fatalf("it doesn't say what's missing:\n%s", ansi.Strip(m.View()))
+	if !strings.Contains(m.View().Content, "4 more come with the full system") {
+		t.Fatalf("it doesn't say what's missing:\n%s", ansi.Strip(m.View().Content))
 	}
 }
 
@@ -124,8 +124,8 @@ func TestMovingSkipsTheHeadingsAndRunsTheChosenCommand(t *testing.T) {
 	if len(rec.ran) != 1 || strings.Join(rec.ran[0], " ") != "/bin/ephemeral persistence" {
 		t.Fatalf("ran %v", rec.ran)
 	}
-	if !strings.Contains(m.View(), "What survives a reboot: done") {
-		t.Fatalf("no word that it finished:\n%s", ansi.Strip(m.View()))
+	if !strings.Contains(m.View().Content, "What survives a reboot: done") {
+		t.Fatalf("no word that it finished:\n%s", ansi.Strip(m.View().Content))
 	}
 	m = press(m, "up", "up", "up", "up", "up")
 	if m.rows[m.cursor].it.title != "Check this machine" {
@@ -155,15 +155,15 @@ func TestTheDoctorsReportIsShownAndScrolls(t *testing.T) {
 	if len(rec.captured) != 1 || rec.captured[0][0] != "ephemeral-doctor" || len(rec.ran) != 0 {
 		t.Fatalf("captured %v, ran %v", rec.captured, rec.ran)
 	}
-	if !strings.Contains(m.View(), "1–17 of 53") {
-		t.Fatalf("the report view:\n%s", ansi.Strip(m.View()))
+	if !strings.Contains(m.View().Content, "1–17 of 53") {
+		t.Fatalf("the report view:\n%s", ansi.Strip(m.View().Content))
 	}
 	m = press(m, "end")
 	for i := 0; i < 60; i++ {
 		m = press(m, "j")
 	}
-	if !strings.Contains(m.View(), "✗ the last line") || !strings.Contains(m.View(), "it exited 1") {
-		t.Fatalf("scrolling didn't reach the end:\n%s", ansi.Strip(m.View()))
+	if !strings.Contains(m.View().Content, "✗ the last line") || !strings.Contains(m.View().Content, "it exited 1") {
+		t.Fatalf("scrolling didn't reach the end:\n%s", ansi.Strip(m.View().Content))
 	}
 	m = press(m, "q")
 	if m.output != nil {
@@ -173,12 +173,12 @@ func TestTheDoctorsReportIsShownAndScrolls(t *testing.T) {
 
 func TestAReportSaysItsRunningAndStartsOnce(t *testing.T) {
 	m, rec := start(t, 100, 30, all...)
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(Model)
-	if !strings.Contains(m.View(), "Check this machine: running") {
-		t.Fatalf("nothing says the check is running:\n%s", ansi.Strip(m.View()))
+	if !strings.Contains(m.View().Content, "Check this machine: running") {
+		t.Fatalf("nothing says the check is running:\n%s", ansi.Strip(m.View().Content))
 	}
-	next, again := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, again := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if again != nil {
 		t.Fatalf("Enter started it a second time")
 	}
@@ -196,7 +196,7 @@ func TestAReportSaysItsRunningAndStartsOnce(t *testing.T) {
 func TestEveryLineFitsAtAnySize(t *testing.T) {
 	for _, s := range [][2]int{{120, 40}, {60, 12}, {30, 6}, {20, 4}} {
 		m, _ := start(t, s[0], s[1], all...)
-		for _, v := range []string{m.View(), press(m, "?").View(), press(m, "enter").View(), press(m, "end", "enter").View()} {
+		for _, v := range []string{m.View().Content, press(m, "?").View().Content, press(m, "enter").View().Content, press(m, "end", "enter").View().Content} {
 			lines := strings.Split(v, "\n")
 			if len(lines) > s[1] {
 				t.Fatalf("at %dx%d it's %d lines high", s[0], s[1], len(lines))
@@ -213,8 +213,8 @@ func TestEveryLineFitsAtAnySize(t *testing.T) {
 func TestTheSelectionStaysInViewInAShortWindow(t *testing.T) {
 	m, _ := start(t, 80, 8, all...)
 	m = press(m, "end")
-	if !strings.Contains(ansi.Strip(m.View()), "› Quit") {
-		t.Fatalf("the last entry isn't in view:\n%s", ansi.Strip(m.View()))
+	if !strings.Contains(ansi.Strip(m.View().Content), "› Quit") {
+		t.Fatalf("the last entry isn't in view:\n%s", ansi.Strip(m.View().Content))
 	}
 }
 
@@ -222,7 +222,7 @@ func TestTheSelectionShowsWithoutColour(t *testing.T) {
 	m, _ := start(t, 100, 30, all...)
 	m = press(m, "down")
 	var marked []string
-	for _, l := range strings.Split(ansi.Strip(m.View()), "\n") {
+	for _, l := range strings.Split(ansi.Strip(m.View().Content), "\n") {
 		if strings.HasPrefix(strings.TrimSpace(l), "›") {
 			marked = append(marked, strings.TrimSpace(l))
 		}
@@ -230,14 +230,14 @@ func TestTheSelectionShowsWithoutColour(t *testing.T) {
 	if len(marked) != 1 || marked[0] != "› Update" {
 		t.Fatalf("marked rows %q", marked)
 	}
-	if !strings.HasPrefix(ansi.Strip(m.View()), "EPHEMERAL NIX / MENU") {
-		t.Fatalf("header: %q", strings.Split(ansi.Strip(m.View()), "\n")[0])
+	if !strings.HasPrefix(ansi.Strip(m.View().Content), "EPHEMERAL NIX / MENU") {
+		t.Fatalf("header: %q", strings.Split(ansi.Strip(m.View().Content), "\n")[0])
 	}
 }
 
 func TestTheLinuxConsoleGetsGlyphsItsFontHas(t *testing.T) {
 	m, _ := startIn(t, "linux", 100, 30, all...)
-	if v := ansi.Strip(m.View()); !strings.Contains(v, "> Check this machine") || strings.Contains(v, "›") {
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "> Check this machine") || strings.Contains(v, "›") {
 		t.Fatalf("on the console:\n%s", v)
 	}
 }
@@ -248,7 +248,7 @@ func TestQuitIsAnEntryToo(t *testing.T) {
 	if m.rows[m.cursor].it.title != "Quit" {
 		t.Fatalf("the last entry is %q", m.rows[m.cursor].it.title)
 	}
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatalf("Quit did nothing")
 	}
@@ -292,5 +292,24 @@ func TestPausingPassesTheCommandsErrorOn(t *testing.T) {
 	}
 	if !strings.Contains(ansi.Strip(out.String()), "Press Enter") {
 		t.Fatalf("no prompt: %q", out.String())
+	}
+}
+
+func TestAPathCanBePasted(t *testing.T) {
+	m, rec := start(t, 100, 30, all...)
+	m = press(m, "down", "down", "down", "down", "enter")
+	next, _ := m.Update(tea.PasteMsg{Content: "/run/media/my stick"})
+	press(next.(Model), "enter")
+	if len(rec.ran) != 1 || strings.Join(rec.ran[0], "|") != "ephemeral-backup|/run/media/my stick" {
+		t.Fatalf("ran %q", rec.ran)
+	}
+}
+
+func TestAReportKeepsItsColumns(t *testing.T) {
+	m, _ := start(t, 100, 30, all...)
+	next, _ := m.Update(shownMsg{title: "x", out: "a\tb\n\x1b[32mlonger one\x1b[0m\tb"})
+	v := strings.Split(ansi.Strip(next.(Model).View().Content), "\n")
+	if v[2] != "a       b" || v[3] != "longer one      b" {
+		t.Fatalf("%q and %q", v[2], v[3])
 	}
 }

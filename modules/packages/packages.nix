@@ -61,7 +61,7 @@ in
         version = "1";
         src = ../../scripts/ephemeral;
         ldflags = [ "-X main.manifest=${commandsJson}" ];
-        vendorHash = "sha256-yRj6PIOiv7g4tYJHbpPtqxEC0uRdlidQWL4EUku30xg=";
+        vendorHash = "sha256-5RZJ3YJHWOCA619XuiZdvLcWwYiZeILz9tQ3W/uUE1Q=";
         # the tests run as part of the build; these fail it on unformatted code or vet's findings
         # style_test checks the colours against the token file the desktop and the installer use
         preCheck = ''

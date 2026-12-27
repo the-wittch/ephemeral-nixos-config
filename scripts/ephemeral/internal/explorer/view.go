@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"ephemeral/internal/style"
@@ -67,7 +68,15 @@ func (m model) treeHeight() int {
 	return max(h, 3)
 }
 
-func (m model) View() string {
+func (m model) View() tea.View {
+	v := tea.NewView(m.screen())
+	v.AltScreen = true
+	// ctrl+c works on a layout without Latin letters too
+	v.KeyboardEnhancements.ReportAlternateKeys = true
+	return v
+}
+
+func (m model) screen() string {
 	if m.help {
 		return m.helpView()
 	}
