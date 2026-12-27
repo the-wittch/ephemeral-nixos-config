@@ -70,7 +70,7 @@ let
       lib.warn "useControlD is no longer used, and did nothing on the small install: DNS goes to ${dns}, as before. Delete it from settings.json." rest
     else
       throw ''
-        settings.json sets both useControlD and "encryptedDns": "${dns}", and DNS can only go to one of them.
+        settings.json sets both useControlD and "encryptedDns": ${builtins.toJSON dns}, and DNS can only go to one of them.
         For Control D, set "encryptedDns": "controld". Either way, take useControlD out.
       '';
 
@@ -88,6 +88,9 @@ let
     passSettingsItem = "it was for usePassSettings, taken out in v7.0.0";
   };
   stale = lib.filter (key: given ? ${key}) (lib.attrNames removed);
+  noLonger =
+    key:
+    lib.warn "settings.${key} is no longer used (${removed.${key}}). Delete it from settings.json.";
   current =
     if (given.desktop or "") == "handheld" then
       throw ''
@@ -100,10 +103,9 @@ let
         Write the Control D id to /persist/etc/controld-resolver and set "encryptedDns": "controld".
       ''
     else
-      lib.foldl' (
-        acc: key:
-        lib.warn "settings.${key} is no longer used (${removed.${key}}). Delete it from settings.json." acc
-      ) withDns stale;
+      # without usePassSettings nothing would stop a rebuild that loses values, so "delete it" waits
+      # until there are none to lose
+      lib.foldl' (acc: key: noLonger key acc) withDns (lib.remove "usePassSettings" stale);
   evaluated = lib.evalModules {
     modules = [
       ./_schema.nix
@@ -124,12 +126,13 @@ let
         ${lib.concatStringsSep ",\n" (
           lib.mapAttrsToList (key: value: "  ${builtins.toJSON key}: ${builtins.toJSON value}") lost
         )}
-        Then take "usePassSettings" out of it, delete settings.from-pass.json and rebuild.
+        Then take "usePassSettings" out of it, delete settings.from-pass.json and run ephemeral update.
+        If it asks whether to move to this release, say yes: older ones don't take "controld".
       ''
     else
       lib.warnIf (builtins.pathExists passFile)
-        "settings.from-pass.json isn't read since v7.0.0. Copy anything you need from it into settings.json, then delete it."
-        settings;
+        "settings.from-pass.json isn't read since v7.0.0. It could set the hostname, username, disk, swap, time zone, desktop and Control D: copy what you still want from it into settings.json, then delete it."
+        (if given ? usePassSettings then noLonger "usePassSettings" settings else settings);
 in
 # all of them now: a type is only checked once something reads the value, so a mistake in a setting
 # that's off would otherwise wait for the day it's turned on
