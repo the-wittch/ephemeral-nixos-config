@@ -1,4 +1,4 @@
-# nixpkgs master's package (NixOS/nixpkgs@466de99), as 26.11 doesn't have Luciole yet. It's
+# nixpkgs master's package (NixOS/nixpkgs@792e613), as 26.11 doesn't have Luciole yet. It's
 # built from source until it's in NixOS's cache; noctalia.nix takes pkgs.luciole once 26.11 has it,
 # and this file can go.
 # Luciole's own flake would rebuild gdk-pixbuf and librsvg as well.
@@ -48,7 +48,7 @@
 }:
 stdenv.mkDerivation (finalAttrs: {
   pname = "luciole";
-  version = "1.1.0";
+  version = "1.3.0";
   strictDeps = true;
   __structuredAttrs = true;
 
@@ -56,7 +56,7 @@ stdenv.mkDerivation (finalAttrs: {
     owner = "noctalia-dev";
     repo = "luciole";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-xAcx7kw0XKDF33/76PbunuN19CEMWNm08Wsde/cvU48=";
+    hash = "sha256-gYDbi+9Ljy+xsvdeybLBd1XZ0yYAG3+ZpbOVKqJK5lQ=";
   };
 
   nativeBuildInputs = [
