@@ -13,6 +13,11 @@ in
   flake.modules.nixos.base =
     { config, ... }:
     {
+      # the pages the commands name, there without a network too
+      environment.etc."ephemeral/docs".source = lib.fileset.toSource {
+        root = ../docs;
+        fileset = lib.fileset.fileFilter (file: file.hasExt "md") ../docs;
+      };
       # ephemeral-update --list reads it from each generation
       environment.etc."ephemeral/release".text = "v${version}\n";
       # ephemeral-update reboots rather than switching live when it changes (needs_reboot)

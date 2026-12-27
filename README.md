@@ -4,7 +4,7 @@
 
 <img width="1920" height="1080" alt="The Ephemeral Nix wallpaper: a neon NixOS snowflake breaking up into pixels above EPHEMERAL NIX" src="docs/images/wallpaper.png" />
 
-The NixOS config for machines installed with [ephemeral-nixos](https://github.com/the-wittch/ephemeral-nixos). `/` is wiped on every boot; `/home` and a short list of system paths live on `/persist`.
+The NixOS config for machines installed with [ephemeral-nixos](https://github.com/the-wittch/ephemeral-nixos). Each boot starts with a fresh `/`; `/home` and a short list of system paths live on `/persist`. By default the previous `/` [can still be got back](docs/persistence.md#after-a-reboot) until the next boot, or for about a day.
 
 More at [ephemeral-nix.sh](https://ephemeral-nix.sh/).
 
@@ -54,9 +54,9 @@ The installer asks what you want and installs it: the full system with the optio
 ephemeral setup
 ```
 
-It switches between the full system and the small install (`"profile": "full"` or `"minimal"`), asks which options you want (extras, OpenSnitch, the Proton Pass SSH agent) and where DNS goes, and rebuilds. After a small install, this is how you get the rest. Log out and back in when it's done.
+It switches between the full system and the small install (`"profile": "full"` or `"minimal"`), asks for the desktop, the time zone, language and keyboard, the options you want (extras, OpenSnitch, the Proton Pass SSH agent, Tailscale, fingerprint login) and where DNS goes, then rebuilds. Enter keeps what's there, and only what you change is written to `settings.json`. After a small install, this is how you get the rest. Log out and back in when it's done.
 
-`extras`, `useControlD`, `usePassSshAgent` and the apps in `apps.json` only apply to the full system; on the small install the rebuild warns that they're ignored.
+`extras`, `useControlD`, `usePassSshAgent`, the apps in `apps.json` and SMB shares only apply to the full system; on the small install the rebuild warns that they're ignored.
 
 To add or remove apps without touching Nix, run `ephemeral apps` and tick the ones you want. They're saved to `apps.json` and installed at the next rebuild.
 
@@ -69,7 +69,7 @@ git add -A
 git commit -m "my machine"
 ```
 
-Push it to a private repo. `settings.json` and `hardware-configuration.nix` are gitignored, so they stay on the machine; `ephemeral update` still sees them, and [`ephemeral backup save`](docs/backup.md) saves them.
+Push it to a private repo. `settings.json` and `hardware-configuration.nix` are gitignored, so they stay on the machine; `ephemeral update` still sees them, and [`ephemeral backup save`](docs/backup.md) saves them, with the rest of the folder.
 
 ## Rebuild and update
 
@@ -98,7 +98,7 @@ It rebuilds from `/persist/etc/nixos` and switches to the result, with readable 
 }
 ```
 
-`ephemeral update` checks for a newer release before it rebuilds. If there is one, it links the changelog and asks whether to move to it, then changes the tag and updates the lock for you. It moves straight to the newest release, however many that skips; every release is tested moving from the one before it and from the first release of its major version. From an older major version, read the Breaking sections it shows before saying yes. Going back with `--previous` returns to the old system, but not to old data: what the newer one changed on `/persist`, such as a service's database moved to a newer format, stays changed. After an install, `/persist/etc/nixos` belongs to root; `ephemeral update` and `ephemeral setup` both offer to make it yours, so it can be edited and kept in git.
+`ephemeral update` checks for a newer release before it rebuilds. If there is one, it shows what changed and asks whether to move to it, then changes the tag and updates the lock for you. It moves straight to the newest release, however many that skips; every release is tested moving from the one before it and from the first release of its major version. From an older major version, read the Breaking sections it shows before saying yes. Going back with `--previous` returns to the old system, but not to old data: what the newer one changed on `/persist`, such as a service's database moved to a newer format, stays changed. After an install, `/persist/etc/nixos` belongs to root; `ephemeral update` and `ephemeral setup` both offer to make it yours, so it can be edited and kept in git.
 
 To do it by hand instead, change the tag, then:
 

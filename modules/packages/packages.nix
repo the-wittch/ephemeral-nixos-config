@@ -61,12 +61,12 @@ in
         version = "1";
         src = ../../scripts/ephemeral;
         ldflags = [ "-X main.manifest=${commandsJson}" ];
-        vendorHash = "sha256-rp0wYd9JLN3KL3W++Sjcebsbbo7Ru8OsTi70nbiO6AI=";
+        vendorHash = "sha256-yRj6PIOiv7g4tYJHbpPtqxEC0uRdlidQWL4EUku30xg=";
         # the tests run as part of the build; these fail it on unformatted code or vet's findings
         # style_test checks the colours against the token file the desktop and the installer use
         preCheck = ''
           export EPHEMERAL_TOKENS=${../branding/tokens.json}
-          unformatted=$(gofmt -l ./*.go)
+          unformatted=$(gofmt -l main.go internal)
           [[ -z $unformatted ]] || { echo "not gofmt-formatted: $unformatted"; exit 1; }
           go vet ./...
         '';
@@ -135,6 +135,7 @@ in
             gnugrep
             findutils
             gnused
+            util-linux
           ];
         };
         ephemeral-passwd = {
@@ -155,6 +156,8 @@ in
             nh
             libnotify
             openssh
+            util-linux
+            diffutils
             curl
             gawk
             gnugrep
@@ -171,6 +174,7 @@ in
             gum
             coreutils
             jq
+            util-linux
           ];
         };
         smb-setup = {
@@ -179,9 +183,8 @@ in
           deps = [
             gum
             coreutils
-            gnugrep
-            gnused
             jq
+            util-linux
           ];
         };
         backup-setup = {
@@ -193,9 +196,13 @@ in
           minimal = true;
           deps = [
             coreutils
+            cryptsetup
+            gawk
+            gnugrep
             gnused
             jq
             openssh
+            util-linux
           ];
         };
         ephemeral-apps = {
@@ -205,6 +212,7 @@ in
             gum
             jq
             coreutils
+            util-linux
           ];
           env.CATALOG = catalogJson;
         };
@@ -338,7 +346,9 @@ in
             gnugrep
             gnused
           ];
-          text = builtins.readFile ../../scripts/check-no-secrets.sh;
+          text =
+            builtins.readFile ../../scripts/lib/secrets.sh
+            + builtins.readFile ../../scripts/check-no-secrets.sh;
         };
 
         # the installer runs it too, from the config release it pins

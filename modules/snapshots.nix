@@ -42,6 +42,20 @@
         '';
       };
 
+      systemd.services.snapper-timeline = {
+        requires = [ "snapper-persist-setup.service" ];
+        after = [ "snapper-persist-setup.service" ];
+      };
+      systemd.services.snapper-cleanup = {
+        requires = [ "snapper-persist-setup.service" ];
+        after = [ "snapper-persist-setup.service" ];
+      };
+    };
+
+  # only Noctalia's panel shows them
+  flake.modules.nixos.noctalia =
+    { config, pkgs, ... }:
+    {
       # The snapshots are root's alone, but when they were taken isn't secret: this writes how many
       # there are and when the newest is from, for the Ephemeral panel, which warns when they've
       # stopped. The boot time is there so a machine just switched on, whose newest snapshot is
@@ -84,15 +98,6 @@
             >/run/ephemeral-snapshots/snapshots.json.new
           mv /run/ephemeral-snapshots/snapshots.json.new /run/ephemeral-snapshots/snapshots.json
         '';
-      };
-
-      systemd.services.snapper-timeline = {
-        requires = [ "snapper-persist-setup.service" ];
-        after = [ "snapper-persist-setup.service" ];
-      };
-      systemd.services.snapper-cleanup = {
-        requires = [ "snapper-persist-setup.service" ];
-        after = [ "snapper-persist-setup.service" ];
       };
     };
 }

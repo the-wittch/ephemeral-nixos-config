@@ -34,9 +34,11 @@ check_offline_destination() {
 # shellcheck disable=SC2154,SC2329 # the initrd_ssh_ names come from the prelude
 make_initrd_ssh_key() {
   [[ $(setting server 2>/dev/null) == true ]] || return 0
-  if ! sudo test -e "$initrd_ssh_key"; then
+  if ! sudo test -s "$initrd_ssh_key"; then
     echo "Making the host key for unlocking this server over SSH at boot."
     sudo install -d -m 700 "$(dirname "$initrd_ssh_key")"
+    # ssh-keygen asks before it replaces one, an empty one included
+    sudo rm -f "$initrd_ssh_key"
     sudo ssh-keygen -q -t ed25519 -N '' -C initrd -f "$initrd_ssh_key"
   fi
   if secure_boot_on && tpm_present; then

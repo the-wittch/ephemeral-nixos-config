@@ -74,6 +74,7 @@ type Model struct {
 	typed    string
 	output   []string // what a shown command printed
 	outTitle string
+	running  string // the shown command still at work, whose output isn't here yet
 	scroll   int
 	status   string
 	help     bool
@@ -181,7 +182,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = msg.title + ": " + msg.err.Error()
 		}
 	case shownMsg:
-		m.outTitle, m.scroll = msg.title, 0
+		m.outTitle, m.scroll, m.running = msg.title, 0, ""
 		m.output = strings.Split(strings.TrimRight(msg.out, "\n"), "\n")
 		if msg.err != nil {
 			m.output = append(m.output, "", "("+msg.err.Error()+")")
@@ -258,19 +259,23 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if it.quit {
 			return m, tea.Quit
 		}
+		// one at a time: a second would start over the first, and what it prints would replace it
+		if m.running != "" {
+			return m, nil
+		}
 		if it.ask != "" {
 			m.asking = it
 			return m, nil
+		}
+		if it.show {
+			m.running = it.title
 		}
 		return m, m.start(it, "")
 	}
 	return m, nil
 }
 
-var (
-	sBold = style.Bold
-	sDim  = style.MutedS
-)
+var sDim = style.MutedS
 
 func fit(s string, w int) string { return style.Fit(s, w) }
 
@@ -333,6 +338,8 @@ func (m Model) View() string {
 		}
 		if m.asking != nil {
 			footer = m.asking.ask + ": " + m.typed + "▏ " + style.Keys(m.width, "enter", "run it", "esc", "cancel")
+		} else if m.running != "" {
+			footer = m.running + ": running, its report opens here when it's done"
 		} else if m.status != "" {
 			footer = m.status
 		}

@@ -17,7 +17,8 @@ in
         inputs.stylix.nixosModules.stylix
         nixos.home-manager
       ];
-      home-manager.sharedModules = [ homeManager.stylix ];
+      # Stylix has Home Manager options only while it's on
+      home-manager.sharedModules = lib.mkIf config.stylix.enable [ homeManager.stylix ];
 
       stylix = {
         enable = true;
@@ -94,7 +95,7 @@ in
       # Stylix has no target for Noctalia's greeter; these are the colours its Noctalia target
       # gives the shell. Without the scheme picker, the login screen can't be switched off them.
       services.displayManager.noctalia-greeter =
-        lib.mkIf config.services.displayManager.noctalia-greeter.enable
+        lib.mkIf (config.stylix.enable && config.services.displayManager.noctalia-greeter.enable)
           {
             cursorTheme = {
               inherit (config.stylix.cursor) package name;
@@ -149,7 +150,51 @@ in
       environment.systemPackages = [ pkgs.gnome-backgrounds ];
     };
 
-  # plasma-home.nix reads Stylix's fonts too
-  flake.modules.nixos.plasma.imports = [ nixos.stylix ];
-  flake.modules.homeManager.plasma.stylix.targets.qt.enable = false;
+  flake.modules.nixos.plasma =
+    { config, lib, ... }:
+    {
+      imports = [ nixos.stylix ];
+      home-manager.sharedModules = lib.mkIf config.stylix.enable [
+        {
+          stylix.targets.qt.enable = false;
+          # its look-and-feel is reapplied on every rebuild and would put the Stylix palette back over
+          # the wallpaper colors; plasma-home.nix sets the fonts and the cursor
+          stylix.targets.kde.enable = false;
+        }
+      ];
+    };
+
+  # a server only shows a terminal: no GTK and Qt themes, cursor or fonts for it
+  flake.modules.nixos.none =
+    { config, lib, ... }:
+    let
+      off =
+        names:
+        lib.genAttrs names (_: {
+          enable = false;
+        });
+    in
+    {
+      imports = [ nixos.stylix ];
+      stylix.cursor = lib.mkForce null;
+      stylix.targets = off [
+        "font-packages"
+        "fontconfig"
+        "gtk"
+        "qt"
+      ];
+      home-manager.sharedModules = lib.mkIf config.stylix.enable [
+        {
+          stylix.targets = off [
+            "blender"
+            "font-packages"
+            "fontconfig"
+            "gnome"
+            "gtk"
+            "kde"
+            "qt"
+          ];
+        }
+      ];
+    };
 }

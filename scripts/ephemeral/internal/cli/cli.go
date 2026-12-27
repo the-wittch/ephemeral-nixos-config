@@ -41,7 +41,7 @@ var persistence = []struct{ word, args, help string }{
 	{"", "", "explore what survives a reboot, in a terminal; elsewhere, the summary"},
 	{"inspect", "PATH...", "what happens to each PATH at a reboot, and whether it's backed up; --json too"},
 	{"audit", "", "what isn't kept as the config says; exits 1 on anything CRITICAL; --json too"},
-	{"export", "[PATH...]", "all of it as JSON, for scripts (docs/persistence.md has the fields)"},
+	{"export", "[PATH...]", "all of it as JSON, for scripts (/etc/ephemeral/docs/persistence.md has the fields)"},
 	{"summary", "", "what's declared and set up, as a tree"},
 }
 
@@ -53,14 +53,7 @@ func Run(args []string, e Env) int {
 	switch args[0] {
 	case "-h", "--help", "help":
 		if len(args) > 1 {
-			if g := commands.Group(e.Commands, args[1]); len(g) > 0 {
-				groupHelp(e.Stdout, args[1], g)
-				return ok
-			}
-			if args[1] == "persistence" {
-				persistenceHelp(e.Stdout)
-				return ok
-			}
+			return Run(append(args[1:len(args):len(args)], "--help"), e)
 		}
 		help(e, e.Stdout)
 		return ok
@@ -68,6 +61,10 @@ func Run(args []string, e Env) int {
 		fmt.Fprintln(e.Stdout, "ephemeral", e.Version)
 		return ok
 	case "tui":
+		if len(args) == 2 && isHelp(args[1]) {
+			help(e, e.Stdout)
+			return ok
+		}
 		if len(args) > 1 {
 			return refuse(e, "tui takes no arguments")
 		}
@@ -89,6 +86,10 @@ func Run(args []string, e Env) int {
 	c, rest, found := commands.Find(e.Commands, args)
 	if !found {
 		if g := commands.Group(e.Commands, args[0]); len(g) > 0 {
+			if len(args) == 2 && isHelp(args[1]) {
+				groupHelp(e.Stdout, args[0], g)
+				return ok
+			}
 			groupHelp(e.Stderr, args[0], g)
 			return usage
 		}
@@ -104,6 +105,8 @@ func Run(args []string, e Env) int {
 	}
 	return run(e, c.Name, c.Minimal, rest)
 }
+
+func isHelp(a string) bool { return a == "-h" || a == "--help" }
 
 func refuse(e Env, msg string) int {
 	fmt.Fprintf(e.Stderr, "ephemeral: %s\nephemeral --help lists the commands.\n", msg)
@@ -141,6 +144,9 @@ func persistenceRun(args []string, e Env) int {
 	flags, paths := []string{}, []string{}
 	for _, a := range rest {
 		switch {
+		case isHelp(a):
+			persistenceHelp(e.Stdout)
+			return ok
 		case a == "--json":
 			flags = append(flags, a)
 		case strings.HasPrefix(a, "-"):
@@ -231,9 +237,10 @@ func help(e Env, w io.Writer) {
 	fmt.Fprintln(w)
 	table(w, lines(e))
 	fmt.Fprintln(w, `
---help on any of them shows its options, as in ephemeral update --help. The commands that
-change the machine ask first; the ones that only look don't need sudo. Each also has its own
-name, such as ephemeral-update, which works as before.`)
+--help on any of them shows its options, as in ephemeral update --help. In a terminal, a new
+release and going back to an older system are asked about first; a plain update rebuilds, and
+apps add, apps remove and pass settings save, straight away. The ones that only look don't
+need sudo. Each also has its own name, such as ephemeral-update, which works as before.`)
 }
 
 func groupHelp(w io.Writer, word string, g []commands.Command) {

@@ -82,14 +82,14 @@ sudo ephemeral doctor lost
 
 ### After a reboot
 
-The previous boot's `/` isn't deleted straight away. It stays until the next boot, and never more than a day after this one, counting time asleep, so a file that should have been kept can still be got back:
+Each boot starts with a fresh `/`. By default the previous one can still be got back until the next boot, or until it's cleaned up about 24 hours after this one: a timer looks every hour, and only while the machine is on. So a file that should have been kept isn't lost yet:
 
 ```bash
 sudo ephemeral doctor previous
 sudo ephemeral doctor previous copy /var/lib/something/state.db ~/state.db
 ```
 
-The first lists what that boot wrote outside the kept paths. The second copies a file or folder out with its owner and mode, to a place that doesn't exist yet. Then keep the path, as below, so it isn't lost again. `ephemeral doctor` says until when the previous `/` is there. To have `/` deleted at every boot instead, as before 6.10.0, put `ephemeral.keepPreviousRoot = false;` in [your own modules](customizing.md#your-own-modules).
+The first lists what that boot wrote outside the kept paths. The second copies a file or folder out with its owner and mode, to a place that doesn't exist yet. Then keep the path, as below, so it isn't lost again. `ephemeral doctor` says until when the previous `/` is there. To have `/` deleted at every boot instead, as before 6.10.0, put `ephemeral.keepPreviousRoot = false;` in [your own modules](customizing.md#your-own-modules). Neither is secure erasure: what was in a deleted `/` can stay on the disk, inside its encryption, until something is written over it.
 
 None of these change anything. Adding a path to what's kept is up to you, as below.
 
@@ -113,7 +113,7 @@ None of these change anything. Adding a path to what's kept is up to you, as bel
 
 A field that can't be known is null, never left out. File contents are never read, and the host name isn't in it.
 
-`ephemeral doctor lost --json` lists the files written on `/` since boot that aren't kept, outside `/tmp`: `version` (1), `since` (the boot time), `complete` (false without sudo, when folders only root can read were skipped) and `paths`. It walks the whole root file system, so it takes a few seconds.
+`ephemeral doctor lost --json` lists the files written on `/` since boot that aren't kept, outside `/tmp`: `version` (1), `since` (the boot time), `complete` (false without sudo, when folders only root can read were skipped) `paths`, and `rebuilt` (the ones among them that are made again at every boot, so nothing is lost with them). It walks the whole root file system, so it takes a few seconds.
 
 ### What it can't tell
 

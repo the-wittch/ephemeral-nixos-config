@@ -46,15 +46,30 @@ gum_selected() {
 
 # A gum menu of the values given for a setting, shown as they're named in
 # modules/settings/_choices.nix; prints the value picked. Args: setting, header, current value,
-# then the values in order.
+# then the values in order. A current value that isn't one of them gets a row of its own.
 # shellcheck disable=SC2154,SC2329
 pick_setting() {
-  local key=$1 header=$2 current=$3 v picked
+  local key=$1 header=$2 current=$3 v picked row=
   shift 3
-  picked=$(for v in "$@"; do printf '%s\n' "${menu_label["$key/$v"]}"; done |
-    gum choose --header "$header" --selected "$(gum_selected "${menu_label["$key/$current"]:-}")") || return 1
   for v in "$@"; do
-    [[ $picked == "${menu_label["$key/$v"]}" ]] && printf '%s\n' "$v"
+    [[ $v != "$current" ]] || row=${menu_label["$key/$v"]}
+  done
+  [[ -n $row ]] || set -- "$current" "$@"
+  picked=$(for v in "$@"; do printf '%s\n' "${menu_label["$key/$v"]:-$v, as it is now}"; done |
+    gum choose --header "$header" --selected "$(gum_selected "${row:-$current, as it is now}")") || return 1
+  for v in "$@"; do
+    [[ $picked == "${menu_label["$key/$v"]:-$v, as it is now}" ]] && printf '%s\n' "$v"
   done
   return 0
+}
+
+# The text console's font has none of the symbols used elsewhere; these are the ones the ephemeral
+# command shows there.
+# shellcheck disable=SC2329 # only ephemeral-doctor calls it
+console_symbols() {
+  if [[ ${TERM:-} == linux ]]; then
+    sed -e 's/●/■/g; s/○/·/g; s/◐/+/g; s/✗/x/g; s/✓/ok/g; s/→/->/g; s/…/.../g'
+  else
+    cat
+  fi
 }

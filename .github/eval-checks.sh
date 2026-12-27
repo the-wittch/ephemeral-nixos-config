@@ -17,7 +17,7 @@ esac
 
 if [[ ! -f settings.json || ! -f hardware-configuration.nix ]]; then
   echo "error: run it from the repo root, after:" >&2
-  echo "  cp settings.example.json settings.json" >&2
+  echo "  echo '{\"username\": \"nixuser\"}' >settings.json" >&2
   echo "  cp hardware-configuration.example.nix hardware-configuration.nix" >&2
   exit 1
 fi

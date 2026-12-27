@@ -7,9 +7,10 @@ on:
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
-# per event kind, so opened and labeled don't cancel each other
+# Per event kind, so opened and labeled don't cancel each other. On a release PR they do: both run
+# everything, so the later one replaces the earlier.
 concurrency:
-  group: ci-${{ github.ref }}-${{ github.event.action || github.event_name }}
+  group: ci-${{ github.ref }}-${{ startsWith(github.head_ref, 'release/v') && 'release' || github.event.action || github.event_name }}
   cancel-in-progress: true
 
 permissions:
@@ -49,6 +50,16 @@ jobs:
             echo "::error::$next isn't newer than $last, the latest release. Close this and let the next weekly run open one."
             exit 1
           fi
+      # the weekly release moves it, but a release by hand after that one wouldn't
+      - name: the upgrade tests start from the last release
+        if: startsWith(github.head_ref, 'release/v')
+        run: |
+          last=$(git tag --list 'v*.*.*' --sort=-v:refname | head -n 1)
+          pinned=$(jq -r .tag tests/upgrade/previous.json)
+          if [[ $pinned != "$last" ]]; then
+            echo "::error::tests/upgrade/previous.json is $pinned, but the last release is $last. Put this in it: $(jq -cn --arg tag "$last" --arg rev "$(git rev-list -n 1 "$last")" '{tag: $tag, rev: $rev}')"
+            exit 1
+          fi
       - name: what changed
         id: changes
         run: ./.github/changed.sh
@@ -56,7 +67,7 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-        if: steps.changes.outputs.code == 'true'
+        if: steps.changes.outputs.code == 'true' || steps.changes.outputs.docs == 'true'
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - name: workflow lint
@@ -73,11 +84,28 @@ jobs:
       - name: nixfmt
         if: steps.changes.outputs.code == 'true'
         run: git ls-files -z '*.nix' | xargs -0 nix run --inputs-from path:. nixpkgs#nixfmt -- --check
-      - name: example settings
+      # only the Go modules fail it: the standard library comes with nixpkgs' Go, which the weekly
+      # update moves on, so those are shown as warnings
+      - name: govulncheck
         if: steps.changes.outputs.code == 'true'
+        timeout-minutes: 5
+        working-directory: scripts/ephemeral
+        env:
+          CGO_ENABLED: "0"
         run: |
-          cp settings.example.json settings.json
+          nix shell --inputs-from path:../.. nixpkgs#go nixpkgs#govulncheck -c govulncheck -format json ./... >"$RUNNER_TEMP/vuln.json"
+          jq -r '.finding? // empty | select(.trace[0].module == "stdlib") | "::warning::\(.osv) in the Go standard library, fixed in \(.fixed_version)"' "$RUNNER_TEMP/vuln.json" | sort -u
+          jq -e -s '[.[].finding? // empty | select(.trace[0].module != "stdlib")] | length == 0' "$RUNNER_TEMP/vuln.json"
+      - name: example settings
+        if: steps.changes.outputs.code == 'true' || steps.changes.outputs.docs == 'true'
+        run: |
+          echo '{"username": "nixuser"}' >settings.json
           cp hardware-configuration.example.nix hardware-configuration.nix
+      # when code changed too, the flake check below builds them
+      - name: commands and settings the docs name
+        if: steps.changes.outputs.code != 'true' && steps.changes.outputs.docs == 'true'
+        timeout-minutes: 10
+        run: nix build --no-link -L path:.#checks.x86_64-linux.doc-commands path:.#checks.x86_64-linux.settings-example
       - name: flake check
         if: steps.changes.outputs.code == 'true'
         timeout-minutes: 20
@@ -96,12 +124,14 @@ jobs:
           done
 
   # Skipped counts as passed, so these can be required checks that only cost time on a release PR,
-  # a PR given the boot-test label, or a manual run. Not on opened: a label given at creation also
-  # fires labeled. They start at once rather than after check, so a labeled run shows them pending
-  # straight away and the PR can't merge on the opened run's skipped results.
+  # a PR given the boot-test label, or a manual run. A release PR runs them on every event, by its
+  # branch's name, so it never has skipped results to merge on. For the label, not on opened: a
+  # label given at creation also fires labeled. They start at once rather than after check, so a
+  # labeled run shows them pending straight away.
   boot-test:
     if: >-
       github.event_name == 'workflow_dispatch'
+      || startsWith(github.head_ref, 'release/v')
       || (github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'boot-test'))
     runs-on: ubuntu-latest
     timeout-minutes: 80
@@ -133,7 +163,7 @@ jobs:
       - name: example settings
         if: steps.changes.outputs.code == 'true'
         run: |
-          cp settings.example.json settings.json
+          echo '{"username": "nixuser"}' >settings.json
           cp hardware-configuration.example.nix hardware-configuration.nix
       - name: boot
         if: steps.changes.outputs.code == 'true'
@@ -161,6 +191,7 @@ jobs:
     name: desktop-build (${{ matrix.desktop }})
     if: >-
       github.event_name == 'workflow_dispatch'
+      || startsWith(github.head_ref, 'release/v')
       || (github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'boot-test'))
     strategy:
       fail-fast: false
@@ -170,6 +201,9 @@ jobs:
             hosts: gnome-full gnome-minimal feat-network
           - desktop: plasma
             hosts: plasma-full plasma-minimal feat-pass
+            # NVIDIA's kernel modules are built against each new kernel, which is where they break;
+            # only the modules, since the rest of those hosts is GNOME's
+            modules: feat-nvidia-open feat-nvidia-legacy
           - desktop: niri
             hosts: niri-full niri-minimal feat-laptop
           - desktop: umbriel
@@ -197,17 +231,21 @@ jobs:
       - name: example settings
         if: steps.changes.outputs.code == 'true'
         run: |
-          cp settings.example.json settings.json
+          echo '{"username": "nixuser"}' >settings.json
           cp hardware-configuration.example.nix hardware-configuration.nix
       - name: build ${{ matrix.hosts }}
         if: steps.changes.outputs.code == 'true'
         timeout-minutes: 30
         env:
           HOSTS: ${{ matrix.hosts }}
+          MODULES: ${{ matrix.modules }}
         run: |
           attrs=()
           for host in $HOSTS; do
             attrs+=("path:.#nixosConfigurations.$host.config.system.build.toplevel")
+          done
+          for host in $MODULES; do
+            attrs+=("path:.#nixosConfigurations.$host.config.system.modulesTree")
           done
           nix build --no-link -L "${attrs[@]}"
 
@@ -218,6 +256,7 @@ jobs:
     name: more-boot-tests (${{ matrix.group }})
     if: >-
       github.event_name == 'workflow_dispatch'
+      || startsWith(github.head_ref, 'release/v')
       || (github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'boot-test'))
     strategy:
       fail-fast: false
@@ -262,7 +301,7 @@ jobs:
       - name: example settings
         if: steps.changes.outputs.code == 'true'
         run: |
-          cp settings.example.json settings.json
+          echo '{"username": "nixuser"}' >settings.json
           cp hardware-configuration.example.nix hardware-configuration.nix
       - name: ${{ matrix.group }}
         if: steps.changes.outputs.code == 'true'

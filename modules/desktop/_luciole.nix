@@ -1,5 +1,6 @@
 # nixpkgs master's package (NixOS/nixpkgs@466de99), as 26.11 doesn't have Luciole yet. It's
-# built from source until it's in NixOS's cache; use pkgs.luciole once 26.11 has it.
+# built from source until it's in NixOS's cache; noctalia.nix takes pkgs.luciole once 26.11 has it,
+# and this file can go.
 # Luciole's own flake would rebuild gdk-pixbuf and librsvg as well.
 # Adapted from upstream packaging: https://github.com/noctalia-dev/luciole/blob/v1.0.0/nix/package.nix
 {

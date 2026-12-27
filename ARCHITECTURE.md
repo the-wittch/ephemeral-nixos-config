@@ -40,9 +40,9 @@ Every fact the two repos share has one owner. The other side reads it from a rel
 
 Where things go:
 
-- **A setting**: its rule in `_rules.nix` if it has one, its option in `_schema.nix`, a row in `docs/settings.md`, its default in `settings.example.json`, and the aspect it switches in `host-builder.nix`. CI fails on a missing row or default, or a row that leaves out a value the setting can have. A setting picked from a menu has its values in `_choices.nix` instead. The contract carries the rule to the installer; asking about the setting on its screens is the installer's job.
+- **A setting**: its rule in `_rules.nix` if it has one, its option in `_schema.nix`, a row with its default in `docs/settings.md`, and the aspect it switches in `host-builder.nix`. CI fails on a missing row, a wrong default, or a row that leaves out a value the setting can have. A setting picked from a menu has its values in `_choices.nix` instead. The contract carries the rule to the installer; asking about the setting on its screens is the installer's job.
 - **An app**: one entry in `ephemeral.apps`. The installer and `ephemeral-apps` both list it from there.
-- **A desktop**: its entry in `_choices.nix`, its aspects in `modules/desktop/`, a test machine in `tests/<desktop>-full` and `tests/<desktop>-minimal`, and its full and minimal variants agreeing as `desktop-parity` checks. The installer offers it once it pins a release with it.
+- **A desktop**: its entry in `_choices.nix`, its aspects in `modules/desktop/`, a test machine in `tests/<desktop>-full` and `tests/<desktop>-minimal`, its full and minimal variants agreeing as `desktop-parity` checks, and its place in the `desktop-build` matrix in `ci.yml` and in `flake/tests/desktop-boot.nix`. The installer offers it once it pins a release with it.
 - **Anything else a machine does**: a file in `modules/`, as the module rules below say.
 
 ## Layout
@@ -87,7 +87,7 @@ Changing any of these is a breaking change and needs a migration for existing ma
 
 These hold on every machine, in every profile:
 
-1. **The disk passphrase and the login password never appear in a command line, an environment variable, a log, or a file other than the password hash** in `/persist/passwords/<user>`, mode 600, owned by root.
+1. **The disk passphrase and the login password never appear in a command line, an environment variable, a log, or a file other than the password hash** in `/persist/passwords/<user>`, mode 600, owned by root. One exception: disko, which the installer pipes the disk passphrase to, exports it to the programs it starts, where only root on the live system can read it.
 2. **No secret goes into `/persist/etc/nixos`**, or anywhere else built with `path:`. Those are copied into the world-readable Nix store, whatever `.gitignore` says. Secrets live in `/persist/etc/<name>`, owned by root with mode 600, and are read at runtime. `ephemeral-update` refuses to rebuild when the folder has a file named like a secret, a private key or token inside a file, or a token in a git remote URL. It can't see a secret that was committed and later deleted: that stays in `.git`, which goes into the store too.
 3. **Secret permissions are set again at every boot**, by tmpfiles rules next to the feature that owns the secret.
 4. **Root has no password. sudo is for `wheel`, with a password. The Nix daemon is for `wheel` only. Users are declared by the config** (`mutableUsers = false`).
@@ -109,7 +109,7 @@ What checks each one:
 | 5 | `exposure-eval`: firewall on, no open ports, SSH off and OpenSnitch on, on every desktop and profile, and on a server only port 22, with passwords, keyboard-interactive login and root refused; `features-eval`: a server without keys, and no desktop without `server`, don't build, and the initrd host key isn't in the store; `scripts-behaviour`: the boot copy of that key is sealed to PCR 7 with Secure Boot and a TPM; `remote-unlock` and `remote-unlock-sealed`: the passphrase over SSH at boot unlocks the disk, with the plain and the sealed key, and the running server refuses a password; `boot`: IPv4 and IPv6 refuse what isn't allowed, `sshd` isn't running, nothing new listens beyond loopback; `network-filter`: an unapproved program can't reach another machine while OpenSnitch runs, before it filters at boot, or after it crashes |
 | 6 | `sandbox-eval`, which finds the services from where they're defined |
 | 7, 8 | `settings-reject`, the installer's validation cases (shared by its Go and shell tests), and the script tests |
-| 9 | `boot`: the sysctls, kernel command line and blocked modules are in effect |
+| 9 | `exposure-eval`: none of the settings is gone, on any test machine; `boot`: the sysctls, kernel command line and blocked modules are in effect |
 | 10 | `features-eval`: `tpmUnlock` without `secureBoot` doesn't build; `scripts-behaviour`: enrolling binds to PCR 7 with a PIN and wipes only TPM slots; `tpm-unlock`: the PIN unlocks the disk, and the passphrase still does once wrong PINs have locked the TPM out |
 
 Encrypted DNS and Control D have no plaintext fallback: `boot` checks it with Control D, `features-eval` with a provider.
@@ -118,7 +118,7 @@ Encrypted DNS and Control D have no plaintext fallback: `boot` checks it with Co
 
 1. **One command per job.** `ephemeral-update` rebuilds, checks, rolls back and moves releases; `ephemeral-doctor` diagnoses. `ephemeral` is how a user reaches them, `ephemeral update` running `ephemeral-update` in its place with the same arguments, so it's one more name for each, never a second way of doing a job; it does nothing itself apart from displaying, and never adds sudo. Nothing tells a user to type `nixos-rebuild` or `path:` for an everyday job.
 2. **Every error says what to do next**, in plain words, with the command when there is one.
-3. **Commands that change the machine ask first** and say what they're about to change. Commands that only look don't need sudo.
+3. **Commands say what they're about to change**, and in a terminal ask before a new release, going back to an older system, or touching the disk's keys. A plain `ephemeral update`, `ephemeral apps add` and `remove`, and `ephemeral pass settings` do what they're told straight away. Commands that only look don't need sudo.
 4. **`ephemeral-update` only offers a newer, well-formed release tag**, shows what changed, and names a new major version before asking.
 5. **Commands on the small install** are the ones a machine needs before it has the full system: update, doctor, setup, password, backup, report and the LUKS header backup.
 
@@ -131,6 +131,7 @@ Encrypted DNS and Control D have no plaintext fallback: `boot` checks it with Co
 5. **The installer only moves to a config release once its install test passes** with that release.
 6. **CI workflows pin every action by commit, ask for their permissions per job, and keep tokens out of the checkout.** zizmor and actionlint check them.
 7. **Only a merge from `release/vX.Y.Z` makes a release from a `release vX.Y.Z` commit.** A pull request's title becomes its merge message, and anyone can open one.
+8. **One planned release a week.** Security fixes and fixes for lost data go out at once; the rest waits and ships together.
 
 A machine moving to a new release trusts GitHub: its answer for the newest release, over TLS, and the rulesets that keep tags from moving. Nothing on the machine checks a signature, and CI makes the weekly tags unsigned. Whoever controls the maintainer's account or `FLAKE_UPDATE_TOKEN`, which can push branches and turn on auto-merge, can publish a release every machine is offered. That's why the token has to be fine-grained: this repository's contents and pull requests only, with an expiry. The user still confirms each move, after seeing what changed.
 

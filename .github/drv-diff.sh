@@ -22,6 +22,9 @@ case ${1:-} in
     file=${2:?usage: drv-diff.sh compare <file>}
     now=$(current)
     changed=0
+    pairs=$(jq -rn --slurpfile a "$file" --argjson b "$now" '
+      ($a[0] | keys) + ($b | keys) | unique[] as $h
+      | [$h, ($a[0][$h] // null | tostring), ($b[$h] // null | tostring)] | @tsv')
     while IFS=$'\t' read -r host before after; do
       if [[ $before == "$after" ]]; then
         echo "same     $host"
@@ -34,9 +37,7 @@ case ${1:-} in
       else
         nix-diff "$before" "$after" | sed 's/^/  /'
       fi
-    done < <(jq -rn --slurpfile a "$file" --argjson b "$now" '
-      ($a[0] | keys) + ($b | keys) | unique[] as $h
-      | [$h, ($a[0][$h] // null | tostring), ($b[$h] // null | tostring)] | @tsv')
+    done <<<"$pairs"
     exit "$changed"
     ;;
   *)

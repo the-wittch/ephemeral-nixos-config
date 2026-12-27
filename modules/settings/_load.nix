@@ -1,16 +1,19 @@
-{ lib, flakeRoot }:
-
 let
   readData = import ./_read-data.nix;
-
+in
+{
+  lib,
+  flakeRoot,
   # a missing file must not become username nixuser
-  fromSettings = readData (flakeRoot + "/settings") (throw ''
+  fromSettings ? readData (flakeRoot + "/settings") (throw ''
     settings.json is not in this flake.
     Installed machine:
-      sudo nixos-rebuild switch --flake path:/persist/etc/nixos#nixos
+      ephemeral update
     Or copy /persist/etc/nixos/settings.json next to flake.nix.
-  '');
+  ''),
+}:
 
+let
   # the pass file can't turn itself on
   usePass =
     lib.warnIf (fromSettings.usePassSettings or false)
@@ -77,5 +80,8 @@ let
       }
     ];
   };
+  settings = evaluated.config.ephemeral.settings;
 in
-evaluated.config.ephemeral.settings
+# all of them now: a type is only checked once something reads the value, so a mistake in a setting
+# that's off would otherwise wait for the day it's turned on
+builtins.deepSeq settings settings

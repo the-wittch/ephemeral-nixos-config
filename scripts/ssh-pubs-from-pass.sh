@@ -18,7 +18,7 @@ usage() {
   cat <<'USAGE'
 ~/.ssh/<title>.pub from Proton Pass SSH items.
 
-  ssh-pubs-from-pass [--list | --debug | --dry-run] [--vault NAME] [--outdir DIR] [title...]
+  ephemeral pass ssh-keys [--list | --debug | --dry-run] [--vault NAME] [--outdir DIR] [title...]
 
 PASS_SSH_VAULT   default passSshVault from settings.json, or Personal
 PASS_SSH_DIR     default ~/.ssh
@@ -199,6 +199,7 @@ file_for_title() {
   printf '%s.pub' "$slug"
 }
 
+# called in an if, so nothing in it stops the script by itself
 write_one() {
   local title=$1
   local pub=$2
@@ -211,10 +212,12 @@ write_one() {
   fi
 
   umask 077
-  mkdir -p "$OUTDIR"
-  chmod 700 "$OUTDIR"
-  printf '%s\n' "$pub" >"$dest"
-  chmod 644 "$dest"
+  if ! mkdir -p "$OUTDIR" || ! chmod 700 "$OUTDIR" || ! printf '%s\n' "$pub" >"$dest.new" ||
+    ! chmod 644 "$dest.new" || ! mv -fT "$dest.new" "$dest"; then
+    rm -f "$dest.new"
+    echo "FAIL  $title  →  $dest" >&2
+    return 1
+  fi
   echo "OK    $title  →  $dest"
 }
 
@@ -277,7 +280,7 @@ if [[ $count -eq 0 ]]; then
     printf '  - %s (%s)\n' "$title" "${typ:-?}" >&2
   done
   echo >&2
-  echo "Try: ssh-pubs-from-pass --debug" >&2
+  echo "Try: ephemeral pass ssh-keys --debug" >&2
   exit 1
 fi
 

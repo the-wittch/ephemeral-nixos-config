@@ -7,7 +7,7 @@ On an installed machine, run it in `/persist/etc/nixos` to check a change, such 
 ```bash
 git clone https://github.com/the-wittch/ephemeral-nixos-config
 cd ephemeral-nixos-config
-cp settings.example.json settings.json
+echo '{"username": "nixuser"}' >settings.json
 cp hardware-configuration.example.nix hardware-configuration.nix
 nix run path:.#vm
 ```

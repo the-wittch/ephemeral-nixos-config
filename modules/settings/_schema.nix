@@ -60,7 +60,7 @@ in
     profile = mkOption {
       type = types.enum rules.profile;
       default = "full";
-      description = "minimal is the small first-boot system the installer sets up; full is everything here.";
+      description = "full is everything here; minimal is a plain desktop, or a server, without the dotfiles, theme and extras.";
     };
     nvidia = mkOption {
       type = types.enum rules.nvidia;
@@ -73,10 +73,10 @@ in
     batteryChargeLimit = mkOption {
       type = types.nullOr (types.ints.between 50 100);
       default = null;
-      description = "Stop charging the battery at this percentage, which is easier on it. Only on laptops whose firmware lets the kernel set it; ephemeral-setup offers it there.";
+      description = "Stop charging the battery at this percentage, which is easier on it. Only on laptops whose firmware lets the kernel set it; ephemeral setup offers it there.";
     };
     secureBoot = flag false "Secure Boot with keys made on this machine. The firmware steps are in docs/security.md.";
-    tpmUnlock = flag false "Unlock the disk with the TPM and a PIN, the passphrase as a fallback. Needs secureBoot; ephemeral-setup turns it on.";
+    tpmUnlock = flag false "Unlock the disk with the TPM and a PIN, the passphrase as a fallback. Needs secureBoot; ephemeral setup turns it on.";
     useControlD = flag false "DNS over TLS to Control D; the id is in /persist/etc/controld-resolver.";
     encryptedDns = mkOption {
       type = types.enum rules.encryptedDns;
@@ -101,18 +101,18 @@ in
     passSettingsVault = mkOption {
       type = matching "passSettingsVault";
       default = "Personal";
-      description = "Proton Pass vault for settings-from-pass.";
+      description = "Proton Pass vault for ephemeral pass settings.";
     };
     passSettingsItem = mkOption {
       type = matching "passSettingsItem";
       default = "nixos-settings";
-      description = "Proton Pass item for settings-from-pass.";
+      description = "Proton Pass item for ephemeral pass settings.";
     };
     usePassSshAgent = flag false "Proton Pass SSH agent at login, serving the keys in passSshVault.";
     passSshVault = mkOption {
       type = matching "passSshVault";
       default = "Personal";
-      description = "Proton Pass vault the SSH agent and ssh-pubs-from-pass read keys from.";
+      description = "Proton Pass vault the SSH agent and ephemeral pass ssh-keys read keys from.";
     };
   };
 }

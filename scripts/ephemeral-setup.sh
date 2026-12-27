@@ -5,9 +5,10 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-ephemeral-setup
-Switch between the minimal and full profile and turn the main options on or off,
-then rebuild. Run it again any time to change them.
+ephemeral setup
+Switch between the minimal and full profile, pick the desktop, time zone, language and
+keyboard, and turn the main options on or off, then rebuild. Enter at a question keeps
+what's there. Run it again any time to change something.
 USAGE
 }
 
@@ -20,7 +21,7 @@ case ${1:-} in
   *) usage_error ;;
 esac
 
-[[ $EUID -ne 0 ]] || die "run ephemeral-setup as your user; it asks for sudo when it needs it"
+[[ $EUID -ne 0 ]] || die "run ephemeral setup as your user; it asks for sudo when it needs it"
 require_tty
 flake=$(require_flake)
 refuse_secret_files "$flake"
@@ -28,70 +29,145 @@ refuse_secret_files "$flake"
 SETTINGS=$(settings_json "$flake")
 own_flake "$flake"
 
-# false is a value here, so it's told apart from a setting that isn't there
-get() { jq -r --arg k "$1" '.[$k] | if . == null then empty else . end' "$SETTINGS"; }
+# only what's answered differently from what it's now, as JSON, so nothing else in settings.json
+# changes: not a default that isn't in it, nor a value this doesn't know
+new='{}'
+change() { # <setting> <its value as JSON>
+  # shellcheck disable=SC2016 # jq's variables
+  new=$(jq -c --arg k "$1" --argjson v "$2" '.[$k] = $v' <<<"$new")
+}
+change_text() { change "$1" "$(jq -Rn --arg v "$2" '$v')"; }
 
 gum style --bold --foreground "$colour_accent" "Ephemeral Nix setup"
 echo
 
-# menu_profile, menu_encryptedDns, vault_re and custom_dns_re come from modules/settings, by way
-# of modules/packages/_prelude.nix
+# menu_profile, menu_desktop, menu_encryptedDns, vault_re and custom_dns_re come from modules/settings,
+# by way of modules/packages/_prelude.nix
+was=$(setting profile)
 # shellcheck disable=SC2154
-profile=$(pick_setting profile "Profile" "$(get profile || true)" "${menu_profile[@]}") || exit 0
-profile=${profile:-full}
+profile=$(pick_setting profile "Profile" "$was" "${menu_profile[@]}") || exit 0
+[[ $profile == "$was" ]] || change_text profile "$profile"
+
+desktop=$(setting desktop)
+if from_pass desktop; then
+  echo "The desktop, $desktop, comes from Proton Pass. Change it there, then: ephemeral pass settings"
+else
+  desktops=()
+  # shellcheck disable=SC2154
+  for k in "${menu_desktop[@]}"; do
+    # no desktop is for a server, which needs keys to log in with first
+    [[ $k == none && $desktop != none && $(setting server) != true ]] || desktops+=("$k")
+  done
+  picked=$(pick_setting desktop "Desktop" "$desktop" "${desktops[@]}") || exit 0
+  [[ $picked == "$desktop" ]] || change_text desktop "$picked"
+  desktop=$picked
+fi
+
+declare -A place=(
+  [timeZone]="Time zone, such as Europe/Berlin"
+  [locale]="Language, such as de_DE.UTF-8"
+  [keyboardLayout]="Keyboard layout, such as de, or us,de for two"
+  [keyboardVariant]="Keyboard variant, such as nodeadkeys (empty for the usual one)"
+)
+layout=$(setting keyboardLayout)
+variant=$(setting keyboardVariant)
+keep="Keep $(setting timeZone), $(setting locale), $layout${variant:+ ($variant)}"
+picked=$(printf '%s\n' "$keep" "Change them" |
+  gum choose --header "Time zone, language and keyboard" --selected "$(gum_selected "$keep")") || exit 0
+if [[ $picked == "Change them" ]]; then
+  for k in timeZone locale keyboardLayout keyboardVariant; do
+    if from_pass "$k"; then
+      echo "The time zone comes from Proton Pass. Change it there, then: ephemeral pass settings"
+      continue
+    fi
+    was=$(setting "$k")
+    value=$(gum input --header "${place[$k]}" --value "$was") || exit 0
+    [[ $value != "$was" ]] || continue
+    # shellcheck disable=SC2154
+    [[ $value =~ ^(${setting_re[$k]})$ ]] || die "'$value' doesn't fit, so nothing was changed. ${place[$k]}"
+    if [[ $k == timeZone && -d /etc/zoneinfo && ! -f /etc/zoneinfo/$value ]]; then
+      die "there's no time zone $value, so nothing was changed; timedatectl list-timezones has them all"
+    fi
+    change_text "$k" "$value"
+  done
+fi
 
 declare -A opt=(
   [extras]="Extra shell tools (atuin, fzf, bat, fastfetch, comma)"
   [useOpenSnitch]="OpenSnitch: ask before programs connect out"
   [usePassSshAgent]="Proton Pass SSH agent at login"
+  [useTailscale]="Tailscale VPN"
+  [fingerprint]="Fingerprint login and sudo (add a finger with fprintd-enroll)"
 )
-order=(extras useOpenSnitch usePassSshAgent)
-declare -A on=()
-
+order=(useTailscale fingerprint)
 if [[ $profile == full ]]; then
-  rows=()
-  selected=()
-  for k in "${order[@]}"; do
-    rows+=("${opt[$k]}")
-    current=$(get "$k")
-    if [[ $current == true || ($k == useOpenSnitch && -z $current) ]]; then
-      selected+=("${opt[$k]}")
-    fi
-  done
-  preselect=()
-  if ((${#selected[@]})); then
-    preselect=(--selected "$(gum_selected "${selected[@]}")")
-  fi
-  out=$(printf '%s\n' "${rows[@]}" |
-    gum choose --no-limit --header "Options: x to tick, enter when done" "${preselect[@]}") || exit 0
-  for k in "${order[@]}"; do
-    if grep -qxF "${opt[$k]}" <<<"$out"; then on[$k]=true; else on[$k]=false; fi
-  done
+  # OpenSnitch asks on the screen
+  [[ $desktop == none ]] || order=(useOpenSnitch "${order[@]}")
+  order=(extras usePassSshAgent "${order[@]}")
 fi
+declare -A on=()
+rows=()
+selected=()
+for k in "${order[@]}"; do
+  rows+=("${opt[$k]}")
+  [[ $(setting "$k") != true ]] || selected+=("${opt[$k]}")
+done
+preselect=()
+if ((${#selected[@]})); then
+  preselect=(--selected "$(gum_selected "${selected[@]}")")
+fi
+out=$(printf '%s\n' "${rows[@]}" |
+  gum choose --no-limit --header "Options: x to tick, enter when done" "${preselect[@]}") || exit 0
+for k in "${order[@]}"; do
+  if grep -qxF "${opt[$k]}" <<<"$out"; then on[$k]=true; else on[$k]=false; fi
+  [[ ${on[$k]} == "$(setting "$k")" ]] || change "$k" "${on[$k]}"
+done
 
-vault=$(get passSshVault)
 if [[ ${on[usePassSshAgent]:-false} == true ]]; then
-  vault=$(gum input --header "Proton Pass vault with your SSH keys" --value "${vault:-Personal}") || exit 0
+  was=$(setting passSshVault)
+  vault=$(gum input --header "Proton Pass vault with your SSH keys" --value "$was") || exit 0
   # shellcheck disable=SC2154
   [[ $vault =~ ^${vault_re}$ ]] ||
     die "the vault name can't be empty or have quotes, \$, backticks, backslashes or control characters"
+  [[ $vault == "$was" ]] || change_text passSshVault "$vault"
 fi
 
-dns=$(get encryptedDns)
+dns=$(setting encryptedDns)
+controld=$(setting useControlD)
 # Control D needs the full profile
 dns_order=()
 # shellcheck disable=SC2154
 for k in "${menu_encryptedDns[@]}"; do
   [[ $k == controld && $profile != full ]] || dns_order+=("$k")
 done
-[[ $profile == full && $(get useControlD) == true ]] && dns=controld
-dns=$(pick_setting encryptedDns "DNS" "${dns:-none}" "${dns_order[@]}") || exit 0
-dns=${dns:-none}
+both=
+if [[ $profile == full && $controld == true ]]; then
+  # only one of them can have the DNS, so a rebuild refuses both
+  [[ $dns == none ]] || both=1
+  dns=controld
+fi
+if [[ $dns == controld ]] && from_pass useControlD; then
+  echo "Control D is on through Proton Pass, so the DNS isn't asked about here."
+  both=
+else
+  was=$dns
+  dns=$(pick_setting encryptedDns "DNS" "$was" "${dns_order[@]}") || exit 0
+  if [[ $dns != "$was" || -n $both ]]; then
+    if [[ $dns == controld ]]; then
+      change_text encryptedDns none
+      change useControlD true
+    else
+      change_text encryptedDns "$dns"
+      # on the small install Control D is ignored, so it's left alone there
+      if [[ $controld == true && ($profile == full || $dns != none) ]]; then change useControlD false; fi
+    fi
+  fi
+fi
 
-servers=
 if [[ $dns == custom ]]; then
+  was=$(setting customDns)
   servers=$(gum input --width 0 --header "Servers as address#name, separated by spaces, e.g. 194.242.2.2#dns.mullvad.net" \
-    --value "$(jq -r '.customDns // [] | join(" ")' "$SETTINGS")") || exit 0
+    --value "$was") || exit 0
   [[ -n ${servers// /} ]] || die "no servers given"
   read -ra list <<<"$servers"
   for s in "${list[@]}"; do
@@ -100,14 +176,15 @@ if [[ $dns == custom ]]; then
     [[ $s =~ ^${custom_dns_re}$ ]] ||
       die "$s isn't address#name, such as 194.242.2.2#dns.mullvad.net"
   done
+  # shellcheck disable=SC2016 # jq's variable
+  [[ "${list[*]}" == "$was" ]] || change customDns "$(jq -cn '$ARGS.positional' --args "${list[@]}")"
 fi
 
 # The TPM key is bound to Secure Boot being on, with this machine's keys; without that, the PIN
 # alone would guard the disk.
-tpm=$(get tpmUnlock)
-tpm=${tpm:-false}
+tpm=$(setting tpmUnlock)
 tpm_action=
-if tpm_present && [[ $(get secureBoot) == true ]] && secure_boot_on; then
+if tpm_present && [[ $(setting secureBoot) == true ]] && secure_boot_on; then
   unlock_pass="The passphrase"
   unlock_tpm="A TPM PIN, with the passphrase as the fallback"
   unlock_again="A TPM PIN, enrolled again after a firmware, key or revocation list change"
@@ -122,23 +199,20 @@ if tpm_present && [[ $(get secureBoot) == true ]] && secure_boot_on; then
   case $picked in
     "$unlock_tpm")
       [[ $tpm == true ]] || tpm_action=enroll
-      tpm=true
       ;;
     "$unlock_again")
       tpm_action=enroll
-      tpm=true
       ;;
     *)
       [[ $tpm == false ]] || tpm_action=remove
-      tpm=false
       ;;
   esac
 elif [[ $tpm == true ]]; then
-  echo "TPM unlock stays as it is; changing it needs a TPM and Secure Boot on. ephemeral-doctor says more."
+  echo "TPM unlock stays as it is; changing it needs a TPM and Secure Boot on. ephemeral doctor says more."
 fi
 
 # only offered where the firmware lets the kernel set it
-limit=$(get batteryChargeLimit)
+limit=$(setting batteryChargeLimit)
 limit_set=false
 for threshold in "${EPHEMERAL_ROOT:-}"/sys/class/power_supply/BAT*/charge_control_end_threshold; do
   if [[ -e $threshold ]]; then limit_set=true; fi
@@ -160,9 +234,10 @@ if [[ $limit_set == true ]]; then
   picked=$(printf '%s\n' "${choices[@]}" |
     gum choose --header "Battery charging" --selected "$(gum_selected "$current")") || exit 0
   case $picked in
-    "$full_charge") limit= ;;
-    "$at80") limit=80 ;;
-    "$at60") limit=60 ;;
+    "$current") ;;
+    "$full_charge") change batteryChargeLimit null ;;
+    "$at80") change batteryChargeLimit 80 ;;
+    "$at60") change batteryChargeLimit 60 ;;
   esac
 fi
 
@@ -172,45 +247,26 @@ if [[ -n $tpm_action ]]; then
   if [[ $tpm_action == enroll ]]; then
     echo "systemd-cryptenroll asks for the disk passphrase, then the new PIN twice."
     tpm_enroll "$luks" || die "the TPM wasn't enrolled; nothing changed"
+    [[ $tpm == true ]] || change tpmUnlock true
   else
     echo "systemd-cryptenroll asks for the disk passphrase to remove the TPM slot."
     tpm_remove "$luks" || die "the TPM slot wasn't removed; nothing changed"
+    change tpmUnlock false
   fi
 fi
 
-args=(--arg profile "$profile" --arg dns "$dns" --arg servers "$servers" --argjson tpm "$tpm")
-# shellcheck disable=SC2016 # jq variables
-filter='.profile = $profile | .encryptedDns = (if $dns == "controld" then "none" else $dns end) | if $dns == "custom" then .customDns = ($servers | split(" ") | map(select(. != ""))) else . end | .tpmUnlock = $tpm'
-# only one of them can have the DNS; on the small install Control D is ignored, so it's left alone there
-if [[ $profile == full ]]; then
-  # shellcheck disable=SC2016
-  filter+=' | .useControlD = ($dns == "controld")'
-elif [[ $dns != none ]]; then
-  filter+=' | .useControlD = false'
+if [[ $new == '{}' ]]; then
+  echo "Nothing to change in $SETTINGS."
+else
+  # shellcheck disable=SC2016 # jq's variable
+  jq_edit "$SETTINGS" --argjson new "$new" '. + $new
+    | if ($new | has("batteryChargeLimit")) and .batteryChargeLimit == null then del(.batteryChargeLimit) else . end'
+  echo "Saved $SETTINGS"
 fi
-if [[ $limit_set == true ]]; then
-  args+=(--arg limit "$limit")
-  # shellcheck disable=SC2016
-  filter+=' | if $limit == "" then del(.batteryChargeLimit) else .batteryChargeLimit = ($limit | tonumber) end'
-fi
-if [[ $profile == full ]]; then
-  for k in "${order[@]}"; do
-    args+=(--argjson "$k" "${on[$k]}")
-    filter+=" | .$k = \$$k"
-  done
-  if [[ ${on[usePassSshAgent]} == true ]]; then
-    args+=(--arg vault "$vault")
-    # shellcheck disable=SC2016
-    filter+=' | .passSshVault = $vault'
-  fi
-fi
-
-jq_edit "$SETTINGS" "${args[@]}" "$filter"
-echo "Saved $SETTINGS"
 echo
 
 gum confirm "Rebuild now? This downloads a lot the first time." || {
-  echo "Rebuild later with: ephemeral-update"
+  echo "Rebuild later with: ephemeral update"
   exit 0
 }
 ephemeral-update
@@ -219,16 +275,23 @@ echo
 gum style --bold "Next"
 echo "- Log out and back in, so the desktop picks up the new setup."
 if [[ $profile == full ]]; then
-  echo "- Run ephemeral-apps to pick extra apps."
+  echo "- Run ephemeral apps to pick extra apps."
   if [[ ${on[usePassSshAgent]} == true ]]; then
     echo "- Run pass-cli login if you haven't, then log out and back in once more."
   fi
   if [[ $dns == controld ]]; then
-    echo "- Run controld-setup if you haven't entered your Control D resolver id yet."
+    echo "- Run ephemeral dns if you haven't entered your Control D resolver id yet."
   fi
+fi
+if [[ ${on[fingerprint]} == true ]]; then
+  echo "- Run fprintd-enroll to add a finger, if you haven't."
+fi
+if [[ ${on[useTailscale]} == true ]]; then
+  echo "- Run sudo tailscale up to join your network, if you haven't."
 fi
 if [[ $tpm_action == enroll ]]; then
   echo "- At the next boot the disk asks for the TPM PIN. A wrong one is asked for again until the TPM stops taking guesses; then it asks for the passphrase."
+  echo "- Keep the passphrase: a firmware update can make the boot ask for it. For a recovery key to write down, see /etc/ephemeral/docs/security.md."
 elif [[ $tpm_action == remove ]]; then
   echo "- From the next boot the disk asks for the passphrase again."
 fi

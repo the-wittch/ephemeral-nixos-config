@@ -1,0 +1,17 @@
+{
+  "catalog": {
+    "firefox": { "category": "Browsers", "default": true, "desktops": [] },
+    "tweaks": { "category": "Utilities", "default": true, "desktops": ["gnome"] },
+    "discover": { "category": "Utilities", "default": false, "desktops": ["plasma"] },
+    "steam": { "category": "Gaming", "default": false, "desktops": [] },
+    "htop": { "category": "Terminal", "default": true, "desktops": [] }
+  },
+  "cases": [
+    { "desktop": "gnome", "apps": [], "picked": ["firefox", "htop", "tweaks"] },
+    { "desktop": "plasma", "apps": [], "picked": ["firefox", "htop"] },
+    { "desktop": "gnome", "apps": ["-firefox", "discover", "steam"], "picked": ["htop", "steam", "tweaks"] },
+    { "desktop": "plasma", "apps": ["-htop", "discover", "tweaks"], "picked": ["discover", "firefox"] },
+    { "desktop": "none", "apps": [], "picked": ["htop"] },
+    { "desktop": "none", "apps": ["-htop", "steam"], "picked": ["steam"] }
+  ]
+}

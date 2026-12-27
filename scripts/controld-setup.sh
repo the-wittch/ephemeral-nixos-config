@@ -4,13 +4,13 @@
 set -euo pipefail
 
 if ! command -v gum >/dev/null; then
-  echo "Need gum on PATH (rebuild so controld-setup is installed)." >&2
+  echo "Need gum on PATH (rebuild so ephemeral dns is installed)." >&2
   exit 1
 fi
 
 usage() {
   cat <<'USAGE'
-controld-setup [--from-pass [pass://VAULT/ITEM/FIELD]]
+ephemeral dns [--from-pass [pass://VAULT/ITEM/FIELD]]
 Set or turn off the Control D resolver id. It's kept in /persist/etc/controld-resolver,
 readable only by root, and useControlD is set in settings.json.
 --from-pass takes the id from Proton Pass and turns Control D on, by default from the
@@ -157,4 +157,4 @@ fi
 echo
 gum style --bold "Next:"
 gum style "  ephemeral update"
-gum style "  (if names don't resolve now, so it can't download, docs/troubleshooting.md has a way round it)"
+gum style "  (if names don't resolve now, so it can't download, /etc/ephemeral/docs/troubleshooting.md has a way round it)"

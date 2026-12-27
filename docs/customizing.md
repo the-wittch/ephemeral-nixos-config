@@ -27,6 +27,8 @@ Every `.nix` file in `/persist/etc/nixos/modules/` is loaded the same way. These
 | `flake.modules.homeManager.base`, `flake.modules.homeManager.dotfiles` | your user (full system only; the small install has no Home Manager) |
 | `flake.modules.nixos.extras`, `flake.modules.homeManager.extras` | full profile with `"extras": true` |
 
+Spell the name as it is here: one that isn't in the table is ignored without a warning.
+
 A file in `modules/` can add to any of them:
 
 ```nix
@@ -102,5 +104,9 @@ If you'd rather work in a clone of this repo, put your files in `modules/local/`
 ```
 
 `modules/local/_example.nix` has more of these, commented out.
+
+The whole theme goes with `stylix.enable = lib.mkForce false` in `flake.modules.nixos.pc`.
+
+`system.stateVersion` says which NixOS release a machine's data was made for. It's `"25.05"` here. Leave it alone on a machine that's already installed; a new one can set its own in `flake.modules.nixos.pc` before its first boot.
 
 What's left can't be taken out one at a time: Ghostty, git and the other tools in `modules/cli-tools.nix`, and the apps each desktop needs to open files, such as Nautilus and Text Editor on GNOME or Kate, Okular and Gwenview on Plasma. Each of those is one entry in a package list, and NixOS can't remove one entry from a list. `lib.mkForce` on `environment.systemPackages` replaces the whole list, everything else in it included, so don't use it for this.

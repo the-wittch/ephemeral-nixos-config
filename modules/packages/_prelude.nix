@@ -10,6 +10,10 @@ let
   backup = import ../_backup.nix;
   categories = import ../apps/_categories.nix;
   libDir = ../../scripts/lib;
+  defaults = lib.mapAttrs (_: option: option.default) (
+    lib.filterAttrs (_: option: option ? default)
+      (lib.evalModules { modules = [ ../settings/_schema.nix ]; }).options.ephemeral.settings
+  );
   array = name: list: "${name}=(${lib.escapeShellArgs list})\n";
 in
 # in one group, so the one directive covers them: no command uses them all
@@ -25,6 +29,18 @@ in
 + "backup_repo_re=${lib.escapeShellArg backup.repository}\n"
 + array "app_categories" categories
 + array "pass_keys" pass
+# what each setting may be, as a rebuild checks it
++ "declare -A setting_re=(\n"
++ lib.concatStrings (
+  lib.mapAttrsToList (
+    key: rule:
+    "  [${key}]=${
+        lib.escapeShellArg (if lib.isList rule then lib.concatStringsSep "|" rule else rule)
+      }\n"
+  ) rules
+)
++ ")\n"
++ "settings_defaults=${lib.escapeShellArg (builtins.toJSON defaults)}\n"
 # menu_<setting> lists a menu's values in order; menu_label has "<setting>/<value>"
 + lib.concatStrings (
   lib.mapAttrsToList (key: entries: array "menu_${key}" (map (c: c.value) entries)) choices

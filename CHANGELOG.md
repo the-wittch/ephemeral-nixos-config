@@ -2,22 +2,46 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
-## 6.10.6
+## 6.11.0
 
 ### Changed
 
 - `ephemeral update` waits for the next boot when the config keeps a path that has files in it already. Switching live put an empty folder over them until the reboot, and if a program wrote to it before then, the old files weren't copied to `/persist`.
-- When moving to a new release fails, `ephemeral update` puts `flake.nix` and `flake.lock` back, so the machine stays on the release it runs. Before, it was left pinned to the new one, and `ephemeral doctor` said it was on the newest release.
+- When moving to a new release fails, `ephemeral update` puts `flake.nix` and `flake.lock` back, so the machine stays on the release it runs. Before, it was left pinned to the new one, and `ephemeral doctor` said it was on the newest release. A switch that fails halfway goes back too, as the next boot starts the old release.
 - `ephemeral doctor` says when the last scheduled backup finished and warns when that's three days ago or more, or never. It also warns when the running system's packages are over a month old, whatever the newest release is.
 - `ephemeral shares`, `ephemeral dns` and `ephemeral pass settings` offer to make the config folder yours first, as `ephemeral setup` does. They used to stop half way when it still belonged to root.
 - After restoring a kept system folder, such as `/persist/var/lib/bluetooth`, `ephemeral snapshot restore` says it takes a reboot.
-
 - `usePassSettings` gives a warning: it goes away in the next major version. Copy what's in `settings.from-pass.json` into `settings.json`. The Proton Pass SSH agent doesn't use it and stays as it is.
 - Releases may be deleted once they're 90 days old. A machine that pins one still builds.
+- `ephemeral setup` also asks for the desktop, the time zone, language and keyboard, Tailscale and fingerprint login, on the small install too. Enter at a question keeps what's there, and only what you change is written to `settings.json`. Before, it filled in the defaults of the options it asked about.
+- In a terminal, `ephemeral update --previous` and `--as-installed` ask first. A script that calls them goes on as before.
+- `ephemeral update` takes `--now` anywhere, and refuses words it doesn't know and options that don't go together before it does anything. Options for `nh` go after `--`.
+- `ephemeral backup save` saves all of `/persist/etc/nixos`, your own modules and `settings.from-pass.json` included, apart from the git history.
+- `ephemeral backup setup add` refuses a folder that's in memory, on the disk it's a backup of, or not there because its disk isn't plugged in.
+- Podman no longer removes unused images and stopped containers every week. It also deleted stopped containers made with `sudo podman`. To clean up yourself: `podman system prune`. `virtualisation.podman.autoPrune.enable = true` in a module of yours turns the weekly one back on.
+- Messages name the commands as `ephemeral --help` lists them. The older names still work.
+- `ephemeral report` leaves out drive serial numbers, MAC addresses and Control D ids from the logs. It says which desktop runs and which one the next rebuild has.
+- `settings.example.json` is gone; [docs/settings.md](docs/settings.md) lists every setting with its default. A `settings.json` only needs `username`.
+- A wrong value in `settings.json` stops the rebuild even when nothing uses that setting yet. It used to be found only once another setting turned it on.
+- Unticking a Flatpak in `ephemeral apps` removes it only if ticking it installed it. One that was there before is left alone, and so is one ticked in 6.10.5 or earlier, when that wasn't recorded: remove it with `flatpak uninstall --user <id>`.
+- A machine without a desktop no longer gets the desktop theme: no cursor, fonts or GTK and Qt settings.
+- OpenVPN is an app in `ephemeral apps` like the other VPNs, ticked by default. Untick it to leave it out.
+- When a dotfile takes the place of a file a program wrote, only the newest `.hm-backup` is kept. A second one used to stop every dotfile from being set up.
+- The check for a new release runs once a day even if the machine was off at that time.
+- `ephemeral doctor lost` and the audit say which files are made again at every boot. `lost --json` has them in `rebuilt`.
+- `/etc/ephemeral/kept` is gone; `ephemeral doctor kept` prints the same list, from `/etc/ephemeral/kept.json`.
+- A setting that a module of yours changes, and a `-name` in `apps.json` that isn't an app, give a warning at the rebuild.
 
 ### Added
 
 - `ephemeral dns --from-pass` takes the Control D resolver id from Proton Pass.
+- The docs are on the machine, in `/etc/ephemeral/docs`, so a message that names a page helps without a network too.
+- `ephemeral help COMMAND` shows that command's options, and `--help` works on `ephemeral backup`, `pass` and `persistence` and their commands.
+- `ephemeral doctor` says when `settings.json`, `apps.json`, `smb-shares.json` or `backup.json` isn't valid JSON.
+- What to do about a forgotten disk passphrase, and how to add a recovery key, in [docs/security.md](docs/security.md#a-forgotten-disk-passphrase).
+- `stylix.enable = lib.mkForce false` turns the theme off on every desktop.
+- `system.stateVersion` and `home.stateVersion` can be set in a module without `mkForce`, for a new machine. Leave them alone on one that's installed.
+- `ephemeral apps list --json` has `flatpak_installed`, whether a Flatpak is really there.
 
 ### Fixed
 
@@ -25,10 +49,31 @@ Breaking changes are listed first in each release, with what to do about them. R
 - `ephemeral setup` offers the battery charge limit on laptops that have one. The question never came up.
 - A failing disk now shows a notification. smartd noticed it, but only wrote it to the journal.
 - A scheduled backup skipped on battery no longer counts as the last finished one in `ephemeral persistence` and the Ephemeral panel.
-- `ephemeral pass settings` leaves `settings.from-pass.json` as it was when Proton Pass can't be read. It used to write an empty one.
-- OpenSnitch lets the daily check for a new release through. It gave up before anyone could answer the prompt.
+- OpenSnitch lets the daily check for a new release through: that one request to `api.github.com`, and nothing else `curl` does there. It gave up before anyone could answer the prompt.
 - The Latin American keyboard layout (`latam`) and variants with capitals, such as German `T3`, are accepted.
 - [Backups](docs/backup.md) is right about what isn't in a backup, how to add it, and how to get everything back after a reinstall, also with only the Borg repository. [When something breaks](docs/troubleshooting.md) covers a full disk.
+- `ephemeral shares` no longer loses shares that are only in `smb-shares.json`. It kept a second list in `/persist/etc/smb/shares.list` and wrote the file from that. The file is the only list now: what's still only in the old one is added to it the first time you run the command, and the old list is renamed to `shares.list.old`. A share that's replaced keeps its password when the list can't be saved.
+- Moving to a new release locks it in a copy first, so `flake.nix` and `flake.lock` always belong together. If the move is cut off, by a power cut or a kill, the next `ephemeral update` goes back to the release that runs. What you edit meanwhile is kept.
+- `ephemeral pass settings` changes nothing unless every field could be read and has a value a rebuild takes. When Proton Pass couldn't be read it wrote an empty `settings.from-pass.json`, and a single field that couldn't be read was dropped.
+- `ephemeral setup` and `ephemeral apps` go by the settings a rebuild uses: with the desktop left out of `settings.json`, or set through Proton Pass, `ephemeral apps` offered the wrong apps.
+- `ephemeral snapshot restore` puts things back as they were when the copy fails, is stopped, or can't be put in place, and refuses a folder something is mounted on.
+- Two commands that save at the same moment, such as two apps ticked quickly in the panel, no longer undo each other. The app picker keeps what was added elsewhere while it was open.
+- `ephemeral backup setup` stops on a `backup.json` that's empty, cut off or not one list, instead of replacing it. `remove` no longer removes two repositories of the same name at once, and `--from-pass` says when nothing came from Proton Pass.
+- An app's data copied over from its Flatpak is copied again when the first copy was cut off.
+- A scheduled backup whose connection dies ends after a few minutes instead of holding off sleep.
+- `ephemeral update --previous` leaves the current system as the next boot's when the boot menu can't be changed. `ephemeral update` says when it couldn't reach GitHub to look for a newer release.
+- An empty host key for unlocking a server over SSH, left by a full disk or a power cut, is made again.
+- `ephemeral doctor --fix-root-reset` goes on from where it was stopped, and `ephemeral doctor previous copy` leaves nothing half copied.
+- `ephemeral doctor` and `ephemeral persistence` use words and plain symbols on the text console, whose font has no ✓ or ✗.
+- `ephemeral pass ssh-keys` says when it can't write a key.
+- The small install warns that SMB shares aren't mounted there, as it does for the other settings it ignores, and its welcome message names `ephemeral setup`.
+- Installing or removing a Flatpak that failed is tried again at the next login, and `ephemeral doctor` shows it. A removal that failed was forgotten.
+- With Secure Boot on, a boot loader that doesn't hold the menu's checksum is refused before it's signed.
+- With Control D, OpenSnitch lets the system's encrypted DNS through without asking, as it already did with `encryptedDns`.
+- The sandboxed firmware update helper is no longer replaced by the package's own.
+- The menu says when a report is still running, and doesn't start it twice.
+- Going to a path below a file in the persistence explorer stops at the file.
+- An error about a value in `smb-shares.json` or `backup.json` names the file.
 
 ## 6.10.5
 

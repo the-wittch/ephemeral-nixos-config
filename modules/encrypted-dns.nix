@@ -55,30 +55,5 @@ in
           DNSOverTLS = "yes";
         };
       };
-
-      services.opensnitch.rules.resolved-dns-over-tls = {
-        name = "resolved-dns-over-tls";
-        enabled = true;
-        action = "allow";
-        duration = "always";
-        operator = {
-          type = "list";
-          operand = "list";
-          list = [
-            {
-              type = "simple";
-              sensitive = false;
-              operand = "process.path";
-              data = "${config.systemd.package}/lib/systemd/systemd-resolved";
-            }
-            {
-              type = "simple";
-              sensitive = false;
-              operand = "dest.port";
-              data = "853";
-            }
-          ];
-        };
-      };
     };
 }

@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-luks-header-backup <file>
+ephemeral backup header <file>
 Copy the LUKS header of the root disk to <file>, which must be on another disk.
 USAGE
 }
@@ -17,6 +17,7 @@ case ${1:-} in
     ;;
   -*) usage_error ;;
 esac
+(($# == 1)) || usage_error
 
 dest=$1
 [[ ! -e $dest ]] || die "$dest already exists"
@@ -24,8 +25,7 @@ dir=$(dirname -- "$dest")
 [[ -d $dir ]] || die "no directory $dir"
 dir=$(cd -- "$dir" && pwd)
 
-luks=$(sudo cryptsetup status cryptroot | awk '$1 == "device:" { print $2 }')
-[[ -b $luks ]] || die "could not find the device behind cryptroot"
+luks=$(luks_device)
 
 check_offline_destination "$dir"
 

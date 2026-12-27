@@ -34,6 +34,33 @@
         };
       };
 
+      # resolved comes with encrypted DNS and Control D. Names have to resolve before anyone is at
+      # the desktop to answer, for the backups and Tailscale.
+      services.opensnitch.rules.resolved-dns-over-tls = lib.mkIf config.services.resolved.enable {
+        name = "resolved-dns-over-tls";
+        enabled = true;
+        action = "allow";
+        duration = "always";
+        operator = {
+          type = "list";
+          operand = "list";
+          list = [
+            {
+              type = "simple";
+              sensitive = false;
+              operand = "process.path";
+              data = "${config.systemd.package}/lib/systemd/systemd-resolved";
+            }
+            {
+              type = "simple";
+              sensitive = false;
+              operand = "dest.port";
+              data = "853";
+            }
+          ];
+        };
+      };
+
       # The daemon starts after the network is up, so the guard goes up first and opensnitchd's
       # ExecStartPost takes it down once it's filtering.
       boot.kernelModules = [ "nf_tables" ];

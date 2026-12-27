@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-ephemeral-restore <path>
+ephemeral snapshot restore <path>
 Bring back a file or folder in your home folder, or anywhere on /persist, as it was in one of
 the hourly snapshots. You pick the snapshot. What's there now is moved aside first, to
 <path>.before-restore-<time>, so the restore can be undone.
@@ -49,14 +49,20 @@ done < <(sudo find "$snapshots" -mindepth 1 -maxdepth 1 -name '[0-9]*' -printf '
 choice=$(printf '%s\n' "${found[@]}" | gum choose --header "Bring back $target as it was in which snapshot?") || exit 0
 n=${choice%% *}
 aside="/persist/$rel.before-restore-$(date +%Y%m%d-%H%M%S)"
+partial=$aside.partial
 # as you know the path: your home folder through /home
 shown=$aside
 [[ $rel == home/* ]] && shown=/${aside#/persist/}
+there() { sudo test -e "$1" || sudo test -L "$1"; }
+if sudo mountpoint -q "/persist/$rel" || { [[ $rel == home/* ]] && sudo mountpoint -q "/$rel"; }; then
+  die "something is mounted at $target, so it can't be moved aside; unmount that first"
+fi
+if there "$aside" || there "$partial"; then die "$shown is already there; try again in a second"; fi
 sudo test -d "$(dirname "/persist/$rel")" ||
   die "the folder it was in, $(dirname "$target"), is gone too; restore that instead"
 
 echo "This puts back $target as it was in snapshot $n (${choice#*  })."
-if sudo test -e "/persist/$rel" || sudo test -L "/persist/$rel"; then
+if there "/persist/$rel"; then
   echo "What's there now is moved to $shown, not deleted."
 fi
 ask "Restore it?" || exit 0
@@ -64,11 +70,26 @@ ask "Restore it?" || exit 0
 # a kept system folder is mounted where it's used, and the mount follows the folder that's moved
 mounted=
 [[ $rel == home/* ]] || ! findmnt "/$rel" >/dev/null 2>&1 || mounted=1
-if sudo test -e "/persist/$rel" || sudo test -L "/persist/$rel"; then
-  sudo mv -- "/persist/$rel" "$aside"
+# Copied under another name first, so what's there now is only moved once the copy is complete. -a
+# keeps the owner and permissions it had, so a file in your home folder is still yours.
+moved=
+put_back() {
+  if [[ -n $moved ]] && there "$aside" && ! there "/persist/$rel"; then
+    sudo mv -T -- "$aside" "/persist/$rel" ||
+      echo "What was there is at $shown; move it back with: sudo mv -T $(printf %q "$shown") $(printf %q "$target")" >&2
+  fi
+  sudo rm -rf -- "$partial"
+}
+trap put_back EXIT
+trap 'exit 130' INT TERM HUP
+sudo cp -a -- "$snapshots/$n/snapshot/$rel" "$partial" ||
+  die "it couldn't be copied out of the snapshot, so nothing was changed"
+if there "/persist/$rel"; then
+  moved=1
+  sudo mv -T -- "/persist/$rel" "$aside" || die "$target couldn't be moved aside, so nothing was changed"
 fi
-# -a keeps the owner and permissions it had, so a file in your home folder is still yours
-sudo cp -a -- "$snapshots/$n/snapshot/$rel" "/persist/$rel"
+sudo mv -T -- "$partial" "/persist/$rel" || die "the copy couldn't be put in place of $target"
+trap - EXIT INT TERM HUP
 echo "Restored $target from snapshot $n."
 if [[ -n $mounted ]]; then
   echo "The system keeps using the old one until you reboot. Do that now, and don't delete $shown before."

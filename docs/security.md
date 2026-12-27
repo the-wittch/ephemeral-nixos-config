@@ -3,7 +3,7 @@
 Found a security problem? Report it privately, as described in [SECURITY.md](../SECURITY.md).
 
 - The disk is LUKS2 with argon2id. `/boot` is not encrypted, so someone with the laptop in hand could swap the kernel or initrd for one that records the passphrase, unless [Secure Boot](#secure-boot) is on. TRIM passes through the encryption, which shows which blocks are in use but not what's in them.
-- `/` starts empty on every boot, so anything that isn't explicitly kept on `/persist` disappears. That undoes a mistake, but it won't get rid of malware. Anything running as you can hide in your home folder, in shell startup files or autostart entries, and the home folder is kept. With root it can also change `/persist`, the empty snapshot `/` is reset from, and the boot partition. And nothing is wiped until the next reboot anyway. Even then the previous boot's `/` stays on the disk until the boot after, or a day at most, so its files [can still be copied out](persistence.md#after-a-reboot). It isn't booted from, and it's inside the disk encryption like everything else; `ephemeral.keepPreviousRoot = false` deletes it at every boot instead.
+- `/` starts empty on every boot, so anything that isn't explicitly kept on `/persist` disappears. That undoes a mistake, but it won't get rid of malware. Anything running as you can hide in your home folder, in shell startup files or autostart entries, and the home folder is kept. With root it can also change `/persist`, the empty snapshot `/` is reset from, and the boot partition. And nothing is wiped until the next reboot anyway. Even then the previous boot's `/` stays on the disk until the boot after, or for about a day, so its files [can still be copied out](persistence.md#after-a-reboot). It isn't booted from, and it's inside the disk encryption like everything else; `ephemeral.keepPreviousRoot = false` deletes it at every boot instead. Deleting isn't erasing: the freed blocks keep what they had until they're trimmed or written again.
 - Users are defined by the config, so `passwd` doesn't stick. Change your password with `ephemeral password`. It asks twice and only replaces `/persist/passwords/$USER` once it has a valid hash, since an empty or broken file there locks you out at the next boot.
 - Everything in `/persist/etc/nixos` is copied into the Nix store at every rebuild, where any user and service can read it. `.gitignore` makes no difference, and the `.git` folder is copied too, so your machine flake's history ends up there. Keep secrets in `/persist/etc/<name>`, owned by root with mode 600, the way the Control D id and SMB passwords are kept. `ephemeral update` and `ephemeral setup` refuse to rebuild when the folder has a file named like a key or password, a private key or token inside a file, or a token in a git remote URL. They can't see a secret that was committed and deleted again: it's still in `.git`, so rewrite the history or start a fresh repo.
 - Root has no password. sudo is limited to the `wheel` group, and so is the Nix daemon.
@@ -14,14 +14,14 @@ Found a security problem? Report it privately, as described in [SECURITY.md](../
 - Unfree packages must be listed by name in `ephemeral.unfreePackages`.
 - On the full system, `nix-ld` lets prebuilt Linux programs run unpatched. Turn it off with `programs.nix-ld.enable = lib.mkForce false`.
 - Once `/persist/etc/nixos` is yours, which `ephemeral update` and `ephemeral setup` offer, anything running as you can change what the next rebuild installs as root. Leave it owned by root if that matters more than editing it without sudo.
-- The root services this repo adds run sandboxed by systemd, with a system call filter: Control D, Flathub, the default user picture, the check that `/` was reset, the snapshot setup, and the list of snapshot dates for the panel. The one that makes the credential key isn't, because it mounts that key into the running system; OpenSnitch's boot guard has all of it but a private network, since its rules go into the system's own; and systemd's own unit that saves the machine id keeps systemd's settings, with only its target changed to `/persist`. A check finds them by where they're defined, so a new one without a sandbox fails CI.
-- The firewall, OpenSnitch and the sandbox do different jobs. The firewall refuses connections coming in, OpenSnitch asks about programs connecting out, and the sandbox limits what a service can touch if it's broken into.
+- The root services this repo adds run sandboxed by systemd, with a system call filter: Control D, Flathub, the default user picture, the check that `/` was reset, the snapshot setup, and the list of snapshot dates for the panel. Two aren't: the one that makes the credential key, because it mounts that key into the running system, and the one that deletes the previous boot's `/`, because it mounts the whole btrfs; OpenSnitch's boot guard has all of it but a private network, since its rules go into the system's own; and systemd's own unit that saves the machine id keeps systemd's settings, with only its target changed to `/persist`. A check finds them by where they're defined, so a new one without a sandbox fails CI.
+- The firewall, OpenSnitch and the sandbox do different jobs. The firewall refuses connections coming in, OpenSnitch asks about programs connecting out, and the sandbox limits what a service can touch if it's broken into. OpenSnitch's rules are per program, so once `curl`, `ssh` or a browser is allowed, anything running as you can connect out through it.
 - On the full system, Syncthing's web page asks for a password, so an app in a sandbox that can still reach localhost, such as a Flatpak with network access, can't change what's shared. An app that can read `~/.config/syncthing` can still use the API key there.
 - The Proton Pass session is in your home folder, so anything running as you can reach it; see [SSH agent](features.md#ssh-agent).
 - Docker and virt-manager in `ephemeral apps` add you to the `docker` or `libvirtd` group, and either one lets anything running as you become root without your password.
 - On niri and Umbriel, Noctalia locks the screen after 10 idle minutes and before the laptop sleeps. Plasma and GNOME use their own lock settings. Super+Alt+L locks the screen on niri, Umbriel and GNOME, where GNOME's own Super+L works too. Plasma locks with Super+L; there, Super+Alt+L switches the keyboard layout.
 - smartd's desktop warnings go over the system bus, which lets any local process show you a notification. That's fine with the single user this setup has; turn it off with `services.smartd.notifications.systembus-notify.enable = false`.
-- With `fingerprint` on, a finger also works for `sudo`. To keep sudo on the password only, set `security.pam.services.sudo.fprintAuth = false` in a module of your own.
+- With `fingerprint` on, a finger also works for `sudo`, and for the desktop's admin prompts, `pkexec` and `run0`. To keep them on the password only, set `security.pam.services.sudo.fprintAuth = false` and `security.pam.services.polkit-1.fprintAuth = false` in a module of your own.
 
 ## What it connects to
 
@@ -37,7 +37,7 @@ Each request shows your IP address to that service, as any download would. What 
 
 ## What it trusts
 
-Everything installed comes from the release your `flake.nix` pins and the inputs its `flake.lock` fixes, built by NixOS's build farm and signed with its key, or built on your machine. A release tag can't be moved once pushed. That makes a change visible, not impossible: a compromised nixpkgs, Home Manager or other input would reach you through an update like any fix would. `ephemeral update` shows the changelog of each release before moving to it, and `--previous` goes back.
+Everything installed comes from the release your `flake.nix` pins and the inputs its `flake.lock` fixes, built by NixOS's build farm and signed with its key, or built on your machine. A release tag can't be moved once pushed. That makes a change visible, not impossible: a compromised nixpkgs, Home Manager or other input would reach you through an update like any fix would. So would a release from someone who got into the maintainer's GitHub account or its update token: nothing on the machine checks a signature. `ephemeral update` shows the changelog of each release before moving to it, and `--previous` goes back.
 
 ## Secure Boot
 
@@ -80,7 +80,7 @@ It doesn't help against someone who knows the PIN and has the laptop, nor agains
 Each secret has its own way to change it:
 
 - **Login password**: `ephemeral password`.
-- **Disk passphrase**: `sudo cryptsetup luksChangeKey /dev/disk/by-partlabel/disk-main-luks` asks for the current one, then the new one. The TPM PIN, if you use one, keeps working. LUKS header backups made before still open with the old passphrase, so make a new one with [`ephemeral backup header`](features.md#luks-header-backup) and destroy the old copies.
+- **Disk passphrase**: `sudo cryptsetup luksChangeKey /dev/disk/by-partlabel/disk-main-luks` asks for the current one, then the new one. The TPM PIN, if you use one, keeps working. LUKS header backups made before still open with the old passphrase, so make a new one with [`ephemeral backup header`](features.md#luks-header-backup) and destroy the old copies. See also [a forgotten passphrase](#a-forgotten-disk-passphrase).
 - **TPM PIN**: `ephemeral setup`, and pick the option that enrolls the PIN again. It asks for the passphrase, then the new PIN twice.
 - **The machine's SSH host key**, with SSH turned on: `sudo rm /persist/etc/ssh/ssh_host_*` and `sudo systemctl restart sshd`, which makes new ones. Computers that connect to this one then warn that the key changed, until you remove the old one from their `known_hosts`.
 - **Your own SSH keys**: in Proton Pass, if you use the [SSH agent](features.md#ssh-agent); otherwise the files in `~/.ssh`. Replace the public half wherever it's authorized, `sshKeys` on a server included.
@@ -90,3 +90,21 @@ Each secret has its own way to change it:
 - **Secure Boot keys**: only worth replacing if they leaked. That means Setup Mode again and new keys, as in [Secure Boot](#secure-boot), and the old ones stay in the snapshots until those expire.
 
 Run `ephemeral backup save` afterwards, so the copy of these off the machine is the current one.
+
+## A forgotten disk passphrase
+
+With a TPM PIN you hardly ever type the passphrase, and a firmware update can be what makes the boot ask for it. Try it now and then:
+
+```bash
+sudo cryptsetup open --test-passphrase /dev/disk/by-partlabel/disk-main-luks && echo "It's right."
+```
+
+As a second way in, add a recovery key, which systemd makes and shows once. It asks for the passphrase first. Write it down and keep it away from the machine, and make a new [LUKS header backup](features.md#luks-header-backup) afterwards, since an older one doesn't have it:
+
+```bash
+sudo systemd-cryptenroll --recovery-key /dev/disk/by-partlabel/disk-main-luks
+```
+
+The boot takes it in place of the passphrase, and changing the PIN leaves it alone.
+
+If you've forgotten the passphrase and have no recovery key, nothing can set a new one. While the machine still runs, or the PIN still opens it, [back up](backup.md) your home folder and run `ephemeral backup save`, then reinstall. Don't change Secure Boot or update the firmware before that.

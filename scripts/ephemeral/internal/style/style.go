@@ -1,6 +1,6 @@
 // Package style is how everything in ephemeral looks: the site's colours as terminal colours,
 // the glyphs, and the pieces each screen is built from. No screen sets a colour of its own.
-// The design and where each value comes from: designs/terminal-design.md in the maintainer repo.
+// The design is in DESIGN.md; tokens.json has where each value comes from.
 package style
 
 import (
@@ -59,7 +59,8 @@ type Glyphs struct {
 var rich = Glyphs{"●", "○", "◐", "?", "!", "▾ ", "▸ ", "›", "→", "─"}
 var console = Glyphs{"■", "·", "+", "?", "!", "v ", "> ", ">", "->", "-"}
 
-func pick() Glyphs {
+// Pick is the glyph set for the terminal TERM names.
+func Pick() Glyphs {
 	if os.Getenv("TERM") == "linux" || os.Getenv("EPHEMERAL_CONSOLE_GLYPHS") == "1" {
 		return console
 	}
@@ -67,7 +68,7 @@ func pick() Glyphs {
 }
 
 // G is the glyph set for this terminal.
-var G = pick()
+var G = Pick()
 
 type Class struct {
 	Glyph, Word string

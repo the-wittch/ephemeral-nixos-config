@@ -8,6 +8,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"ephemeral/internal/style"
 )
 
 func dir(p, class string) entry {
@@ -72,6 +74,9 @@ func run(t *testing.T, m model, cmd tea.Cmd, keys ...string) model {
 }
 
 func start(t *testing.T, w, h int) (model, *[]string) {
+	t.Setenv("EPHEMERAL_CONSOLE_GLYPHS", "")
+	t.Setenv("TERM", "xterm-256color")
+	style.G = style.Pick()
 	asked := &[]string{}
 	m := newModel(fakeLoader(t, asked))
 	next, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
@@ -159,6 +164,19 @@ func TestGoToOpensEachFolderOnTheWay(t *testing.T) {
 	m = run(t, m, nil, "g", "backspace", "x", "enter")
 	if !strings.Contains(m.status, "isn't there") {
 		t.Fatalf("going to a path that isn't there says nothing: %q", m.status)
+	}
+}
+
+func TestGoToBelowAFileStopsThere(t *testing.T) {
+	m, _ := start(t, 120, 30)
+	m.root.children = append(m.root.children, &node{entry: file("/notes", "ephemeral"), parent: m.root})
+	m = run(t, m, nil, "g", "backspace", "/notes/x", "enter")
+	if m.target != "" || !strings.Contains(m.status, "/notes isn't a folder") {
+		t.Fatalf("still going to %q, saying %q", m.target, m.status)
+	}
+	m = run(t, m, nil, "home", "down", "down", "down", "right") // /var, which has to keep the cursor
+	if got := m.selected().entry.Path; got != "/var" {
+		t.Fatalf("opening /var moved the cursor to %s", got)
 	}
 }
 

@@ -101,7 +101,7 @@
       systemd.services.initrd-ssh-host-key = {
         description = "Make the host key for unlocking over SSH";
         wantedBy = [ "multi-user.target" ];
-        unitConfig.ConditionPathExists = "!${initrdKey.boot}";
+        unitConfig.ConditionFileNotEmpty = "!${initrdKey.boot}";
         path = [
           pkgs.openssh
           pkgs.coreutils
@@ -111,7 +111,10 @@
           ReadWritePaths = [ "/persist/etc/ssh/initrd" ];
         };
         script = ''
-          [[ -e ${initrdKey.key} ]] || ssh-keygen -q -t ed25519 -N "" -C initrd -f ${initrdKey.key}
+          if [[ ! -s ${initrdKey.key} ]]; then
+            rm -f ${initrdKey.key}
+            ssh-keygen -q -t ed25519 -N "" -C initrd -f ${initrdKey.key}
+          fi
           install -m 600 ${initrdKey.key} ${initrdKey.boot}
         '';
       };

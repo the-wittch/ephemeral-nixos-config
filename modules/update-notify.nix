@@ -16,7 +16,9 @@
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnStartupSec = "10min";
-        OnUnitActiveSec = "1d";
+        # a monotonic timer stops while the machine sleeps, so on a laptop a day could take four
+        OnCalendar = "daily";
+        Persistent = true;
         RandomizedDelaySec = "1h";
       };
     };
@@ -41,6 +43,13 @@
             sensitive = false;
             operand = "dest.host";
             data = "api.github.com";
+          }
+          # curl can also send things there, so only this one request
+          {
+            type = "regexp";
+            sensitive = false;
+            operand = "process.command";
+            data = "^[^ ]*curl -fsS --max-time 5 https://api[.]github[.]com/repos/[^/ ]+/[^/ ]+/releases/latest$";
           }
         ];
       };

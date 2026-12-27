@@ -31,11 +31,29 @@ settings_json() {
   die "missing $dir/settings.json"
 }
 
-# shellcheck disable=SC2329 # not every command calls it
+# <setting>: what the next rebuild takes for it: from settings.json, or from Proton Pass's file where
+# that's merged over it, or else the default. A list has spaces between its entries; null is empty.
+# shellcheck disable=SC2154,SC2329 # from the prelude; not every command calls it
 setting() {
-  local file
-  file=$(settings_json "$(flake_dir)") || exit 1
-  jq -r --arg k "$1" '.[$k] // empty' "$file"
+  local dir file pass=/dev/null
+  dir=$(flake_dir)
+  file=$(settings_json "$dir") || exit 1
+  [[ ! -f $dir/settings.from-pass.json ]] || pass=$dir/settings.from-pass.json
+  # shellcheck disable=SC2016 # jq's variables
+  jq -r --arg k "$1" --argjson defaults "$settings_defaults" --slurpfile pass "$pass" '
+    (if .usePassSettings == true then $pass[0] // {} else {} end
+      | with_entries(select((.key | IN($ARGS.positional[])) or . == {key: "useControlD", value: true}))) as $over
+    | ($defaults + . + $over)[$k]
+    | if . == null then empty elif type == "array" then join(" ") else . end' "$file" --args "${pass_keys[@]}"
+}
+
+# <setting>: whether Proton Pass's file has the say on it
+# shellcheck disable=SC2329 # not every command calls it
+from_pass() {
+  local dir
+  dir=$(flake_dir)
+  [[ -f $dir/settings.from-pass.json && $(setting usePassSettings) == true ]] &&
+    jq -e --arg k "$1" 'has($k)' "$dir/settings.from-pass.json" >/dev/null
 }
 
 # the installer leaves the flake to root
@@ -58,6 +76,17 @@ own_flake() {
   sudo chown -R "$USER": "$1"
 }
 
+# One command at a time reads, changes and writes a file in the flake, so two started together
+# don't undo each other. The lock is on the folder itself, and goes with the command at the latest;
+# not held while something is asked, or across a rebuild.
+# shellcheck disable=SC2329 # not every command calls it
+lock_flake() {
+  exec {flake_lock}<"$1"
+  flock -w 30 "$flake_lock" || die "another command is changing $1; try again when it's done"
+}
+# shellcheck disable=SC2329 # not every command calls it
+unlock_flake() { exec {flake_lock}<&-; }
+
 # Replaces <dest> with standard input, as one rename, so it's never half written. With sudo only
 # when the folder or file still belongs to root.
 # shellcheck disable=SC2329 # not every command calls it
@@ -79,14 +108,22 @@ write_flake_file() {
   fi
 }
 
+# <file> <jq test>: whether it's one JSON value that fits. jq -e only tells about the last of several,
+# and has no value to test in an empty file.
+# shellcheck disable=SC2329 # not every command calls it
+one_json() { [[ $(jq -s "length == 1 and (.[0] | $2)" "$1" 2>/dev/null) == true ]]; }
+
 # jq's output is complete before anything is written, so a failed filter leaves the file as it was
 # shellcheck disable=SC2329 # not every command calls it
 jq_edit() {
   local file=$1 out
   shift
   [[ -w $file ]] || die "$file is not writable"
+  lock_flake "$(dirname "$file")"
+  one_json "$file" true || die "$file isn't valid JSON, so nothing was changed"
   out=$(jq "$@" "$file") || die "could not update $file"
   printf '%s\n' "$out" | write_flake_file "$file" "$(stat -c %a "$file")"
+  unlock_flake
 }
 
 # shellcheck disable=SC2329 # not every command calls it
@@ -100,10 +137,8 @@ secret_files() {
   if grep -qsE '^[[:space:]]*(push)?url[[:space:]]*=[[:space:]]*[a-z+]+://[^/@[:space:]]+@' "$dir/.git/config"; then
     printf '%s (a remote URL with a token or password in it)\n' "$dir/.git/config"
   fi
-  grep -rlIE --exclude-dir=.git \
-    -e 'BEGIN (RSA |OPENSSH |EC |DSA |ENCRYPTED )?PRIVATE KEY' -e 'AGE-SECRET-KEY-1[0-9A-Z]{50,}' \
-    -e 'gh[pousr]_[A-Za-z0-9]{30,}' -e 'github_pat_[A-Za-z0-9_]{20,}' -e 'glpat-[A-Za-z0-9_-]{20,}' \
-    -e 'tskey-[a-z]+-[A-Za-z0-9-]{10,}' -e 'AKIA[0-9A-Z]{16}' -e 'xox[abprs]-[A-Za-z0-9-]{10,}' \
+  # shellcheck disable=SC2154 # from secrets.sh
+  grep -rlIE --exclude-dir=.git "${secret_text[@]/#/--regexp=}" \
     "$dir" 2>/dev/null || true
 }
 
@@ -217,7 +252,7 @@ rebuild_system() {
     else
       rm -rf "$work"
       echo "This one starts at the next boot rather than now, since $reboot_reason."
-      echo "To switch now anyway: ephemeral-update --now"
+      echo "To switch now anyway: ephemeral update --now"
       nh os boot "$ref" --hostname nixos "$@"
       echo "Reboot to start it."
       return 0

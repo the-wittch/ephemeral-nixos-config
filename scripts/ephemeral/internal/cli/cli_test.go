@@ -80,6 +80,9 @@ func TestExitCodes(t *testing.T) {
 		{nil, 0, "Look after this Ephemeral Nix machine"},
 		{[]string{"--help"}, 0, "ephemeral backup save"},
 		{[]string{"help", "backup"}, 0, "ephemeral backup header"},
+		{[]string{"help", "persistence"}, 0, "What survives a reboot"},
+		{[]string{"help", "nonsense"}, 2, "there's no command"},
+		{[]string{"tui", "--help"}, 0, "Look after this Ephemeral Nix machine"},
 		{[]string{"--version"}, 0, "ephemeral v5.1.0"},
 		{[]string{"updte"}, 2, "did you mean update?"},
 		{[]string{"--bogus"}, 2, "unknown option --bogus"},
@@ -110,6 +113,20 @@ func TestHelpGoesToStdoutAndMistakesToStderr(t *testing.T) {
 	Run([]string{"nonsense"}, e)
 	if out.Len() != 0 || errOut.Len() == 0 {
 		t.Fatalf("a mistake: out %q, err %q", out, errOut)
+	}
+}
+
+func TestHelpOnACommandIsTheCommandsOwn(t *testing.T) {
+	e, _, _, calls, _ := env(t, all...)
+	Run([]string{"help", "backup", "save"}, e)
+	if len(*calls) != 1 || strings.Join((*calls)[0].argv, " ") != "ephemeral-backup --help" {
+		t.Fatalf("help backup save ran %v", *calls)
+	}
+	for _, args := range [][]string{{"backup", "--help"}, {"snapshot", "-h"}, {"persistence", "inspect", "--help"}, {"persistence", "audit", "--help"}} {
+		e, out, errOut, calls, _ := env(t, all...)
+		if code := Run(args, e); code != 0 || errOut.Len() != 0 || out.Len() == 0 || len(*calls) != 0 {
+			t.Errorf("%v exited %d: out %q, err %q, ran %v", args, code, out, errOut, *calls)
+		}
 	}
 }
 

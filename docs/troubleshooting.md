@@ -58,6 +58,8 @@ sudo cryptsetup close cryptroot
 
 If the USB has no `mkpasswd`, run `nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#mkpasswd` first. To change a password you still know, use `ephemeral password` instead.
 
+**You've forgotten the disk passphrase.** If the PIN still opens the disk, or the machine is still running, back up first: see [A forgotten disk passphrase](security.md#a-forgotten-disk-passphrase).
+
 **The disk won't unlock with the right passphrase.** The LUKS header may be damaged. Boot the NixOS installer USB and restore the copy you made with [`ephemeral backup header`](features.md#luks-header-backup):
 
 ```bash

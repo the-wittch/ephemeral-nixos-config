@@ -13,6 +13,8 @@ in
         useGlobalPkgs = true;
         useUserPackages = true;
         backupFileExtension = "hm-backup";
+        # a program can replace the same file again; without this the old backup stops every dotfile
+        overwriteBackup = true;
         sharedModules = [
           homeManager.base
           homeManager.dotfiles
@@ -24,13 +26,13 @@ in
   flake.modules.nixos.full.imports = [ nixos.home-manager ];
 
   flake.modules.homeManager.base =
-    { osConfig, ... }:
+    { lib, osConfig, ... }:
     let
       user = osConfig.ephemeral.settings.username;
     in
     {
       home.username = user;
       home.homeDirectory = "/home/${user}";
-      home.stateVersion = "25.05";
+      home.stateVersion = lib.mkDefault "25.05";
     };
 }

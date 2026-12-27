@@ -22,24 +22,15 @@ let
         lib.throwIfNot (
           builtins.isList json && lib.all builtins.isString json
         ) "apps.json has to be a list of app names" json;
-      # "-firefox" unpicks an app that's picked by default
-      unpicked = map (lib.removePrefix "-") (builtins.filter (lib.hasPrefix "-") entries);
-      listed = builtins.filter (id: !lib.hasPrefix "-" id) entries;
-      # without a desktop, only the terminal apps among the defaults
-      defaults = lib.attrNames (
-        lib.filterAttrs (
-          id: app:
-          app.default && !lib.elem id unpicked && (settings.desktop != "none" || app.category == "Terminal")
-        ) catalog
-      );
-      onThisDesktop =
-        id:
-        !(catalog ? ${id})
-        || catalog.${id}.desktops == [ ]
-        || lib.elem settings.desktop catalog.${id}.desktops;
-      picked = builtins.filter onThisDesktop (lib.unique (listed ++ defaults));
+      unknownUnpicked = builtins.filter (
+        id: lib.hasPrefix "-" id && !(catalog ? ${lib.removePrefix "-" id})
+      ) entries;
+      picked = import ./apps/_picked.nix {
+        inherit lib catalog entries;
+        inherit (settings) desktop;
+      };
       known = builtins.filter (id: catalog ? ${id}) picked;
-      hardware = host.root + "/hardware-configuration.nix";
+      inherit (host) hardware;
       full = settings.profile == "full";
       nixos = config.ephemeral.aspects.nixos;
       fullOnly = {
@@ -47,9 +38,11 @@ let
         extras = "extras";
         passSshAgent = "usePassSshAgent";
       };
+      smbShares = readData (host.root + "/smb-shares") [ ];
       ignored = lib.optionals (!full) (
         lib.filter (key: settings.${key}) (lib.attrValues fullOnly)
-        ++ lib.optional (lib.any (id: catalog ? ${id}) listed) "the apps in apps.json"
+        ++ lib.optional (smbShares != [ ]) "the shares in smb-shares.json"
+        ++ lib.optional (lib.any (id: catalog ? ${id}) entries) "the apps in apps.json"
       );
       system = inputs.nixpkgs.lib.nixosSystem {
         modules = [
@@ -68,16 +61,39 @@ let
             ]
         )
         ++ [
+          (
+            { config, ... }:
+            let
+              # what's built was picked from settings.json, before any module was read
+              changed = lib.filter (key: config.ephemeral.settings.${key} != settings.${key}) (
+                lib.attrNames settings
+              );
+            in
+            {
+              warnings =
+                lib.optional (ignored != [ ]) ''
+                  ${lib.concatStringsSep ", " ignored}: only on the full profile, so nothing happens on this machine (profile is minimal).
+                  Set "profile": "full" in settings.json to use them.
+                ''
+                ++ lib.optional (full && unknownUnpicked != [ ]) ''
+                  apps.json: ${lib.concatStringsSep ", " unknownUnpicked} isn't in the app catalog, so it leaves nothing out.
+                ''
+                ++ lib.optional (changed != [ ]) ''
+                  ${lib.concatStringsSep ", " changed}: a module changes it, which may do only half of it. Set it in settings.json instead.
+                '';
+            }
+          )
+          # with the file's name, for the error about a bad value in it
           {
-            warnings = lib.optional (ignored != [ ]) ''
-              ${lib.concatStringsSep ", " ignored}: only on the full profile, so nothing happens on this machine (profile is minimal).
-              Set "profile": "full" in settings.json to use them.
-            '';
+            _file = "${toString host.root}/smb-shares.json";
+            ephemeral.smbShares = smbShares;
+          }
+          {
+            _file = "${toString host.root}/backup.json";
+            ephemeral.backupRepositories = readData (host.root + "/backup") [ ];
           }
           {
             ephemeral.settings = settings;
-            ephemeral.smbShares = readData (host.root + "/smb-shares") [ ];
-            ephemeral.backupRepositories = readData (host.root + "/backup") [ ];
             ephemeral.pickedApps = picked;
           }
           (
@@ -86,7 +102,7 @@ let
             else
               {
                 warnings = [
-                  "no hardware-configuration.nix in ${toString host.root}; building without initrd modules or microcode"
+                  "no ${toString hardware}; building without initrd modules or microcode"
                 ];
               }
           )
@@ -123,19 +139,28 @@ in
     description = "Machines. Each reads settings.json, smb-shares.json and hardware-configuration.nix from its root.";
     default = { };
     type = lib.types.attrsOf (
-      lib.types.submodule {
-        options = {
-          root = lib.mkOption {
-            type = lib.types.path;
-            description = "Directory holding the machine files, usually the flake root.";
+      lib.types.submodule (
+        { config, ... }:
+        {
+          options = {
+            root = lib.mkOption {
+              type = lib.types.path;
+              description = "Directory holding the machine files, usually the flake root.";
+            };
+            hardware = lib.mkOption {
+              type = lib.types.path;
+              default = config.root + "/hardware-configuration.nix";
+              defaultText = lib.literalExpression "root + /hardware-configuration.nix";
+              description = "What was detected about the machine; building without it gives a warning.";
+            };
+            modules = lib.mkOption {
+              type = lib.types.listOf lib.types.deferredModule;
+              default = [ ];
+              description = "Extra NixOS modules for this host only.";
+            };
           };
-          modules = lib.mkOption {
-            type = lib.types.listOf lib.types.deferredModule;
-            default = [ ];
-            description = "Extra NixOS modules for this host only.";
-          };
-        };
-      }
+        }
+      )
     );
   };
 

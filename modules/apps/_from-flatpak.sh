@@ -47,9 +47,13 @@ while read -r id path; do
   [[ -e $src ]] || continue
   if [[ ! -e $dst ]]; then
     mkdir -p "$(dirname "$dst")"
-    if cp -a --reflink=auto "$src" "$dst"; then
+    # under another name until it's complete, or a copy that was cut off would look like data the
+    # native app already had
+    rm -rf "$dst.partial"
+    if cp -a --reflink=auto "$src" "$dst.partial"; then
+      [[ $path != .thunderbird ]] || thunderbird_profile "$dst.partial"
+      mv -T "$dst.partial" "$dst"
       echo "copied ~/.var/app/$id/$path to $dst"
-      [[ $path == .thunderbird ]] && thunderbird_profile "$dst"
     else
       echo "couldn't copy ~/.var/app/$id/$path; it's tried again at the next login" >&2
       done_ids[$id]=failed

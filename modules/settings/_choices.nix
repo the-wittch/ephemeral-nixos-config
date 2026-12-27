@@ -57,7 +57,7 @@
     {
       value = "minimal";
       label = "Small";
-      description = "a plain desktop now; run ephemeral-setup for the rest later";
+      description = "a plain desktop now; run ephemeral setup for the rest later";
     }
   ];
   # Control D is in the same menu, but it's useControlD with encryptedDns left at none

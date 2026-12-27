@@ -63,8 +63,9 @@
             compression = "auto,zstd";
             encryption_passcommand = "${pkgs.coreutils}/bin/cat ${dir}/passphrase";
             # root's own key: the Proton Pass agent is only there while someone's logged in. The
-            # host key is taken the first time and checked from then on.
-            ssh_command = "${ssh} -i ${dir}/ssh_key -o UserKnownHostsFile=${dir}/known_hosts -o StrictHostKeyChecking=accept-new";
+            # host key is taken the first time and checked from then on. A connection that dies ends
+            # the run, which holds off sleep until it's done.
+            ssh_command = "${ssh} -i ${dir}/ssh_key -o UserKnownHostsFile=${dir}/known_hosts -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=5";
             # root's home is wiped at every boot, and without its cache borg reads every file again
             borg_base_directory = "/var/lib/borg";
             keep_hourly = 24;

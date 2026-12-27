@@ -45,27 +45,14 @@ in
         description = "Install the Flatpaks picked with ephemeral-apps";
         wantedBy = [ "default.target" ];
         unitConfig.ConditionUser = "!@system";
-        path = [ flatpak ];
+        path = [
+          pkgs.coreutils
+          flatpak
+        ];
         serviceConfig.Type = "oneshot";
-        script = ''
-          state=''${XDG_STATE_HOME:-$HOME/.local/state}/ephemeral
-          mkdir -p "$state"
-          wanted=(${lib.escapeShellArgs flatpaks})
-          flatpak remote-add --user --if-not-exists flathub ${config.ephemeral.flathubRepo}
-          for id in "''${wanted[@]}"; do
-            flatpak info --user "$id" >/dev/null 2>&1 \
-              || flatpak install --user --noninteractive flathub "$id" \
-              || echo "could not install $id now; it's tried again at the next login" >&2
-          done
-          # only what this service put there before
-          if [[ -f $state/flatpaks ]]; then
-            while read -r id; do
-              [[ -n $id && " ''${wanted[*]} " != *" $id "* ]] || continue
-              flatpak uninstall --user --noninteractive "$id" || true
-            done <"$state/flatpaks"
-          fi
-          printf '%s\n' "''${wanted[@]}" >"$state/flatpaks"
-        '';
+        serviceConfig.ExecStart = "${pkgs.bash}/bin/bash ${./_install-flatpaks.sh} ${
+          lib.escapeShellArgs ([ config.ephemeral.flathubRepo ] ++ flatpaks)
+        }";
       };
 
       # apps that were Flatpaks: their settings and data move once to where the native app looks,
