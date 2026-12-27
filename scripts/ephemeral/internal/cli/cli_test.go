@@ -213,3 +213,26 @@ func TestHelpOnlyHasTheHeadingInATerminal(t *testing.T) {
 		t.Fatalf("terminal help has no heading:\n%s", out)
 	}
 }
+
+func TestAScreenGetsTheCommandItsFor(t *testing.T) {
+	e, _, errOut, _, _ := env(t, all...)
+	var name string
+	var command []string
+	var fails error
+	e.Screen = func(n string, argv []string) error { name, command = n, argv; return fails }
+	run := []string{"--screen", "form", "bash", "/bin/ephemeral-setup"}
+	if code := Run(run, e); code != 1 || name != "" || !strings.Contains(errOut.String(), "needs a terminal") {
+		t.Errorf("without a terminal it exited %d and said %q", code, errOut)
+	}
+	e.IsTTY = func() bool { return true }
+	if code := Run(run, e); code != 0 || name != "form" || strings.Join(command, " ") != "bash /bin/ephemeral-setup" {
+		t.Errorf("it exited %d and showed %q for %q", code, name, command)
+	}
+	fails = errors.New("couldn't read the questions")
+	if code := Run(run, e); code != 1 || !strings.Contains(errOut.String(), "error: couldn't read the questions") {
+		t.Errorf("a screen that fails exited %d and said %q", code, errOut)
+	}
+	if code := Run(run[:2], e); code != 2 {
+		t.Errorf("without a command it exited %d", code)
+	}
+}

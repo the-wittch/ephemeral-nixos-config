@@ -61,12 +61,14 @@ It's strict: when the provider can't be reached over TLS, names don't resolve, r
 
 For your own filtering rules, Control D gives you a resolver id. It's only on the full system, and can't be on together with `encryptedDns`.
 
+Pick Control D under DNS in `ephemeral setup`, and give the id there. To change only that, or to turn it off:
+
 ```bash
 ephemeral dns
 ephemeral update
 ```
 
-Stores your resolver id in `/persist/etc/controld-resolver` (root only, never in the Nix store) and sets `useControlD`. All DNS then goes over TLS to Control D, with no fallback servers. The id is part of the server name, `<id>-<hostname>.dns.controld.com`, which TLS sends unencrypted, so your network can see both. The hostname is how Control D tells your devices apart in its dashboard and logs; renaming the machine shows up there as a new device. It tells Control D which settings to use; it doesn't log you in.
+Either one stores your resolver id in `/persist/etc/controld-resolver` (root only, never in the Nix store) and sets `useControlD`. All DNS then goes over TLS to Control D, with no fallback servers. The id is part of the server name, `<id>-<hostname>.dns.controld.com`, which TLS sends unencrypted, so your network can see both. The hostname is how Control D tells your devices apart in its dashboard and logs; renaming the machine shows up there as a new device. It tells Control D which settings to use; it doesn't log you in.
 
 With the id in Proton Pass, `ephemeral dns --from-pass` takes it from there and turns Control D on without asking anything. It reads `pass://Personal/nixos-settings/controldResolver`; give it another `pass://VAULT/ITEM/FIELD` if yours is somewhere else.
 

@@ -47,7 +47,8 @@ func (s Shades) pick() color.Color {
 // its compat package, which asks the terminal for its background when it's imported.
 type Token struct{ Dark, Light Shades }
 
-func (t Token) pick() color.Color {
+// Color is the token on this terminal.
+func (t Token) Color() color.Color {
 	if darkBackground {
 		return t.Dark.pick()
 	}
@@ -82,14 +83,14 @@ var gradient = []string{"#c084fc", "#a855f7", "#8b5cf6", "#6366f1", "#3b82f6", "
 
 var (
 	Bold     = lipgloss.NewStyle().Bold(true)
-	MutedS   = lipgloss.NewStyle().Foreground(Muted.pick())
-	FaintS   = lipgloss.NewStyle().Foreground(Faint.pick())
-	LineS    = lipgloss.NewStyle().Foreground(Line.pick())
-	KeyS     = lipgloss.NewStyle().Foreground(BrandPrimary.pick())
-	Selected = lipgloss.NewStyle().Background(SurfaceSelected.pick()).Bold(true)
-	ErrorS   = lipgloss.NewStyle().Foreground(Critical.pick())
-	WarnS    = lipgloss.NewStyle().Foreground(Warning.pick())
-	OKS      = lipgloss.NewStyle().Foreground(Success.pick())
+	MutedS   = lipgloss.NewStyle().Foreground(Muted.Color())
+	FaintS   = lipgloss.NewStyle().Foreground(Faint.Color())
+	LineS    = lipgloss.NewStyle().Foreground(Line.Color())
+	KeyS     = lipgloss.NewStyle().Foreground(BrandPrimary.Color())
+	Selected = lipgloss.NewStyle().Background(SurfaceSelected.Color()).Bold(true)
+	ErrorS   = lipgloss.NewStyle().Foreground(Critical.Color())
+	WarnS    = lipgloss.NewStyle().Foreground(Warning.Color())
+	OKS      = lipgloss.NewStyle().Foreground(Success.Color())
 )
 
 // Glyphs: the Linux console's fonts lack most of the rich set, as the installer found
@@ -120,11 +121,11 @@ type Class struct {
 // Classes are the persistence classes, each with its glyph, its word and its colour.
 func Classes() map[string]Class {
 	return map[string]Class{
-		"persistent": {G.Persistent, "PERSISTENT", lipgloss.NewStyle().Foreground(BrandPrimary.pick())},
-		"ephemeral":  {G.Ephemeral, "EPHEMERAL", lipgloss.NewStyle().Foreground(Muted.pick())},
-		"mixed":      {G.Mixed, "MIXED", lipgloss.NewStyle().Foreground(BrandSecondary.pick())},
-		"unknown":    {G.Unknown, "UNKNOWN", lipgloss.NewStyle().Foreground(Unknown.pick())},
-		"unverified": {G.Unverified, "UNVERIFIED", lipgloss.NewStyle().Foreground(Critical.pick())},
+		"persistent": {G.Persistent, "PERSISTENT", lipgloss.NewStyle().Foreground(BrandPrimary.Color())},
+		"ephemeral":  {G.Ephemeral, "EPHEMERAL", lipgloss.NewStyle().Foreground(Muted.Color())},
+		"mixed":      {G.Mixed, "MIXED", lipgloss.NewStyle().Foreground(BrandSecondary.Color())},
+		"unknown":    {G.Unknown, "UNKNOWN", lipgloss.NewStyle().Foreground(Unknown.Color())},
+		"unverified": {G.Unverified, "UNVERIFIED", lipgloss.NewStyle().Foreground(Critical.Color())},
 	}
 }
 

@@ -968,31 +968,48 @@ if unchanged && grep -q 'none of the fields' "$work/out"; then
   pass "settings-from-pass: an item without any of the fields changes nothing"
 else fail "settings-from-pass with an empty item exited $code: $(cat "$copied" "$work/out")"; fi
 
-# setup with enter at every menu saves what was there. This gum reads --selected as the real one
-# does: split at commas, apart from escaped ones, and the first row when nothing matches. $ANSWERS has
-# "<start of the header>=<answer>" for the ones to answer; an answer in a menu is part of a row.
-fake gum 'cmd=$1 sel= many= header= value= answer=
-while (($#)); do
-  case $1 in --selected) sel=$2; shift ;; --no-limit) many=1 ;; --header) header=$2; shift ;; --value) value=$2; shift ;; esac
-  shift
-done
-while IFS== read -r h a; do [[ -z $h || $header != "$h"* ]] || answer=${a:-<empty>}; done <<<"${ANSWERS:-}"
-case $cmd in
-  input) if [[ $answer == "<empty>" ]]; then echo; else printf "%s\n" "${answer:-$value}"; fi ;;
-  choose)
-    [[ -z $answer ]] || { grep -E "$answer"; exit 0; }
-    mapfile -t rows
-    printf "%s\n" "${rows[@]}" >>"$ROWS"
-    sel=${sel//\\,/$(printf "\001")}
-    IFS=, read -ra want <<<"$sel"
-    want=("${want[@]//$(printf "\001")/,}")
-    hit=()
-    for r in "${rows[@]}"; do for w in "${want[@]}"; do [[ $r != "$w" ]] || hit+=("$r"); done; done
-    [[ -n $many ]] || hit=("${hit[0]:-${rows[0]}}")
-    ((${#hit[@]} == 0)) || printf "%s\n" "${hit[@]}"
-    ;;
-  confirm) exit 1 ;;
-esac'
+# setup with nothing changed in its form saves what was there. This stands in for `ephemeral
+# --screen form`: it asks the command for its questions, fills in $ANSWERS, checks them as the screen
+# does, and gives them back unless they're refused. $ANSWERS has "<start of the label>=<answer>" for the
+# fields to change: part of a choice's name for one of those, on or off for a tick. Fields that aren't
+# shown aren't answered. The rows of the choices and ticks that are shown go to $ROWS.
+fake_form=$(
+  cat <<'FORM'
+[[ $1 == --screen && $2 == form ]] || exit 1
+shift 2
+form=$("$@" --form </dev/null) || exit 1
+jq -r '(.notes[], (.fields[] | select(.type == "note") | .label))' <<<"$form"
+filled=$(jq -c --arg answers "${ANSWERS:-}" '
+  def meets($v): to_entries | map(.key as $k | .value | index($v[$k]) != null);
+  ($answers | split("\n") | map(select(. != "") | index("=") as $i | {k: .[:$i], v: .[$i + 1:]})) as $a
+  | reduce .fields[] as $f ({v: {}, rows: []};
+      .v as $v
+      | if $f.id == "" or ($f.when // {} | meets($v) | all | not) or ($f.unless // {} | meets($v) | any) then .
+        else
+          ([$a[] | select(.k as $k | $f.label | startswith($k)) | .v] | last) as $new
+          | ($f.options // [] | map(select(.when // {} | meets($v) | all))) as $o
+          | if $f.type == "choice" then
+              .rows += ($o | map(.label))
+              | .v[$f.id] = (if $new then ($o | map(select(.label | test($new))) | .[0].value)
+                  elif $o | any(.value == $f.value) then $f.value
+                  else $f.fallback end)
+            elif $f.type == "tick" then
+              .rows += [$f.label]
+              | .v[$f.id] = (if $new then ($new == "on" | tostring) else $f.value end)
+            elif $f.type != "password" and $new == null and $f.follow then
+              .v[$f.id] = $f.follow.prefix + .v[$f.follow.id]
+            else .v[$f.id] = ($new // $f.value) end
+        end)' <<<"$form") || exit 1
+jq -r '.rows[]' <<<"$filled" >>"${ROWS:-/dev/null}"
+answers=$(jq -c .v <<<"$filled")
+result=$("$@" --check <<<"$answers") || exit 1
+printf '%s\n' "$result" >"${RESULT:-/dev/null}"
+if jq -e '.errors == {}' <<<"$result" >/dev/null; then
+  jq -c --arg action "${ACTION:-save}" '. + {$action}' <<<"$answers" >&3
+else jq -r '.errors[]' <<<"$result"; fi
+FORM
+)
+fake ephemeral "$fake_form"
 setup=$(tool ephemeral-setup)
 battery=$work/battery/sys/class/power_supply/BAT1
 mkdir -p "$battery" && : >"$battery/charge_control_end_threshold"
@@ -1000,13 +1017,13 @@ setup_at() { # <settings.json> [answers]
   flake_at v6.0.0
   printf '%s' "$1" >"$work/flake/settings.json"
   : >"$work/rows"
-  ANSWERS=${2:-} ROWS=$work/rows EPHEMERAL_ROOT=$work/battery on_tty '' bash "$setup" || true
+  ANSWERS=${2:-} ROWS=$work/rows RESULT=$work/result EPHEMERAL_ROOT=$work/battery on_tty '' bash "$setup" || true
 }
 kept_as_is() { [[ $(<"$work/flake/settings.json") == "$1" ]] && grep -q '^Nothing to change' "$work/out"; }
 while IFS= read -r conf; do
   setup_at "$conf"
   if kept_as_is "$conf"; then
-    pass "setup: enter at every question changes nothing in $conf"
+    pass "setup: a form that's left as it is changes nothing in $conf"
   else fail "setup changed $conf to $(cat "$work/flake/settings.json") $(tail -c 300 "$work/out")"; fi
 done <<'CONFS'
 {"username": "alice"}
@@ -1032,15 +1049,15 @@ setup_says '{"username": "alice", "useOpenSnitch": false}' 'Profile=^Small' \
   '{"username":"alice","useOpenSnitch":false,"profile":"minimal"}' "going to the small install keeps OpenSnitch off"
 setup_says '{"username": "alice", "useOpenSnitch": false, "profile": "minimal"}' 'Profile=^Full' \
   '{"username":"alice","useOpenSnitch":false,"profile":"full"}' "and back to the full one still does"
-setup_says '{"username": "alice", "profile": "minimal"}' $'Desktop=^niri\nTime zone, language=^Change\nTime zone, such=Europe/Oslo\nKeyboard layout=no\nOptions=Tailscale|Fingerprint' \
+setup_says '{"username": "alice", "profile": "minimal"}' $'Desktop=^niri\nTime zone=Europe/Oslo\nKeyboard layout=no\nTailscale=on\nFingerprint=on' \
   '{"username":"alice","profile":"minimal","desktop":"niri","timeZone":"Europe/Oslo","keyboardLayout":"no","useTailscale":true,"fingerprint":true}' \
   "the desktop, the place, Tailscale and fingerprints, on the small install"
-setup_says '{"username": "alice", "keyboardVariant": "nodeadkeys"}' $'Time zone, language=^Change\nKeyboard variant=' \
+setup_says '{"username": "alice", "keyboardVariant": "nodeadkeys"}' 'Keyboard variant=' \
   '{"username":"alice","keyboardVariant":""}' "a keyboard variant can be emptied"
 setup_says '{"username": "alice", "useControlD": true}' 'DNS=^Quad9' \
   '{"username":"alice","useControlD":false,"encryptedDns":"quad9"}' "another DNS turns Control D off"
 setup_says '{"username": "alice", "batteryChargeLimit": 80}' 'Battery=100%' '{"username":"alice"}' "charging to 100% takes the limit out"
-setup_says '{"username": "alice"}' $'Time zone, language=^Change\nLanguage=german' '{"username":"alice"}' "a language that isn't one is refused"
+setup_says '{"username": "alice"}' 'Language=german' '{"username":"alice"}' "a language that isn't one is refused"
 setup_at '{"username": "alice", "desktop": "none", "server": true}'
 none=$(grep -c "^OpenSnitch" "$work/rows" || true)
 setup_at '{"username": "alice"}'
@@ -1056,12 +1073,86 @@ if grep -q 'The desktop, niri, comes from Proton Pass' "$work/out" && [[ $(jq -r
   pass "setup: a desktop that Proton Pass sets isn't asked about"
 else fail "setup with settings from Proton Pass: $(cat "$work/out")"; fi
 
-fake gum 'cat >"$FAKE_MENU"; printf "%s\n" "$FAKE_PICK"'
-if FAKE_MENU=$work/menu lib 'export FAKE_PICK=${menu_label["encryptedDns/quad9"]}; [[ $(pick_setting encryptedDns DNS none none quad9) == quad9 ]]' &&
-  [[ $(wc -l <"$work/menu") == 2 ]]; then
-  pass "lib: pick_setting shows the values given by their names and prints the one picked"
-else fail "lib: pick_setting $(cat "$work/out")"; fi
-rm "$fakes/gum"
+# what the screen asks setup for: the questions, and what's wrong with a set of answers or what it
+# would change, with nothing saved by either
+flake_at v6.0.0
+echo '{"username": "alice"}' >"$work/flake/settings.json"
+setup_check() { # <answers> <jq test> <what the test is of>
+  code=0
+  printf '%s' "$1" | FLAKE_DIR=$work/flake EPHEMERAL_ROOT=$work/battery bash "$setup" --check >"$work/out" 2>&1 || code=$?
+  if ((code == 0)) && jq -e "$2" "$work/out" >/dev/null && [[ $(<"$work/flake/settings.json") == '{"username": "alice"}' ]]; then
+    pass "setup --check: $3"
+  else fail "setup --check: $3: exit $code $(head -c 400 "$work/out")"; fi
+}
+setup_check '{}' '. == {errors: {}, changes: []}' "nothing answered changes nothing"
+setup_check '{"desktop": "niri", "useTailscale": "true", "battery": "80"}' \
+  '.errors == {} and [.changes[] | .name + ": " + .from + " > " + .to] == ["Desktop: Plasma > niri", "Tailscale VPN: off > on", "Battery charging: to 100% > to 80%"]' \
+  "says what the answers change"
+setup_check '{"locale": "german", "desktop": "none", "dns": "custom", "customDns": "9.9.9.9", "usePassSshAgent": "true", "passSshVault": "", "battery": "12", "unlock": "tpm"}' \
+  '.errors | keys == ["battery", "customDns", "desktop", "locale", "passSshVault", "unlock"]' "names every field that's wrong, at once"
+setup_check '{"profile": "minimal", "dns": "controld", "controldId": "abc"}' '.errors | keys == ["dns"]' "Control D isn't there on the small install"
+setup_check '{"dns": "controld", "controldId": ""}' '.errors | keys == ["controldId"]' "Control D needs an id"
+setup_check '{"dns": "controld", "controldId": "a;b"}' '.errors | keys == ["controldId"]' "a resolver id that can't be one is refused"
+code=0
+printf '["profile"]' | FLAKE_DIR=$work/flake bash "$setup" --check >"$work/out" 2>&1 || code=$?
+if ((code == 1)) && grep -q "one JSON object" "$work/out"; then
+  pass "setup --check: answers it can't read are refused"
+else fail "setup --check with a list exited $code: $(cat "$work/out")"; fi
+
+# the resolver id: written root-only when Control D is picked, put in use when it's running already,
+# and kept when the field is left empty
+resolver=$ROOT/persist/etc/controld-resolver
+rm -f "$resolver"
+fake systemctl '[[ $1 == cat ]] && exit "${FAKE_CONTROLD:-1}"; echo "systemctl $*" >>"$CALLS"'
+: >"$calls"
+setup_at '{"username": "alice", "encryptedDns": "quad9"}' $'DNS=^Control D\nControl D resolver id= my-id '
+if [[ $(cat "$resolver") == my-id && $(stat -c %a "$resolver") == 600 && ! -s $calls ]] &&
+  [[ $(jq -c . "$work/flake/settings.json") == '{"username":"alice","encryptedDns":"none","useControlD":true}' ]] &&
+  ! grep -q my-id "$work/result"; then
+  pass "setup: picking Control D saves its id, root-only, and turns the other DNS off"
+else fail "setup with Control D: $(jq -c . "$work/flake/settings.json") $(tail -c 300 "$work/out")"; fi
+FAKE_CONTROLD=0 setup_at '{"username": "alice", "useControlD": true}' 'Control D resolver id=other'
+if [[ $(cat "$resolver") == other && $(<"$work/flake/settings.json") == '{"username": "alice", "useControlD": true}' ]] &&
+  grep -q "systemctl restart controld-resolver.service systemd-resolved.service" "$calls"; then
+  pass "setup: a new id for a Control D that's running is put in use"
+else fail "setup with a new id: $(cat "$calls") $(tail -c 300 "$work/out")"; fi
+setup_at '{"username": "alice", "useControlD": true}' 'Tailscale=on'
+if [[ $(cat "$resolver") == other && $(jq .useTailscale "$work/flake/settings.json") == true ]]; then
+  pass "setup: an id that's left empty stays as it was"
+else fail "setup without an id: $(tail -c 300 "$work/out")"; fi
+rm "$fakes/systemctl" "$resolver"
+
+# a TPM PIN is enrolled before anything is saved, so when that fails the settings stay
+tpmr=$work/setuptpm
+mkdir -p "$tpmr/dev" "$tpmr/sys/firmware/efi/efivars"
+: >"$tpmr/dev/tpmrm0"
+printf '\x06\x00\x00\x00\x01' >"$tpmr/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+fake cryptsetup 'echo "  device:  /dev/null"'
+fake systemd-cryptenroll 'echo "systemd-cryptenroll $*" >>"$CALLS"; exit "${FAKE_ENROLL:-0}"'
+sed -i 's/\[\[ -b \$dev \]\]/[[ -e $dev ]]/' "$setup"
+setup_tpm() {
+  flake_at v6.0.0
+  echo '{"username": "alice", "secureBoot": true}' >"$work/flake/settings.json"
+  ANSWERS=$'Unlocking the disk=^A TPM PIN$\nTailscale=on' EPHEMERAL_ROOT=$tpmr on_tty '' bash "$setup" || true
+  jq -c '[.tpmUnlock, .useTailscale]' "$work/flake/settings.json"
+}
+failed=$(FAKE_ENROLL=1 setup_tpm)
+if [[ $failed == '[null,null]' ]] && grep -q "the TPM wasn't enrolled; nothing changed" "$work/out" && [[ $(setup_tpm) == '[true,true]' ]]; then
+  pass "setup: a TPM PIN that isn't enrolled changes nothing, and one that is turns tpmUnlock on"
+else fail "setup with a TPM PIN: $failed $(tail -c 300 "$work/out")"; fi
+rm "$fakes/cryptsetup" "$fakes/systemd-cryptenroll"
+setup=$(tool ephemeral-setup)
+
+# rebuilding is its own choice at the end
+fake ephemeral-update 'echo "ephemeral-update $*" >>"$CALLS"'
+: >"$calls"
+setup_at '{"username": "alice"}' 'Tailscale=on'
+quiet=$(<"$calls")
+ACTION=rebuild setup_at '{"username": "alice"}' 'Tailscale=on'
+if [[ -z $quiet && $(<"$calls") == "ephemeral-update " ]] && grep -q "tailscale up" "$work/out"; then
+  pass "setup: saves without a rebuild, or rebuilds and says what's next"
+else fail "setup and a rebuild: '$quiet' '$(<"$calls")' $(tail -c 300 "$work/out")"; fi
+rm "$fakes/ephemeral" "$fakes/ephemeral-update"
 
 flake_at v4.2.0
 if lib "[[ \$(pinned_release '$work/flake') == v4.2.0 ]]"; then

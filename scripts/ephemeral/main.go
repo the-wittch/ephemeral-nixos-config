@@ -16,6 +16,7 @@ import (
 	"ephemeral/internal/cli"
 	"ephemeral/internal/commands"
 	"ephemeral/internal/explorer"
+	"ephemeral/internal/form"
 )
 
 // set by the build: the tools table as JSON
@@ -30,7 +31,17 @@ func version() string {
 	return strings.TrimSpace(string(b))
 }
 
+func showScreen(name string, argv []string) error {
+	switch name {
+	case "form":
+		return form.Run(argv, version())
+	}
+	return fmt.Errorf("there's no screen %q", name)
+}
+
 func main() {
+	// Bubble Tea writes every key press to the file this names, passwords included
+	os.Unsetenv("TEA_TRACE")
 	cs, err := commands.Load(manifest)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ephemeral:", err)
@@ -52,6 +63,7 @@ func main() {
 		},
 		Explore: explorer.Run,
 		Center:  func() error { return center.Run(cs, self, version(), exec.LookPath) },
+		Screen:  showScreen,
 		Stdout:  os.Stdout,
 		Stderr:  os.Stderr,
 	}))

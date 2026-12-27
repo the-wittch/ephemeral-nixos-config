@@ -37,7 +37,7 @@ esac
 flake=$(require_flake)
 SETTINGS=$(settings_json "$flake")
 PASS_SETTINGS="$flake/settings.from-pass.json"
-ID_FILE=/persist/etc/controld-resolver
+ID_FILE=$controld_id_file
 
 flag_in() {
   local file=$1
@@ -112,10 +112,8 @@ use_id() {
   set_flag "$SETTINGS" true
   set_existing_flag "$PASS_SETTINGS" true
   gum style --foreground "$colour_success" "Wrote $ID_FILE and enabled useControlD"
-  # Already on: the resolver reads the id when it starts, so a restart is enough, and it
-  # doesn't wait on a rebuild that would itself need working DNS
-  if systemctl cat controld-resolver.service >/dev/null 2>&1; then
-    sudo systemctl restart controld-resolver.service systemd-resolved.service
+  if controld_running; then
+    restart_controld
     gum style --foreground "$colour_success" "In use now; no rebuild needed"
     rebuild=
   fi

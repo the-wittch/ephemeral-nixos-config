@@ -21,8 +21,10 @@ type Env struct {
 	IsTTY   func() bool
 	Explore func(engine string) error
 	Center  func() error
-	Stdout  io.Writer
-	Stderr  io.Writer
+	// Screen shows one of the shell commands' screens; argv is how to run that command
+	Screen func(name string, argv []string) error
+	Stdout io.Writer
+	Stderr io.Writer
 }
 
 // Exit codes: what the command ran returns its own; these are for what happens before it.
@@ -79,6 +81,20 @@ func Run(args []string, e Env) int {
 		return ok
 	case "persistence":
 		return persistenceRun(args[1:], e)
+	case "--screen":
+		// how setup and the others with questions show them; it's of no use to a person
+		if len(args) < 3 {
+			return refuse(e, "--screen takes a screen and the command it's for")
+		}
+		if !e.IsTTY() {
+			fmt.Fprintln(e.Stderr, "ephemeral --screen needs a terminal")
+			return failed
+		}
+		if err := e.Screen(args[1], args[2:]); err != nil {
+			fmt.Fprintln(e.Stderr, "error:", err)
+			return failed
+		}
+		return ok
 	}
 	if strings.HasPrefix(args[0], "-") {
 		return refuse(e, "unknown option "+args[0])

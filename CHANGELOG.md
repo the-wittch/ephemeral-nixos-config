@@ -2,6 +2,12 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 6.12.0
+
+### Changed
+
+- `ephemeral setup` is one form instead of a row of questions. You can go back to any answer, one that's refused stays there with the reason next to it, and everything that changes is shown before it's saved. Leaving it at any point changes nothing.
+- `ephemeral setup` asks for the resolver id when you pick Control D, so `ephemeral dns` isn't needed after it.
 ## 6.11.1
 
 ### Changed
