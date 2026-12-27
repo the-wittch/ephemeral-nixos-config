@@ -51,7 +51,7 @@ On every pull request, CI runs the secret scan, the link check (`scripts/check-l
 - `features-eval` evaluates a machine with each optional feature on by itself, and one with all of them, and checks each really is on.
 - `exposure-eval` checks every desktop and profile for an open port, SSH, a root password, users that can change outside the config, and OpenSnitch turned off where it should be on. A server may have port 22 open, and only with keys.
 - `sandbox-eval` finds each root service a file in `modules/` defines, and fails on one without the sandbox unless `flake/checks-security.nix` says why.
-- `settings-reject` checks that bad `settings.json` values stay refused: an unknown desktop, a disk path with `..`, a vault name with `$`, an old `settings.nix`. They go through the loader a machine uses.
+- `settings-reject` checks that bad `settings.json` values stay refused: an unknown desktop, a disk path with `..`, a vault name with `$`, an old `settings.nix`. They go through the loader a machine uses. It also checks that a `settings.json` from before 7.0.0 keeps its DNS.
 - `without-stylix` evaluates every desktop with the theme turned off.
 - `ci-scripts` runs the scripts in `.github/` that a wrong answer from would show only at a release: `changed.sh`, `changelog-add.sh` and `vm-tests.sh`.
 - `docs-examples` loads every `nix` block in `docs/` into a GNOME machine on the full profile and evaluates it. So each block has to be a whole module for `modules/`, and they can't contradict each other; show a fragment in a `text` block instead.

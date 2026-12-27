@@ -77,11 +77,10 @@ in
     };
     secureBoot = flag false "Secure Boot with keys made on this machine. The firmware steps are in docs/security.md.";
     tpmUnlock = flag false "Unlock the disk with the TPM and a PIN, the passphrase as a fallback. Needs secureBoot; ephemeral setup turns it on.";
-    useControlD = flag false "DNS over TLS to Control D; the id is in /persist/etc/controld-resolver.";
     encryptedDns = mkOption {
       type = types.enum rules.encryptedDns;
       default = "none";
-      description = "DNS over TLS to a public resolver, without an account, or to the servers in customDns. Use useControlD for Control D.";
+      description = "DNS over TLS to a public resolver, without an account, to Control D, whose id is in /persist/etc/controld-resolver (full profile), or to the servers in customDns.";
     };
     customDns = mkOption {
       type = types.listOf (matching "customDns");

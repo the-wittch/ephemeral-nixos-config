@@ -34,13 +34,14 @@ let
       full = settings.profile == "full";
       nixos = config.ephemeral.aspects.nixos;
       fullOnly = {
-        controld = "useControlD";
         extras = "extras";
         passSshAgent = "usePassSshAgent";
       };
+      controld = settings.encryptedDns == "controld";
       smbShares = readData (host.root + "/smb-shares") [ ];
       ignored = lib.optionals (!full) (
         lib.filter (key: settings.${key}) (lib.attrValues fullOnly)
+        ++ lib.optional controld "Control D"
         ++ lib.optional (smbShares != [ ]) "the shares in smb-shares.json"
         ++ lib.optional (lib.any (id: catalog ? ${id}) entries) "the apps in apps.json"
       );
@@ -117,7 +118,8 @@ let
                 tpm-unlock = settings.tpmUnlock;
                 tailscale = settings.useTailscale;
                 inherit (settings) server;
-                encrypted-dns = settings.encryptedDns != "none";
+                encrypted-dns = settings.encryptedDns != "none" && !controld;
+                controld = full && controld;
                 # nobody could answer its questions without a screen
                 opensnitch = full && settings.useOpenSnitch && settings.desktop != "none";
               }

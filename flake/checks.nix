@@ -287,7 +287,7 @@ in
           );
         desktops-eval =
           assert lib.assertMsg
-            (lib.hasInfix "extras, usePassSshAgent, the shares in smb-shares.json: only on the full profile" minimalWarns)
+            (lib.hasInfix "extras, usePassSshAgent, Control D, the shares in smb-shares.json: only on the full profile" minimalWarns)
             "profile minimal didn't warn about full-only settings:\n${minimalWarns}";
           assert lib.assertMsg (
             !lib.hasInfix "only on the full profile" (warningsOf "niri-full")

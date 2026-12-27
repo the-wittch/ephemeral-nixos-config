@@ -963,6 +963,8 @@ done <<'CONFS'
 {"username": "alice", "profile": "minimal", "extras": true, "useOpenSnitch": false, "useControlD": true}
 {"username": "alice", "useOpenSnitch": true, "encryptedDns": "quad9", "batteryChargeLimit": 80}
 {"username": "alice", "useOpenSnitch": false, "encryptedDns": "none", "batteryChargeLimit": null}
+{"username": "alice", "encryptedDns": "controld", "batteryChargeLimit": 72}
+{"username": "alice", "profile": "minimal", "encryptedDns": "controld"}
 {"username": "alice", "useControlD": true, "batteryChargeLimit": 72, "extras": false, "laptop": true}
 {"username": "alice", "encryptedDns": "custom", "customDns": ["194.242.2.2#dns.mullvad.net", "2a07:e340::2#dns.mullvad.net"]}
 {"username": "alice", "keyboardLayout": "us,de", "keyboardVariant": ",nodeadkeys", "timeZone": "Europe/Berlin", "locale": "de_DE.UTF-8"}
@@ -987,7 +989,23 @@ setup_says '{"username": "alice", "profile": "minimal"}' $'Desktop=^niri\nTime z
 setup_says '{"username": "alice", "keyboardVariant": "nodeadkeys"}' 'Keyboard variant=' \
   '{"username":"alice","keyboardVariant":""}' "a keyboard variant can be emptied"
 setup_says '{"username": "alice", "useControlD": true}' 'DNS=^Quad9' \
-  '{"username":"alice","useControlD":false,"encryptedDns":"quad9"}' "another DNS turns Control D off"
+  '{"username":"alice","encryptedDns":"quad9"}' "another DNS turns Control D off"
+setup_says '{"username": "alice", "encryptedDns": "controld"}' 'DNS=^The network' \
+  '{"username":"alice","encryptedDns":"none"}' "and so does the network's"
+# useControlD is from before 7.0.0: whatever is saved puts it where it is now, and the DNS stays the same
+setup_says '{"username": "alice", "useControlD": true}' 'Tailscale=on' \
+  '{"username":"alice","encryptedDns":"controld","useTailscale":true}' "saving moves an old useControlD"
+setup_says '{"username": "alice", "useControlD": false, "encryptedDns": "quad9"}' 'Tailscale=on' \
+  '{"username":"alice","encryptedDns":"quad9","useTailscale":true}' "and one that's off goes"
+setup_says '{"username": "alice", "profile": "minimal", "useControlD": true, "encryptedDns": "quad9"}' 'Tailscale=on' \
+  '{"username":"alice","profile":"minimal","encryptedDns":"quad9","useTailscale":true}' "the small install keeps the DNS it used"
+setup_says '{"username": "alice", "encryptedDns": "controld"}' 'Profile=^Small' \
+  '{"username":"alice","encryptedDns":"controld","profile":"minimal"}' "Control D is kept for when the full system is back"
+# a rebuild refuses both, so leaving the form as it is settles it
+setup_says '{"username": "alice", "useControlD": true, "encryptedDns": "quad9"}' '' \
+  '{"username":"alice","encryptedDns":"controld"}' "Control D next to another DNS becomes Control D only"
+setup_says '{"username": "alice", "useControlD": true, "encryptedDns": "quad9"}' 'Profile=^Small' \
+  '{"username":"alice","encryptedDns":"quad9","profile":"minimal"}' "and the other one on the small install, which has no Control D"
 setup_says '{"username": "alice", "batteryChargeLimit": 80}' 'Battery=100%' '{"username":"alice"}' "charging to 100% takes the limit out"
 setup_says '{"username": "alice"}' 'Language=german' '{"username":"alice"}' "a language that isn't one is refused"
 setup_at '{"username": "alice", "desktop": "none", "server": true}'
@@ -1037,7 +1055,7 @@ fake systemctl '[[ $1 == cat ]] && exit "${FAKE_CONTROLD:-1}"; echo "systemctl $
 : >"$calls"
 setup_at '{"username": "alice", "encryptedDns": "quad9"}' $'DNS=^Control D\nControl D resolver id= my-id '
 if [[ $(cat "$resolver") == my-id && $(stat -c %a "$resolver") == 600 && ! -s $calls ]] &&
-  [[ $(jq -c . "$work/flake/settings.json") == '{"username":"alice","encryptedDns":"none","useControlD":true}' ]] &&
+  [[ $(jq -c . "$work/flake/settings.json") == '{"username":"alice","encryptedDns":"controld"}' ]] &&
   ! grep -q my-id "$work/result"; then
   pass "setup: picking Control D saves its id, root-only, and turns the other DNS off"
 else fail "setup with Control D: $(jq -c . "$work/flake/settings.json") $(tail -c 300 "$work/out")"; fi
@@ -2254,6 +2272,20 @@ for running in yes no; do
   else fail "dns, running=$running (restarted=$restarted): $(head -c 400 "$work/out")"; fi
 done
 
+# turning it off leaves another DNS alone, whichever way it was on
+fake gum '[[ $1 != choose ]] || echo Disable; [[ $1 != style ]] || [[ -t 0 ]] || cat'
+while read -r had has; do
+  echo "$had" >"$work/flake/settings.json"
+  FLAKE_DIR=$work/flake on_tty '' bash "$dns" || true
+  if [[ $(jq -c . "$work/flake/settings.json") == "$has" ]]; then
+    pass "dns: turning Control D off makes $had $has"
+  else fail "dns, off, with $had: $(jq -c . "$work/flake/settings.json") $(head -c 400 "$work/out")"; fi
+done <<'OFF'
+{"encryptedDns":"controld"} {"encryptedDns":"none"}
+{"useControlD":true} {}
+{"useControlD":true,"encryptedDns":"quad9"} {"encryptedDns":"quad9"}
+OFF
+
 # --from-pass asks nothing, so it runs without a terminal, and changes nothing when Pass can't be read
 fake systemctl '[[ $1 == cat ]] && exit 1; echo "systemctl $*" >>"$CALLS"'
 fake pass-cli '[[ $3 == pass://Personal/nixos-settings/controldResolver ]] && echo passid'
@@ -2262,7 +2294,7 @@ flake_at v6.0.0
 echo '{"useControlD": false, "encryptedDns": "quad9"}' >"$work/flake/settings.json"
 FLAKE_DIR=$work/flake bash "$dns" --from-pass >"$work/out" 2>&1 </dev/null || true
 if [[ $(<"$ROOT/persist/etc/controld-resolver") == passid ]] &&
-  [[ $(jq -c '[.useControlD, .encryptedDns]' "$work/flake/settings.json") == '[true,"none"]' ]]; then
+  [[ $(jq -c . "$work/flake/settings.json") == '{"encryptedDns":"controld"}' ]]; then
   pass "dns --from-pass: writes the id from Proton Pass and turns Control D on"
 else fail "dns --from-pass: $(head -c 400 "$work/out")"; fi
 echo '{"useControlD": false}' >"$work/flake/settings.json"

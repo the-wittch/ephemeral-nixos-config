@@ -12,7 +12,7 @@ usage() {
   cat <<'USAGE'
 ephemeral dns [--from-pass [pass://VAULT/ITEM/FIELD]]
 Set or turn off the Control D resolver id. It's kept in /persist/etc/controld-resolver,
-readable only by root, and useControlD is set in settings.json.
+readable only by root, and encryptedDns is set to controld in settings.json.
 --from-pass takes the id from Proton Pass and turns Control D on, by default from the
 controldResolver field of the nixos-settings item in the Personal vault.
 USAGE
@@ -38,18 +38,11 @@ flake=$(require_flake)
 SETTINGS=$(settings_json "$flake")
 ID_FILE=$controld_id_file
 
-flag_in() {
-  local file=$1
-  [[ -f $file ]] || return 0
-  jq -r 'if has("useControlD") then .useControlD | tostring else empty end' "$file"
-}
-
-set_flag() {
-  local file=$1 value=$2
-  [[ $value == true || $value == false ]] || die "bad flag value"
-  # Control D and encryptedDns can't both be on
+# "controld", or "none" to turn it off, which leaves another DNS as it is
+set_dns() {
   # shellcheck disable=SC2016 # $v is jq's
-  jq_edit "$file" --argjson v "$value" '.useControlD = $v | if $v then .encryptedDns = "none" else . end'
+  jq_edit "$SETTINGS" --arg v "$1" 'del(.useControlD)
+    | if $v == "controld" or .encryptedDns == "controld" then .encryptedDns = $v else . end'
 }
 current_id() {
   local id
@@ -68,11 +61,10 @@ write_id() {
 }
 
 show_status() {
-  local flag id
-  flag=$(flag_in "$SETTINGS")
+  local id
   id=$(current_id || true)
   {
-    printf 'settings.json: useControlD = %s\n' "${flag:-missing}"
+    printf 'settings.json: encryptedDns = %s\n' "$(setting encryptedDns)"
     if [[ -n $id ]]; then
       printf 'resolver id: %s\n' "$id"
     else
@@ -91,15 +83,15 @@ set_id() {
     gum style --foreground "$colour_critical" "Id must be letters, digits, _ or -"
     return 1
   fi
-  gum confirm "Write the id and set useControlD = true?" || return 0
+  gum confirm "Write the id and set encryptedDns to controld?" || return 0
   use_id "$id"
 }
 
 use_id() {
   local id=$1
   write_id "$id"
-  set_flag "$SETTINGS" true
-  gum style --foreground "$colour_success" "Wrote $ID_FILE and enabled useControlD"
+  set_dns controld
+  gum style --foreground "$colour_success" "Wrote $ID_FILE and turned Control D on"
   if controld_running; then
     restart_controld
     gum style --foreground "$colour_success" "In use now; no rebuild needed"
@@ -110,9 +102,9 @@ use_id() {
 disable_controld() {
   # off only takes effect with a rebuild, which needs DNS; the troubleshooting doc has a way
   # round it until the next boot
-  gum confirm "Set useControlD = false? The id file stays." || return 0
-  set_flag "$SETTINGS" false
-  gum style --foreground "$colour_success" "useControlD = false"
+  gum confirm "Turn Control D off in settings.json? The id file stays." || return 0
+  set_dns none
+  gum style --foreground "$colour_success" "Control D is off, and encryptedDns is $(setting encryptedDns)"
 }
 
 rebuild=1

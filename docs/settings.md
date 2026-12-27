@@ -21,8 +21,7 @@
 | `batteryChargeLimit` | `null` | stop charging the battery at this percentage, 50 to 100, where the firmware lets the kernel set it; `null` charges to 100% ([Laptops](features.md#laptops-and-fingerprint-login)) |
 | `secureBoot` | `false` | Secure Boot with keys made on this machine; it needs steps in the firmware, see [Secure Boot](security.md#secure-boot) |
 | `tpmUnlock` | `false` | unlock the disk with the TPM and a PIN, the passphrase as the fallback; needs `secureBoot`, and `ephemeral setup` sets it, see [TPM unlock](security.md#tpm-unlock) |
-| `useControlD` | `false` | DNS over TLS through Control D, with your own resolver id; can't be on with `encryptedDns` |
-| `encryptedDns` | `"none"` | `none` (the network's DNS, not encrypted), `cloudflare`, `quad9` or `adguard`: DNS over TLS to that provider. `custom` uses the servers in `customDns` |
+| `encryptedDns` | `"none"` | `none` (the network's DNS, not encrypted), `cloudflare`, `quad9` or `adguard`: DNS over TLS to that provider. `controld` is [Control D](features.md#control-d) with your own resolver id, on the full system. `custom` uses the servers in `customDns` |
 | `customDns` | `[]` | DNS over TLS servers for `custom`, each as `address#name`, e.g. `194.242.2.2#dns.mullvad.net` |
 | `useTailscale` | `false` | the Tailscale VPN |
 | `server` | `false` | a server: SSH on for the keys in `sshKeys`, no sleep, and the disk unlocked over SSH after a reboot. See [Servers](servers.md) |

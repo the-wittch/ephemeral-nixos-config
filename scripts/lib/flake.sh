@@ -38,8 +38,8 @@ setting() {
   local file
   file=$(settings_json "$(flake_dir)") || exit 1
   # shellcheck disable=SC2016 # jq's variables
-  jq -r --arg k "$1" --argjson defaults "$settings_defaults" '
-    ($defaults + .)[$k]
+  jq -r --arg k "$1" --argjson defaults "$settings_defaults" "$(dns_moved_jq)"'
+    ($defaults + dns_moved)[$k]
     | if . == null then empty elif type == "array" then join(" ") else . end' "$file"
 }
 

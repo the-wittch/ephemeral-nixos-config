@@ -36,13 +36,6 @@ in
             Add them as "address#name", e.g. "customDns": [ "194.242.2.2#dns.mullvad.net" ].
           '';
         }
-        {
-          assertion = !(settings.useControlD && settings.profile == "full");
-          message = ''
-            settings.json sets both useControlD and encryptedDns ("${settings.encryptedDns}"), and DNS can only go to one of them.
-            Set "useControlD": false or "encryptedDns": "none".
-          '';
-        }
       ];
 
       services.resolved = {

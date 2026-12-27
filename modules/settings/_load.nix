@@ -35,13 +35,45 @@ let
     else
       lib.getAttrs (lib.filter (key: read ? ${key}) passKeys) read
       # it could only turn Control D on
-      // lib.optionalAttrs (read.useControlD or false == true) { useControlD = true; };
+      // lib.optionalAttrs ((read.useControlD or false) == true && !(small && otherDns)) {
+        encryptedDns = "controld";
+      };
 
   given =
     if !(fromSettings ? username) || fromSettings.username == "" then
       throw "settings must set username"
     else
       fromSettings;
+
+  # Until 7.0.0 Control D was a setting of its own, so a machine that has it on goes on using it. It
+  # only did something on the full system, where a rebuild refused it next to another DNS. false says
+  # nothing: the installer wrote it on every machine without Control D.
+  useControlD = given.useControlD or false;
+  dns = given.encryptedDns or "none";
+  otherDns =
+    !lib.elem dns [
+      "none"
+      "controld"
+    ];
+  small = (given.profile or "full") == "minimal";
+  rest = removeAttrs given [ "useControlD" ];
+  withDns =
+    if !lib.isBool useControlD then
+      throw "useControlD in settings.json has to be true or false, without quotes. Since v7.0.0 it's \"encryptedDns\": \"controld\"."
+    else if !useControlD then
+      rest
+    else if !otherDns then
+      lib.warn
+        "useControlD is \"encryptedDns\": \"controld\" since v7.0.0. Names go where they did; put that in settings.json and take useControlD out."
+        (rest // { encryptedDns = "controld"; })
+    else if small then
+      lib.warn "useControlD is no longer used, and did nothing on the small install: DNS goes to ${dns}, as before. Delete it from settings.json." rest
+    else
+      throw ''
+        settings.json sets both useControlD and "encryptedDns": "${dns}", and DNS can only go to one of them.
+        For Control D, set "encryptedDns": "controld". Either way, take useControlD out.
+      '';
+
   # old keys still load, so an upgrade doesn't fail on a settings.json nobody has touched yet
   removed = {
     allowUnfree = "unfree packages are listed in ephemeral.unfreePackages";
@@ -65,13 +97,13 @@ let
     else if (given.controldResolver or "") != "" then
       throw ''
         Don't put controldResolver in settings.
-        Write the Control D id to /persist/etc/controld-resolver and set useControlD = true.
+        Write the Control D id to /persist/etc/controld-resolver and set "encryptedDns": "controld".
       ''
     else
       lib.foldl' (
         acc: key:
         lib.warn "settings.${key} is no longer used (${removed.${key}}). Delete it from settings.json." acc
-      ) given stale;
+      ) withDns stale;
   evaluated = lib.evalModules {
     modules = [
       ./_schema.nix

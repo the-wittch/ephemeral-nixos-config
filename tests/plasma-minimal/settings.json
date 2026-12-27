@@ -4,5 +4,6 @@
   "desktop": "plasma",
   "profile": "minimal",
   "extras": true,
-  "usePassSshAgent": true
+  "usePassSshAgent": true,
+  "encryptedDns": "controld"
 }

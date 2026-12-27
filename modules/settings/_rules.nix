@@ -5,7 +5,7 @@
 # through the settings-contract package of the release it pins.
 let
   choices = import ./_choices.nix;
-  values = key: map (c: c.value) (builtins.filter (c: !(c.useControlD or false)) choices.${key});
+  values = key: map (c: c.value) choices.${key};
   # these end up in shell scripts, such as the login environment
   vault = "[^\"$`\\\\[:cntrl:]]+";
 in
