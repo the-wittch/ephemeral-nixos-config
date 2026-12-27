@@ -83,6 +83,11 @@ let
                 "journalctl -b _SYSTEMD_USER_UNIT=noctalia.service -o cat | grep -qF \"loaded plugin 'ephemeral/ephemeral'\"",
                 timeout=timedelta(seconds=120),
             )
+            # without one, pkexec can't ask for a password
+            machine.wait_until_succeeds(
+                "journalctl -b _SYSTEMD_USER_UNIT=noctalia.service -o cat | grep -qF 'registered Polkit authentication agent'",
+                timeout=timedelta(seconds=60),
+            )
             failed = machine.succeed(user("systemctl --user --failed --no-legend --plain")).strip()
             assert failed == "", f"failed user units after login\n{failed}"
             machine.screenshot("session")

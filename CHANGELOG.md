@@ -11,6 +11,10 @@ Breaking changes are listed first in each release, with what to do about them. R
 - `ephemeral apps` shows the categories and their apps next to each other, with how many are waiting to be added and removed. Searching can untick an app too, and stays open while you tick several.
 - `ephemeral shares` is one form too, so a mistake in one field no longer loses the others. It shows which share a label replaces before it saves, and stops if something else changed the list meanwhile.
 
+### Fixed
+
+- On the small install with niri or Umbriel, GParted and other apps that ask for an admin password through `pkexec` failed with "No authentication agent found". Noctalia asks for it now, as on the full system since 6.10.5.
+
 ## 6.11.1
 
 ### Changed
