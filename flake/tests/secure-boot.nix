@@ -189,7 +189,7 @@ in
 
           # neither of these boots again, so the second gets the disk as it was before the first
           machine.shutdown()
-          disk = next(machine.state_dir.glob("*.qcow2"))
+          disk = machine.state_dir / "secureboot.qcow2"
           shutil.copy(disk, f"{disk}.good")
           machine.start()
           machine.wait_for_unit("multi-user.target")
