@@ -176,8 +176,11 @@ jobs:
       # on its own: a fourth VM at the same time slows the others past their timeouts
       - name: disk
         if: steps.changes.outputs.code == 'true'
-        timeout-minutes: 20
-        run: nix build path:.#checks.x86_64-linux.disk -L --no-link
+        timeout-minutes: 30
+        run: |
+          for check in root-reset disk; do
+            nix build "path:.#checks.x86_64-linux.$check" -L --no-link
+          done
       - name: turn Secure Boot on after updating from the previous release
         if: steps.changes.outputs.code == 'true'
         timeout-minutes: 20

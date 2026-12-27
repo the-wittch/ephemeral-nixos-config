@@ -130,6 +130,21 @@ in
                 machine.fail("test -e /stale")
                 top_level("test ! -e /mnt/btrfs/root-new")
 
+            # older releases renamed root away before the new one took its place
+            with subtest("a reset cut off with no root left keeps the last boot's /, and the next one goes on"):
+                machine.succeed("touch /before-the-cut")
+                top_level(
+                    "btrfs subvolume delete -R /mnt/btrfs/root-prev"
+                    " && mv -T /mnt/btrfs/root /mnt/btrfs/root-prev"
+                    " && btrfs subvolume snapshot /mnt/btrfs/root-blank /mnt/btrfs/root-new"
+                )
+                reboot()
+                machine.succeed("systemctl is-active --quiet root-reset-check.service")
+                machine.fail("test -e /before-the-cut")
+                listed = machine.succeed("ephemeral-doctor previous").splitlines()
+                assert "/before-the-cut" in listed, listed
+                top_level("test ! -e /mnt/btrfs/root-new")
+
             with subtest("subvolumes nested past any depth, or under a name with a newline, don't stop the reset"):
                 # /var/tmp is on / and anyone can write it; btrfs lets users make subvolumes there
                 deep = "d=/var/tmp/deep; mkdir -p $d; for i in $(seq 70); do btrfs subvolume create $d/s >/dev/null; d=$d/s; done; touch $d/was-here"
@@ -192,6 +207,8 @@ in
                     " && echo carried > /var/lib/carry-test.conf"
                     " && echo theirs > /persist/var/lib/carry-taken/theirs"
                     " && echo ours > /var/lib/carry-taken/ours"
+                    # a copy cut off by a power loss
+                    " && install -d /persist/.carry-over/copy/sub"
                 )
                 reboot()
                 machine.succeed("findmnt -n /var/lib/carry-test >/dev/null")
@@ -201,6 +218,7 @@ in
                 machine.succeed("test \"$(cat /var/lib/carry-test.conf)\" = carried")
                 machine.succeed("test \"$(cat /var/lib/carry-taken/theirs)\" = theirs")
                 machine.fail("test -e /var/lib/carry-taken/ours")
+                machine.fail("test -e /persist/.carry-over")
                 rollback = machine.succeed("journalctl -b -u rollback -o cat")
                 assert "/var/lib/carry-test is newly kept" in rollback, f"the reset didn't say so:\n{rollback}"
 

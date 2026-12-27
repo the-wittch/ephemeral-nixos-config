@@ -61,8 +61,9 @@ When only docs changed (Markdown, `docs/`, the license, issue templates), the se
 - `boot` boots the full profile three times with a wiped root and checks services, persistence, snapshots, the kernel hardening, theming and the LUKS header backup.
 - `boot-minimal` boots the first-boot system twice and checks the wipe, the login screen, that nothing failed, and that the boot splash draws its passphrase prompt.
 - `upgrade` boots a machine on the previous release (`tests/upgrade/previous.json`) and switches it to the current code. `upgrade-major` does the same from the first release of the current major version (`tests/upgrade/major.json`), since `ephemeral update` moves a machine straight to the newest release however many it skips. The weekly release moves `previous.json`; move `major.json` by hand when a new major version comes out.
-- `disk` formats a VM disk with the real layout (LUKS, btrfs, the rollback the other tests switch off), checks the wipe and what survives it, that a newly kept path keeps what was in it, then deletes `root-blank` and brings it back with the steps `ephemeral-doctor --fix-root-reset` runs.
+- `disk` formats a VM disk with the real layout (LUKS, btrfs, the rollback the other tests switch off), checks the wipe and what survives it, that a newly kept path keeps what was in it, then deletes `root-blank` and brings it back with the steps `ephemeral doctor --fix-root-reset` runs.
 - `secure-boot` turns `secureBoot` on after an update from the previous release, boots with Secure Boot enforced, also from the fallback path alone, and checks Limine refuses a changed kernel or a changed menu, and that a boot loader without the menu's checksum isn't signed.
+- `root-reset` runs the script that resets `/` on a scratch disk, from every state an interrupted reset can leave, with each command in it failing or cut off in turn, and on a full disk. After each there has to be a root to boot, with the last boot's files still there.
 
 Beside them:
 
