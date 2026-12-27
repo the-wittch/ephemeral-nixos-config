@@ -74,6 +74,25 @@ let
         For Control D, set "encryptedDns": "controld". Either way, take useControlD out.
       '';
 
+  # Until 7.2.0 the only other SSH agent was Proton Pass's, with a setting of its own. false says
+  # nothing: the installer wrote it on every machine without it.
+  usePassSshAgent = given.usePassSshAgent or false;
+  withAgent =
+    settings:
+    let
+      rest = removeAttrs settings [ "usePassSshAgent" ];
+    in
+    if !lib.isBool usePassSshAgent then
+      throw "usePassSshAgent in settings.json has to be true or false, without quotes. Since v7.2.0 it's \"sshAgent\": \"proton-pass\"."
+    else if !usePassSshAgent then
+      rest
+    else if given ? sshAgent then
+      lib.warn "usePassSshAgent is no longer used, and sshAgent is ${builtins.toJSON given.sshAgent}. Delete usePassSshAgent from settings.json." rest
+    else
+      lib.warn
+        "usePassSshAgent is \"sshAgent\": \"proton-pass\" since v7.2.0. The agent stays on; put that in settings.json and take usePassSshAgent out."
+        (rest // { sshAgent = "proton-pass"; });
+
   # old keys still load, so an upgrade doesn't fail on a settings.json nobody has touched yet
   removed = {
     allowUnfree = "unfree packages are listed in ephemeral.unfreePackages";
@@ -105,7 +124,7 @@ let
     else
       # without usePassSettings nothing would stop a rebuild that loses values, so "delete it" waits
       # until there are none to lose
-      lib.foldl' (acc: key: noLonger key acc) withDns (lib.remove "usePassSettings" stale);
+      lib.foldl' (acc: key: noLonger key acc) (withAgent withDns) (lib.remove "usePassSettings" stale);
   evaluated = lib.evalModules {
     modules = [
       ./_schema.nix

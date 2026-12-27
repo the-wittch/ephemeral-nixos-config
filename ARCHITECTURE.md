@@ -26,7 +26,7 @@ Every fact the two repos share has one owner. The other side reads it from a rel
 | what | owner | read by |
 |---|---|---|
 | the settings: names, rules, defaults | `modules/settings/_rules.nix` and `_schema.nix` | the rebuild; `controld.nix` and the helper commands, through `modules/packages/_prelude.nix`; exported for the installer as the `settings-contract` package and the `settings` output |
-| the menus: each value a desktop, driver, profile or DNS setting can have, in order, with its name and line | `modules/settings/_choices.nix`, which `_rules.nix` takes the allowed values from | `ephemeral-setup`, through the prelude; the installer's screens and plain prompts, through `settings-contract` |
+| the menus: each value a desktop, driver, profile, SSH agent or DNS setting can have, in order, with its name and line | `modules/settings/_choices.nix`, which `_rules.nix` takes the allowed values from | `ephemeral-setup`, through the prelude; the installer's screens and plain prompts, through `settings-contract` |
 | the wallpaper and the snowflake logo | `assets/wallpaper.svg` and `modules/branding/_logo.sh` | the desktops, the splash, fastfetch, and the installer, through the `wallpaper` and `welcome-logo` packages |
 | the colours and typefaces | `modules/branding/tokens.json`, from the website ([DESIGN.md](DESIGN.md)) | Stylix's scheme and fonts, the `gum` menus through the prelude, `scripts/ephemeral/internal/style` (tested against it), and the installer's screens and console, through the `design-tokens` package |
 | the app catalog: ids, labels, categories, defaults, desktops | `ephemeral.apps`, one file per category in `modules/apps/` | `ephemeral-apps`, `host-builder.nix`, and the installer, through the `app-catalog` package |

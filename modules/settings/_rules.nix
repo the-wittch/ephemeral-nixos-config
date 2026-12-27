@@ -29,7 +29,10 @@ in
   # an SSH public key: its type, the key, and an optional comment without quotes, $, backticks or
   # backslashes, since the keys are written into sshd's files
   sshKeys = "(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\\.com|sk-ecdsa-sha2-nistp256@openssh\\.com) [A-Za-z0-9+/]+=*( [^\"$`\\\\[:cntrl:]]*)?";
+  sshAgent = values "sshAgent";
   passSshVault = vault;
+  # empty, or a path that needs no quoting in a shell or an environment.d file
+  sshAgentSocket = "(~?/[A-Za-z0-9._/@+-]+)?";
   # not a setting: the id goes in /persist/etc/controld-resolver, root-only
   controldResolver = "[A-Za-z0-9_-]+";
 }

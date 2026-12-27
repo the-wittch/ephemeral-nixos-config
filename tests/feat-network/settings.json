@@ -1,1 +1,1 @@
-{ "hostname": "feat-network", "username": "alice", "desktop": "gnome", "useTailscale": true, "encryptedDns": "controld", "useOpenSnitch": false }
+{ "hostname": "feat-network", "username": "alice", "desktop": "gnome", "sshAgent": "bitwarden", "useTailscale": true, "encryptedDns": "controld", "useOpenSnitch": false }

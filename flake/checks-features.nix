@@ -10,6 +10,17 @@ let
     "feat-pass"
     "feat-server"
   ];
+  # what SSH_AUTH_SOCK is in a shell, and in what the desktop starts
+  agentSocket =
+    c:
+    let
+      user = c.home-manager.users.alice;
+    in
+    [
+      (user.home.sessionVariables.SSH_AUTH_SOCK or null)
+      (user.systemd.user.sessionVariables.SSH_AUTH_SOCK or null)
+    ];
+  hasApp = c: name: lib.any (p: lib.getName p == name) c.environment.systemPackages;
   host = name: config.flake.nixosConfigurations.${name}.config;
   # evaluating them catches option renames; this checks each feature is really switched on
   expect = {
@@ -18,8 +29,10 @@ let
       c.hardware.nvidia.open
       && c.services.tailscale.enable
       && c.fileSystems ? "/mnt/files"
-      # its settings.json has the useControlD from before 7.0.0
+      # its settings.json has the useControlD from before 7.0.0, and the usePassSshAgent from before 7.2.0
       && c.systemd.services ? controld-resolver
+      && c.home-manager.users.alice.systemd.user.services ? proton-pass-ssh-agent
+      && c.ephemeral.settings.usePassSshAgent
       && c.boot.loader.limine.secureBoot.enable
       && lib.elem "tpm2-device=auto" c.boot.initrd.luks.devices.cryptroot.crypttabExtraOpts
       && c.services.borgmatic.enable
@@ -32,6 +45,12 @@ let
     feat-laptop =
       c:
       c.services.fprintd.enable
+      &&
+        agentSocket c == [
+          "$HOME/.ssh/agent.sock"
+          "\${HOME}/.ssh/agent.sock"
+        ]
+      && !c.services.gnome.gcr-ssh-agent.enable
       && c.services.upower.enable
       && lib.elem "/var/lib/upower" (
         map (d: d.directory) c.preservation.preserveAt."/persist".directories
@@ -43,13 +62,30 @@ let
       c:
       c.services.tailscale.enable
       && !c.services.opensnitch.enable
+      && hasApp c "bitwarden-desktop"
+      && lib.head (agentSocket c) == "$HOME/.bitwarden-ssh-agent.sock"
+      && !c.services.gnome.gcr-ssh-agent.enable
       && c.services.resolved.enable
       && c.systemd.services ? controld-resolver;
-    feat-nvidia-legacy = c: !c.hardware.nvidia.open && c.services.xserver.videoDrivers == [ "nvidia" ];
-    feat-nvidia-open = c: c.hardware.nvidia.open;
+    # Plasma's own agent is OpenSSH's, which leaves SSH_AUTH_SOCK to the login shell
+    feat-nvidia-legacy =
+      c:
+      !c.hardware.nvidia.open
+      && c.services.xserver.videoDrivers == [ "nvidia" ]
+      && c.programs.ssh.startAgent
+      && lib.head (agentSocket c) == null;
+    feat-nvidia-open =
+      c:
+      c.hardware.nvidia.open
+      && hasApp c "1password"
+      && c.programs._1password-gui.polkitPolicyOwners == [ "alice" ]
+      && lib.head (agentSocket c) == "$HOME/.1password/agent.sock"
+      && !c.services.gnome.gcr-ssh-agent.enable;
     feat-pass =
       c:
       c.environment.sessionVariables.PASS_SSH_VAULT == "Work keys"
+      && c.home-manager.users.alice.systemd.user.services ? proton-pass-ssh-agent
+      && !c.programs.ssh.startAgent
       && c.services.resolved.settings.Resolve.DNS == [ "194.242.2.2#dns.mullvad.net" ];
     # a server with a desktop keeps it, and OpenSnitch, which has somewhere to ask
     feat-server =
@@ -91,6 +127,11 @@ let
       "qt6ct"
     ]
   ) (host "none-full").home-manager.users.alice.home.packages;
+  # two agents that take over from OpenSSH's on Plasma, which a rebuild refuses to run next to it
+  startsAgentWith =
+    module:
+    (config.flake.nixosConfigurations.feat-nvidia-legacy.extendModules { modules = [ module ]; })
+    .config.programs.ssh.startAgent;
   refused =
     name: change:
     !(builtins.tryEval
@@ -135,6 +176,13 @@ in
         assert lib.assertMsg (refused "feat-server" {
           sshKeys = [ ];
         }) "a server without sshKeys was accepted";
+        assert lib.assertMsg (
+          !startsAgentWith { programs.gnupg.agent.enableSSHSupport = true; }
+          && !startsAgentWith { services.gnome.gcr-ssh-agent.enable = true; }
+        ) "Plasma starts OpenSSH's agent next to another one";
+        assert lib.assertMsg (refused "feat-laptop" {
+          sshAgentSocket = "";
+        }) "sshAgent custom without a socket was accepted";
         assert lib.assertMsg (refused "none-full" {
           server = false;
         }) "desktop none without server was accepted";
