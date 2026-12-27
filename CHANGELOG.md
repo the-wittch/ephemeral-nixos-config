@@ -2,6 +2,19 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 6.11.1
+
+### Changed
+
+- When what's in a newly kept path can't be copied to `/persist`, for example on a full disk, `/` isn't wiped at that boot, so the files aren't lost. `ephemeral doctor` reports it, and the next boot tries again, unless a program has written to the empty folder by then: [docs/persistence.md](docs/persistence.md) has how to copy them out.
+
+### Fixed
+
+- A power cut or an error at the wrong moment of the reset could leave no `/` for that boot, and the next boot then deleted the previous boot's `/`, which should have been kept. The new `/` now takes the old one's place in one step, and a machine an older release left without one gets the last one back.
+- A copy of a newly kept path to `/persist` that was cut off part-way counted as finished, and the rest was lost without a word. It now starts again at the next boot.
+- On a nearly full disk, the previous boot's `/` could stay for good, because the reset stopped before deleting it. It's now deleted first, and its space is free by the next boot.
+- A read-only btrfs subvolume with another one inside it, anywhere in `/`, stopped every reset from then on, and the daily cleanup of the previous `/`.
+
 ## 6.11.0
 
 ### Changed
