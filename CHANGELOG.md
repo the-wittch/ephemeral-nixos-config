@@ -2,6 +2,17 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 7.2.0
+
+### Added
+
+- `sshAgent` picks where `ssh` and `git` get your keys from: the desktop's own agent, Proton Pass, Bitwarden, 1Password, or one you run yourself at `sshAgentSocket`. `ephemeral setup` asks for it. [docs/features.md](docs/features.md#ssh-agent) has what each needs.
+- Plasma has an SSH agent, OpenSSH's, as it was the only desktop without one. It starts empty; `ssh-add` adds a key.
+
+### Changed
+
+- `"usePassSshAgent": true` is `"sshAgent": "proton-pass"`. A machine that has it on keeps it, with a warning until you change the line; the next save in `ephemeral setup` does that too. Before you pin a release older than 7.2.0 again, put `usePassSshAgent` back: it doesn't know `sshAgent`.
+
 ## 7.1.0
 
 ### Added

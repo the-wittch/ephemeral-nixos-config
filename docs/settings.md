@@ -28,8 +28,9 @@
 | `sshKeys` | `[]` | SSH public keys that may log in, such as `"ssh-ed25519 AAAA… you@laptop"`; a server needs at least one |
 | `useOpenSnitch` | `true` | OpenSnitch asks before programs connect out |
 | `flatpakUpdates` | `true` | update the Flatpak apps once a week (full system with a desktop) |
-| `usePassSshAgent` | `false` | the Proton Pass SSH agent at login, serving the keys in `passSshVault` |
-| `passSshVault` | `"Personal"` | the vault with your SSH keys |
+| `sshAgent` | `"desktop"` | where `ssh` and `git` get your keys from: `desktop` (the desktop's own agent), `proton-pass`, `bitwarden`, `1password`, or `custom` for the one at `sshAgentSocket`. See [SSH agent](features.md#ssh-agent) (full system) |
+| `sshAgentSocket` | `""` | the socket for `custom`, starting with `/` or `~/`, e.g. `~/.ssh/agent.sock` |
+| `passSshVault` | `"Personal"` | the Proton Pass vault with your SSH keys |
 
 Rebuild after changing a key. `ephemeral setup` asks about the usual ones. Values are checked on the rebuild: a disk has to be a `/dev/` path, swap a size like `16G`, and vault names can't contain quotes, `$`, backticks or backslashes, since some of them end up in shell scripts. Since v4.0.0, the older `settings.nix` and `smb-shares.nix` aren't read. If one is still there without its `.json`, the rebuild stops and prints the command that converts it, for example:
 

@@ -54,9 +54,9 @@ The installer asks what you want and installs it: the full system with the optio
 ephemeral setup
 ```
 
-It switches between the full system and the small install (`"profile": "full"` or `"minimal"`), asks for the desktop, the time zone, language and keyboard, the options you want (extras, OpenSnitch, the Proton Pass SSH agent, Tailscale, fingerprint login) and where DNS goes, then rebuilds. Enter keeps what's there, and only what you change is written to `settings.json`. After a small install, this is how you get the rest. Log out and back in when it's done.
+It switches between the full system and the small install (`"profile": "full"` or `"minimal"`), asks for the desktop, the time zone, language and keyboard, the options you want (extras, OpenSnitch, the SSH agent, Tailscale, fingerprint login) and where DNS goes, then rebuilds. Enter keeps what's there, and only what you change is written to `settings.json`. After a small install, this is how you get the rest. Log out and back in when it's done.
 
-`extras`, Control D, `usePassSshAgent`, the apps in `apps.json` and SMB shares only apply to the full system; on the small install the rebuild warns that they're ignored.
+`extras`, Control D, `sshAgent`, the apps in `apps.json` and SMB shares only apply to the full system; on the small install the rebuild warns that they're ignored.
 
 To add or remove apps without touching Nix, run `ephemeral apps` and tick the ones you want. They're saved to `apps.json` and installed at the next rebuild.
 

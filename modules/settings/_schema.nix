@@ -1,5 +1,5 @@
 # _load.nix also evaluates these on their own, so a bad value is caught before the machine is put together
-{ lib, ... }:
+{ config, lib, ... }:
 let
   inherit (lib) mkOption types;
   flag =
@@ -96,7 +96,22 @@ in
     useTailscale = flag false "Tailscale VPN.";
     useOpenSnitch = flag true "OpenSnitch: outgoing connections need your OK (full profile).";
     flatpakUpdates = flag true "Update the Flatpak apps once a week (full profile, with a desktop).";
-    usePassSshAgent = flag false "Proton Pass SSH agent at login, serving the keys in passSshVault.";
+    sshAgent = mkOption {
+      type = types.enum rules.sshAgent;
+      default = "desktop";
+      description = "What SSH_AUTH_SOCK points at, so what ssh and git get their keys from: the desktop's own agent, Proton Pass, Bitwarden, 1Password, or the one at sshAgentSocket (full profile).";
+    };
+    sshAgentSocket = mkOption {
+      type = matching "sshAgentSocket";
+      default = "";
+      description = "The socket of the agent for sshAgent = \"custom\", a path starting with / or ~/.";
+    };
+    # what sshAgent was until 7.2.0, for modules that read it; _load.nix takes it out of settings.json
+    usePassSshAgent =
+      flag (config.ephemeral.settings.sshAgent == "proton-pass") "Whether sshAgent is proton-pass."
+      // {
+        visible = false;
+      };
     passSshVault = mkOption {
       type = matching "passSshVault";
       default = "Personal";

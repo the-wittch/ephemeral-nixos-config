@@ -100,7 +100,10 @@ let
       pdf = opened ? "application/pdf";
       png = opened ? "image/png";
     };
-  options = lib.attrNames nixos.options.ephemeral.settings;
+  # without the ones kept only for older modules
+  options = lib.attrNames (
+    lib.filterAttrs (_: option: option.visible or true) nixos.options.ephemeral.settings
+  );
   # username has none: settings.json has to set it
   defaults = lib.mapAttrs (_: option: option.default) (
     lib.filterAttrs (_: option: option ? default) nixos.options.ephemeral.settings
@@ -303,7 +306,7 @@ in
           );
         desktops-eval =
           assert lib.assertMsg
-            (lib.hasInfix "extras, usePassSshAgent, Control D, the shares in smb-shares.json: only on the full profile" minimalWarns)
+            (lib.hasInfix "extras, sshAgent, Control D, the shares in smb-shares.json: only on the full profile" minimalWarns)
             "profile minimal didn't warn about full-only settings:\n${minimalWarns}";
           assert lib.assertMsg (
             !lib.hasInfix "only on the full profile" (warningsOf "niri-full")

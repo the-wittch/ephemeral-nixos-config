@@ -59,7 +59,7 @@ report() {
           if .key == "sshKeys" or .key == "customDns" then .value |= "\(length) given"
           elif .key | IN("desktop", "profile", "nvidia", "extras", "laptop", "fingerprint",
             "secureBoot", "tpmUnlock", "encryptedDns", "useControlD", "useTailscale", "server",
-            "useOpenSnitch", "flatpakUpdates", "usePassSshAgent", "locale",
+            "useOpenSnitch", "flatpakUpdates", "sshAgent", "usePassSshAgent", "locale",
             "keyboardLayout", "keyboardVariant", "diskDevice", "swapSize") then .
           else empty end)
       | map("  - \(.key): \(.value)")

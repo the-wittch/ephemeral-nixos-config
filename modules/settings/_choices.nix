@@ -60,6 +60,33 @@
       description = "a plain desktop now; run ephemeral setup for the rest later";
     }
   ];
+  sshAgent = [
+    {
+      value = "desktop";
+      label = "The desktop's own";
+      description = "for the key files in ~/.ssh";
+    }
+    {
+      value = "proton-pass";
+      label = "Proton Pass";
+      description = "the keys in a vault of yours, through pass-cli";
+    }
+    {
+      value = "bitwarden";
+      label = "Bitwarden";
+      description = "the keys in your vault, while the app is open; installs it";
+    }
+    {
+      value = "1password";
+      label = "1Password";
+      description = "the keys in your vaults, while the app is open; installs it, unfree";
+    }
+    {
+      value = "custom";
+      label = "Other";
+      description = "one you run yourself, at the socket you give";
+    }
+  ];
   encryptedDns = [
     {
       value = "none";

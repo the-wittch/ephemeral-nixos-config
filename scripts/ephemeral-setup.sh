@@ -35,8 +35,8 @@ fi
 settings_were=$(<"$SETTINGS")
 
 declare -A was=()
-for k in profile desktop server timeZone locale keyboardLayout keyboardVariant extras usePassSshAgent \
-  passSshVault useOpenSnitch useTailscale fingerprint encryptedDns customDns secureBoot \
+for k in profile desktop server timeZone locale keyboardLayout keyboardVariant extras sshAgent \
+  passSshVault sshAgentSocket useOpenSnitch useTailscale fingerprint encryptedDns customDns secureBoot \
   tpmUnlock batteryChargeLimit; do
   was[$k]=$(setting "$k")
 done
@@ -53,8 +53,9 @@ declare -A label=(
   [keyboardLayout]="Keyboard layout"
   [keyboardVariant]="Keyboard variant"
   [extras]="Extra shell tools (atuin, fzf, bat, fastfetch, comma)"
-  [usePassSshAgent]="Proton Pass SSH agent at login"
+  [sshAgent]="SSH agent"
   [passSshVault]="Proton Pass vault with your SSH keys"
+  [sshAgentSocket]="The agent's socket"
   [useOpenSnitch]="OpenSnitch: ask before programs connect out"
   [useTailscale]="Tailscale VPN"
   [fingerprint]="Fingerprint login and sudo (add a finger with fprintd-enroll)"
@@ -90,7 +91,7 @@ menu_options() {
   form_options "${out[@]}"
 }
 
-# menu_profile, menu_desktop, menu_encryptedDns, vault_re and custom_dns_re come from modules/settings,
+# menu_profile, menu_desktop, menu_sshAgent, menu_encryptedDns, vault_re and custom_dns_re come from modules/settings,
 # by way of modules/packages/_prelude.nix
 desktops_offered() {
   local k
@@ -131,17 +132,23 @@ questions() {
   done
 
   form_heading "Options"
-  for k in extras usePassSshAgent useOpenSnitch useTailscale fingerprint; do
+  for k in extras useOpenSnitch useTailscale fingerprint; do
     more='{}'
     case $k in
-      extras | usePassSshAgent) more=$full ;;
+      extras) more=$full ;;
       # OpenSnitch asks on the screen
       useOpenSnitch) more='{"when": {"profile": ["full"]}, "unless": {"desktop": ["none"]}}' ;;
     esac
     form_field "$k" tick "${label[$k]}" "$([[ ${was[$k]} == true ]] && echo true || echo false)" "$more"
-    [[ $k != usePassSshAgent ]] ||
-      form_field passSshVault text "${label[passSshVault]}" "${was[passSshVault]}" '{"when": {"usePassSshAgent": ["true"]}}'
   done
+  # without a desktop there's no app to unlock one with, and one of your own is set up by hand
+  form_field sshAgent choice "${label[sshAgent]}" "${was[sshAgent]}" \
+    "$(menu_options sshAgent "${was[sshAgent]}" "${menu_sshAgent[@]}" |
+      jq -c '{options: ., when: {profile: ["full"]}, unless: {desktop: ["none"]}}')"
+  form_field passSshVault text "${label[passSshVault]}" "${was[passSshVault]}" \
+    '{"when": {"profile": ["full"], "sshAgent": ["proton-pass"]}, "unless": {"desktop": ["none"]}}'
+  form_field sshAgentSocket text "${label[sshAgentSocket]}" "${was[sshAgentSocket]}" \
+    '{"when": {"profile": ["full"], "sshAgent": ["custom"]}, "unless": {"desktop": ["none"]}, "help": "a path starting with / or ~/, e.g. ~/.ssh/agent.sock"}'
 
   form_heading "Network"
   # Control D needs the full profile
@@ -225,7 +232,7 @@ weigh() {
     fi
   done
 
-  for k in extras usePassSshAgent useOpenSnitch useTailscale fingerprint; do
+  for k in extras useOpenSnitch useTailscale fingerprint; do
     v=${given[$k]:-${was[$k]}}
     [[ $v != "${was[$k]}" ]] || continue
     if [[ $v != true && $v != false ]]; then
@@ -235,6 +242,27 @@ weigh() {
     change "$k" "$v"
     if [[ $v == true ]]; then form_change "${label[$k]%% (*}" off on; else form_change "${label[$k]%% (*}" on off; fi
   done
+
+  v=${given[sshAgent]:-${was[sshAgent]}}
+  if [[ $v != "${was[sshAgent]}" ]]; then
+    if [[ " ${menu_sshAgent[*]} " == *" $v "* ]]; then
+      change_text sshAgent "$v"
+      form_change "${label[sshAgent]}" "$(name_of "sshAgent/${was[sshAgent]}")" "$(name_of "sshAgent/$v")"
+    else
+      form_errors[sshAgent]="'$v' isn't one of the choices here"
+    fi
+  fi
+  if [[ $v == custom && $profile == full ]]; then
+    v=${given[sshAgentSocket]-${was[sshAgentSocket]}}
+    if [[ -z $v ]]; then
+      form_errors[sshAgentSocket]="no socket given"
+    elif [[ ! $v =~ ^(${setting_re[sshAgentSocket]})$ ]]; then
+      form_errors[sshAgentSocket]="it has to be a path starting with / or ~/, of letters, digits and . _ / @ + -"
+    elif [[ $v != "${was[sshAgentSocket]}" ]]; then
+      change_text sshAgentSocket "$v"
+      form_change "${label[sshAgentSocket]}" "${was[sshAgentSocket]:-none}" "$v"
+    fi
+  fi
 
   v=${given[passSshVault]-${was[passSshVault]}}
   if [[ -n ${given[passSshVault]+x} && ! $v =~ ^${vault_re}$ ]]; then
@@ -390,7 +418,7 @@ else
   [[ $(<"$SETTINGS") == "$settings_were" ]] ||
     die "$SETTINGS was changed meanwhile, so the settings weren't saved"
   # shellcheck disable=SC2016 # jq's variable
-  jq_edit_locked "$SETTINGS" --argjson new "$new" "$(dns_moved_jq)"' dns_moved + $new
+  jq_edit_locked "$SETTINGS" --argjson new "$new" "$(moved_jq)"' moved + $new
     | if ($new | has("batteryChargeLimit")) and .batteryChargeLimit == null then del(.batteryChargeLimit) else . end'
   unlock_flake
   echo "Saved $SETTINGS"
@@ -415,9 +443,11 @@ echo "Next:"
 echo "- Log out and back in, so the desktop picks up the new setup."
 if [[ $profile == full ]]; then
   echo "- Run ephemeral apps to pick extra apps."
-  if on usePassSshAgent; then
-    echo "- Run pass-cli login if you haven't, then log out and back in once more."
-  fi
+  case ${given[sshAgent]:-${was[sshAgent]}} in
+    proton-pass) echo "- Run pass-cli login if you haven't, then log out and back in once more." ;;
+    bitwarden) echo "- Open Bitwarden and turn on its SSH agent in Settings, if you haven't." ;;
+    1password) echo "- Open 1Password and turn on its SSH agent in Settings > Developer, if you haven't." ;;
+  esac
   if [[ $dns_new == controld ]] && ! controld_id_there; then
     echo "- Run ephemeral dns to enter your Control D resolver id."
   fi

@@ -58,6 +58,18 @@ let
     "a vault name with a quote" = ok // {
       passSshVault = "a\"b";
     };
+    "an unknown SSH agent" = ok // {
+      sshAgent = "keepassxc";
+    };
+    "an SSH agent's socket with shell characters" = ok // {
+      sshAgentSocket = "~/a$(reboot).sock";
+    };
+    "an SSH agent's socket that isn't a whole path" = ok // {
+      sshAgentSocket = "agent.sock";
+    };
+    "the Proton Pass agent the old way, in quotes" = ok // {
+      usePassSshAgent = "true";
+    };
     "a locale that isn't UTF-8" = ok // {
       locale = "de_DE";
     };
@@ -165,14 +177,46 @@ let
       dns = "controld";
     }
   ];
-  dnsOf =
+  from =
     given:
-    (import ../modules/settings/_load.nix {
+    import ../modules/settings/_load.nix {
       inherit lib;
       flakeRoot = ../tests/gnome-full;
       fromSettings = ok // given;
-    }).encryptedDns;
-  dnsMoved = lib.filter (case: dnsOf case.given != case.dns) oldDns;
+    };
+  dnsMoved = lib.filter (case: (from case.given).encryptedDns != case.dns) oldDns;
+  # and the same for the SSH agent of one from before 7.2.0
+  oldAgent = [
+    {
+      given.usePassSshAgent = true;
+      agent = "proton-pass";
+    }
+    {
+      given.usePassSshAgent = false;
+      agent = "desktop";
+    }
+    {
+      given = {
+        usePassSshAgent = false;
+        sshAgent = "proton-pass";
+      };
+      agent = "proton-pass";
+    }
+    {
+      given = {
+        usePassSshAgent = true;
+        sshAgent = "bitwarden";
+      };
+      agent = "bitwarden";
+    }
+  ];
+  agentMoved = lib.filter (
+    case:
+    let
+      settings = from case.given;
+    in
+    settings.sshAgent != case.agent || settings.usePassSshAgent != (case.agent == "proton-pass")
+  ) oldAgent;
   # settings.from-pass.json says nothing here that settings.json doesn't, or that it never could
   passLeftover = loaded ../tests/pass-leftover;
   # and with usePassSettings off it was never read
@@ -206,6 +250,9 @@ in
         assert lib.assertMsg (
           dnsMoved == [ ]
         ) "settings from before 7.0.0 get another DNS: ${builtins.toJSON dnsMoved}";
+        assert lib.assertMsg (
+          agentMoved == [ ]
+        ) "settings from before 7.2.0 get another SSH agent: ${builtins.toJSON agentMoved}";
         pkgs.runCommand "settings-reject" { } "touch $out";
     };
 }

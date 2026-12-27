@@ -34,7 +34,12 @@ let
 in
 {
   flake.modules.nixos.plasma =
-    { lib, pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
       kdeDark = import ./_kde-dark.nix { inherit lib; };
     in
@@ -52,6 +57,13 @@ in
 
       # kwallet is the secret service here
       services.gnome.gnome-keyring.enable = false;
+
+      # the other desktops have gcr's agent, which comes with gnome-keyring
+      programs.ssh.startAgent = lib.mkDefault (
+        config.ephemeral.settings.sshAgent == "desktop"
+        && !config.services.gnome.gcr-ssh-agent.enable
+        && !config.programs.gnupg.agent.enableSSHSupport
+      );
 
       home-manager.sharedModules = [ hm.plasma ];
     };

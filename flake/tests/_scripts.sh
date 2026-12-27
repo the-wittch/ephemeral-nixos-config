@@ -971,6 +971,9 @@ done <<'CONFS'
 {"username": "alice", "desktop": "none", "server": true, "sshKeys": ["ssh-ed25519 AAAA a"], "useTailscale": true, "fingerprint": true}
 {"username": "alice", "desktop": "none", "profile": "something", "encryptedDns": "elsewhere"}
 {"username": "alice", "usePassSshAgent": true, "passSshVault": "SSH, and more", "my own": {"a": [1, null]}}
+{"username": "alice", "sshAgent": "proton-pass", "passSshVault": "SSH, and more"}
+{"username": "alice", "sshAgent": "custom", "sshAgentSocket": "~/.ssh/agent.sock"}
+{"username": "alice", "profile": "minimal", "sshAgent": "bitwarden"}
 CONFS
 # only what's answered differently is written, whatever the profile
 setup_says() { # <settings.json> <answers> <what it becomes> <what the test is of>
@@ -1006,6 +1009,17 @@ setup_says '{"username": "alice", "useControlD": true, "encryptedDns": "quad9"}'
   '{"username":"alice","encryptedDns":"controld"}' "Control D next to another DNS becomes Control D only"
 setup_says '{"username": "alice", "useControlD": true, "encryptedDns": "quad9"}' 'Profile=^Small' \
   '{"username":"alice","encryptedDns":"quad9","profile":"minimal"}' "and the other one on the small install, which has no Control D"
+# usePassSshAgent, from before 7.2.0, moves the same way
+setup_says '{"username": "alice", "usePassSshAgent": true}' 'Tailscale=on' \
+  '{"username":"alice","sshAgent":"proton-pass","useTailscale":true}' "saving moves an old usePassSshAgent"
+setup_says '{"username": "alice", "usePassSshAgent": false}' 'Tailscale=on' \
+  '{"username":"alice","useTailscale":true}' "and one that's off goes, too"
+setup_says '{"username": "alice", "usePassSshAgent": true}' "SSH agent=^The desktop's own" \
+  '{"username":"alice","sshAgent":"desktop"}' "the desktop's own agent turns Proton Pass's off"
+setup_says '{"username": "alice"}' $'SSH agent=^Proton Pass\nProton Pass vault=Work' \
+  '{"username":"alice","sshAgent":"proton-pass","passSshVault":"Work"}' "Proton Pass's agent, with its vault"
+setup_says '{"username": "alice"}' $'SSH agent=^Other\nThe agent\'s socket=~/.ssh/agent.sock' \
+  '{"username":"alice","sshAgent":"custom","sshAgentSocket":"~/.ssh/agent.sock"}' "an agent of your own, at its socket"
 setup_says '{"username": "alice", "batteryChargeLimit": 80}' 'Battery=100%' '{"username":"alice"}' "charging to 100% takes the limit out"
 setup_says '{"username": "alice"}' 'Language=german' '{"username":"alice"}' "a language that isn't one is refused"
 setup_at '{"username": "alice", "desktop": "none", "server": true}'
@@ -1036,9 +1050,12 @@ setup_check '{}' '. == {errors: {}, changes: []}' "nothing answered changes noth
 setup_check '{"desktop": "niri", "useTailscale": "true", "battery": "80"}' \
   '.errors == {} and [.changes[] | .name + ": " + .from + " > " + .to] == ["Desktop: Plasma > niri", "Tailscale VPN: off > on", "Battery charging: to 100% > to 80%"]' \
   "says what the answers change"
-setup_check '{"locale": "german", "desktop": "none", "dns": "custom", "customDns": "9.9.9.9", "usePassSshAgent": "true", "passSshVault": "", "battery": "12", "unlock": "tpm"}' \
+setup_check '{"locale": "german", "desktop": "none", "dns": "custom", "customDns": "9.9.9.9", "sshAgent": "proton-pass", "passSshVault": "", "battery": "12", "unlock": "tpm"}' \
   '.errors | keys == ["battery", "customDns", "desktop", "locale", "passSshVault", "unlock"]' "names every field that's wrong, at once"
 setup_check '{"profile": "minimal", "dns": "controld", "controldId": "abc"}' '.errors | keys == ["dns"]' "Control D isn't there on the small install"
+setup_check '{"sshAgent": "keychain"}' '.errors | keys == ["sshAgent"]' "an SSH agent that isn't on the menu is refused"
+setup_check '{"sshAgent": "custom", "sshAgentSocket": ""}' '.errors | keys == ["sshAgentSocket"]' "an agent of your own needs a socket"
+setup_check '{"sshAgent": "custom", "sshAgentSocket": "~/a b"}' '.errors | keys == ["sshAgentSocket"]' "a socket that can't be one is refused"
 setup_check '{"dns": "controld", "controldId": ""}' '.errors | keys == ["controldId"]' "Control D needs an id"
 setup_check '{"dns": "controld", "controldId": "a;b"}' '.errors | keys == ["controldId"]' "a resolver id that can't be one is refused"
 code=0

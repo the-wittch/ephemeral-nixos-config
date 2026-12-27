@@ -283,17 +283,48 @@ The [SSH agent](#ssh-agent), the [Control D id](#control-d) and the [backup pass
 
 `ephemeral pass ssh-keys` writes the public half of each SSH key item in `passSshVault` to `~/.ssh/<title>.pub` (lowercased, with anything but letters, digits, `.`, `_` and `-` turned into `_`), for `IdentityFile` lines. It only opens SSH key items. `--list` shows what it would write. `PASS_SSH_VAULT` (or `--vault`) changes where it looks.
 
-### SSH agent
+`pass-cli` keeps its session in `~/.local/share/proton-pass-cli`, and `PROTON_PASS_LINUX_KEYRING=dbus` tells it to keep its key in the desktop's keyring. Programs running as you can usually reach both, and a Flatpak with access to your home folder can read the folder; Flatseal shows which ones have that. `pass-cli session create-lock` makes it ask for a code before the session is used again. The folder is in the hourly snapshots with the rest of your home, so a copy of the session stays there, root-only, for up to four weeks after `pass-cli logout`.
 
-With `"usePassSshAgent": true`, a user service starts `pass-cli ssh-agent` when you log in and serves the SSH keys in `passSshVault`, so the private keys never have to sit in `~/.ssh`. New keys added to the vault show up within 30 seconds. OpenSnitch gets a rule that lets `pass-cli` reach `proton.me`.
+## SSH agent
 
-It replaces the desktop's own SSH agent (GNOME's gcr), so every app uses it, Flatpaks with SSH access included. While you're logged out of `pass-cli` the service skips itself and there's no agent; `ssh` then only has the key files in `~/.ssh`. After `pass-cli login`, start it without logging out:
+An SSH agent holds your private keys and signs with them for `ssh`, `git` and any app that asks. `sshAgent` in `settings.json`, or `ephemeral setup`, picks which one:
+
+| `sshAgent` | the keys come from |
+|------------|--------------------|
+| `desktop` | the key files in `~/.ssh`, through the desktop's own agent |
+| `proton-pass` | the vault in `passSshVault`, through `pass-cli` |
+| `bitwarden` | your Bitwarden vault, while the app is open |
+| `1password` | your 1Password vaults, while the app is open |
+| `custom` | an agent you run yourself, at the socket in `sshAgentSocket` |
+
+Only one is on at a time, and every app uses it, Flatpaks with SSH access included. A change takes effect for apps at the next login. `ssh-add -l` lists the keys the agent has; `echo $SSH_AUTH_SOCK` shows which one it is. While the agent isn't running, `ssh` only has the key files in `~/.ssh`. All but `desktop` need the full system, and the Proton Pass, Bitwarden and 1Password ones a desktop.
+
+### The desktop's own
+
+GNOME, niri and Umbriel have GNOME's (gcr), which finds the keys in `~/.ssh` that have their `.pub` file next to them, and asks for a passphrase when one is first used. Plasma has OpenSSH's, which starts empty: add a key with `ssh-add`, or put `AddKeysToAgent yes` in `~/.ssh/config` and each key is added the first time you use it. It isn't started when GnuPG's agent does SSH (`programs.gnupg.agent.enableSSHSupport`). On the small install Plasma has none.
+
+### Proton Pass's
+
+A user service starts `pass-cli ssh-agent` when you log in and serves the SSH keys in `passSshVault`, so the private keys never have to sit in `~/.ssh`. New keys added to the vault show up within 30 seconds. OpenSnitch gets a rule that lets `pass-cli` reach `proton.me`.
+
+While you're logged out of `pass-cli` the service skips itself and there's no agent. After `pass-cli login`, start it without logging out:
 
 ```bash
 systemctl --user start proton-pass-ssh-agent
 ssh-add -l
 ```
 
-Turning the setting on takes effect for apps at the next login. `journalctl --user -u proton-pass-ssh-agent` shows why the agent didn't start.
+`journalctl --user -u proton-pass-ssh-agent` shows why the agent didn't start.
 
-`pass-cli` keeps its session in `~/.local/share/proton-pass-cli`, and `PROTON_PASS_LINUX_KEYRING=dbus` tells it to keep its key in the desktop's keyring. Programs running as you can usually reach both, and a Flatpak with access to your home folder can read the folder; Flatseal shows which ones have that. `pass-cli session create-lock` makes it ask for a code before the session is used again. The folder is in the hourly snapshots with the rest of your home, so a copy of the session stays there, root-only, for up to four weeks after `pass-cli logout`.
+### Bitwarden and 1Password
+
+Picking one installs its app. The agent is part of the app, and off until you turn it on there: in Bitwarden, **Enable SSH agent** in the settings; in 1Password, **Use the SSH Agent** under **Developer**. It only answers while the app is running, so let the app start at login in its own settings. 1Password is unfree.
+
+### Your own
+
+KeePassXC isn't an agent: it adds its keys to the one that's running, so keep `desktop` with it. For any other agent, such as `yubikey-agent` or `gpg-agent`, start it yourself and give its socket:
+
+```json
+"sshAgent": "custom",
+"sshAgentSocket": "~/.ssh/agent.sock"
+```
