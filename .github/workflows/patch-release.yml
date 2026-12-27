@@ -197,5 +197,13 @@ jobs:
           # shellcheck disable=SC2016 # the helper expands it when git runs it
           git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; printf "password=%s\n" "$GH_TOKEN"; }; f' \
             push origin "$branch"
-          gh pr create --base main --head "$branch" --title "update the inputs besides nixpkgs" --label boot-test \
+          gh pr create --base main --head "$branch" --title "update the inputs besides nixpkgs" \
             --body "$(printf '%s\n\n%s\n\n%s\n' "Read what changed upstream before merging; this doesn't merge itself. The next Monday release ships it." "$links" "$luciole")"
+          # The label starts a run with the boot tests, beside the one from opening the PR, which
+          # skips them. GitHub goes by the newer of the two, so that has to be the label's.
+          for _ in $(seq 1 30); do
+            started=$(gh run list --workflow ci.yml --branch "$branch" --json databaseId -q length)
+            ((started == 0)) || break
+            sleep 5
+          done
+          gh pr edit "$branch" --add-label boot-test
