@@ -15,6 +15,7 @@ import (
 
 	"ephemeral/internal/commands"
 	"ephemeral/internal/keys"
+	"ephemeral/internal/screen"
 	"ephemeral/internal/style"
 )
 
@@ -428,6 +429,6 @@ func ExecCapture(argv []string) (string, error) {
 }
 
 func Run(cs []commands.Command, self, release string, lookPath func(string) (string, error)) error {
-	_, err := tea.NewProgram(New(cs, self, release, lookPath, ExecRunner, ExecCapture), tea.WithColorProfile(style.Profile)).Run()
+	_, err := screen.Run(New(cs, self, release, lookPath, ExecRunner, ExecCapture))
 	return err
 }

@@ -18,19 +18,24 @@ type Action struct {
 type Review struct {
 	lines   []string
 	actions []Action
-	at      int // in actions; after the last is Back
+	at      int // in actions; after the last is Back, and -1 until one is moved to
 	top     int
 	room    int
 }
 
 func NewReview(actions []Action) Review {
-	return Review{actions: append(actions[:len(actions):len(actions)], Action{Label: "Back", Help: "change something first"})}
+	return Review{at: -1, actions: append(actions[:len(actions):len(actions)], Action{Label: "Back", Help: "change something first"})}
 }
 
-// Key moves around. It returns the action that's picked, if one is, and whether to go back.
+// Key moves around. No action is on at first, so an enter that's still held down from the screen
+// before picks nothing: a terminal sends it over and over, and can't be asked when it's let go.
+// It returns the action that's picked, if one is, and whether to go back.
 func (r *Review) Key(name string) (picked *Action, back bool) {
 	switch name {
 	case "up", "k", "shift+tab":
+		if r.at < 0 {
+			r.at = len(r.actions)
+		}
 		r.at = max(0, r.at-1)
 	case "down", "j", "tab":
 		r.at = min(len(r.actions)-1, r.at+1)
@@ -41,6 +46,9 @@ func (r *Review) Key(name string) (picked *Action, back bool) {
 	case "esc", "left":
 		return nil, true
 	case "enter":
+		if r.at < 0 {
+			return nil, false
+		}
 		if r.at == len(r.actions)-1 {
 			return nil, true
 		}
@@ -70,12 +78,15 @@ func (r Review) View(h int) []string {
 	if h > 3 {
 		out = append(out, between)
 	}
-	return append(out, Around(actions, r.at, max(1, h-len(out)))...)
+	return append(out, Around(actions, max(0, r.at), max(1, h-len(out)))...)
 }
 
 // Footer is the keys that do something in it.
 func (r Review) Footer(width int) string {
 	keys := []string{"↑↓", "move", "enter", "select", "esc", "back"}
+	if r.at < 0 {
+		keys = []string{"↑↓", "pick one", "esc", "back"}
+	}
 	if len(r.lines) > r.room {
 		keys = append(keys, "pgup/pgdn", "scroll")
 	}

@@ -158,7 +158,7 @@ func TestTheReviewCanBeLeftAndFinished(t *testing.T) {
 	m, _ := start(t)
 	m = goTo(t, m, "name")
 	m, _ = press(m, "media")
-	for _, back := range [][]string{{"esc"}, {"down", "down", "enter"}} {
+	for _, back := range [][]string{{"esc"}, {"down", "down", "down", "enter"}} {
 		m = review(t, m)
 		if s := text(m); !strings.Contains(s, "Nothing changes.") {
 			t.Errorf("it doesn't say that nothing changes:\n%s", s)
@@ -169,13 +169,38 @@ func TestTheReviewCanBeLeftAndFinished(t *testing.T) {
 		}
 	}
 	m = review(t, m)
-	m, cmd := press(m, "down", "enter")
+	m, cmd := press(m, "down", "down", "enter")
 	var got map[string]string
 	if err := json.Unmarshal(m.answer, &got); err != nil || !quits(cmd) {
 		t.Fatalf("not finished: %v", err)
 	}
 	if got["action"] != "save" || got["name"] != "media" {
 		t.Errorf("it hands over %v", got)
+	}
+}
+
+func TestAnEnterThatsHeldDownPicksNothing(t *testing.T) {
+	m, _ := start(t)
+	m = goTo(t, m, "name")
+	m, _ = press(m, "media")
+	for range m.fields {
+		m, _ = press(m, "down")
+	}
+	// it asks for the review, and keeps arriving once that's there
+	for range 200 {
+		var cmd tea.Cmd
+		m, cmd = press(m, "enter")
+		if m.step == checking && cmd != nil {
+			m, _ = send(m, cmd())
+		} else if quits(cmd) {
+			t.Fatal("it went on past the review")
+		}
+	}
+	if m.step != reviewing || m.answer != nil {
+		t.Fatalf("it's not waiting in the review:\n%s", text(m))
+	}
+	if m, cmd := press(m, "down", "enter"); !quits(cmd) || m.answer == nil {
+		t.Error("then moving to one and pressing enter doesn't pick it")
 	}
 }
 

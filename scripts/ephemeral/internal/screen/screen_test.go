@@ -2,9 +2,14 @@ package screen
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestACommandGetsItsInputThroughAPipe(t *testing.T) {
@@ -64,6 +69,10 @@ func TestAReviewThatDoesntFitScrolls(t *testing.T) {
 			t.Errorf("%s never came by", l)
 		}
 	}
+	if picked, back := r.Key("enter"); back || picked != nil {
+		t.Errorf("enter before anything else gives %v, %v", picked, back)
+	}
+	r.Key("down")
 	if picked, back := r.Key("enter"); back || picked == nil || picked.Value != "save" {
 		t.Errorf("enter gives %v, %v", picked, back)
 	}
@@ -73,3 +82,25 @@ func TestAReviewThatDoesntFitScrolls(t *testing.T) {
 		t.Errorf("enter on Back gives %v, %v", picked, back)
 	}
 }
+
+func TestAProgramToldToStopFails(t *testing.T) {
+	in, out, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	defer out.Close()
+	options = append(options, tea.WithInput(in), tea.WithOutput(io.Discard))
+	if _, err := Run(waits{}); err == nil || !strings.Contains(err.Error(), "SIGTERM") {
+		t.Errorf("it ended with %v", err)
+	}
+}
+
+// waits is a screen that gets a SIGTERM once it's there
+type waits struct{}
+
+func (waits) Init() tea.Cmd {
+	return func() tea.Msg { _ = syscall.Kill(os.Getpid(), syscall.SIGTERM); return nil }
+}
+func (w waits) Update(tea.Msg) (tea.Model, tea.Cmd) { return w, nil }
+func (waits) View() tea.View                        { return tea.NewView("") }

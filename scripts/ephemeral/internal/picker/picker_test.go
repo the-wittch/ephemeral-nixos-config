@@ -89,7 +89,11 @@ func TestTickingInACategoryAndSaving(t *testing.T) {
 	if m.step != browsing || !m.pending() {
 		t.Fatal("going back from the review lost the ticks")
 	}
-	m, cmd := press(m, "enter", "down", "enter")
+	m, cmd := press(m, "enter", "enter", "enter")
+	if m.step != reviewing || quits(cmd) || m.answer != nil {
+		t.Fatal("an enter that's held down picks something in the review")
+	}
+	m, cmd = press(m, "down", "down", "enter")
 	want := &Answer{Add: []string{"brave"}, Remove: []string{"firefox"}, Action: "save"}
 	if !quits(cmd) || !reflect.DeepEqual(m.answer, want) {
 		t.Errorf("it hands over %+v", m.answer)
@@ -102,7 +106,7 @@ func TestTickingTwiceChangesNothing(t *testing.T) {
 	if s := text(m); !strings.Contains(s, "Nothing changed.") || strings.Contains(s, "Save and rebuild") {
 		t.Errorf("there's something to save:\n%s", s)
 	}
-	if m, _ = press(m, "enter"); m.step != browsing || m.answer != nil {
+	if m, _ = press(m, "down", "enter"); m.step != browsing || m.answer != nil {
 		t.Error("the only way from there isn't back")
 	}
 	if _, cmd := press(m, "esc"); !quits(cmd) {

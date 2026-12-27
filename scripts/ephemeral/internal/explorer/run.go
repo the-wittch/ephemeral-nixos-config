@@ -1,13 +1,9 @@
 package explorer
 
-import (
-	tea "charm.land/bubbletea/v2"
-
-	"ephemeral/internal/style"
-)
+import "ephemeral/internal/screen"
 
 // Run opens the explorer, reading everything from `engine persistence --children`.
 func Run(engine string) error {
-	_, err := tea.NewProgram(newModel(engineLoader(engine)), tea.WithColorProfile(style.Profile)).Run()
+	_, err := screen.Run(newModel(engineLoader(engine)))
 	return err
 }

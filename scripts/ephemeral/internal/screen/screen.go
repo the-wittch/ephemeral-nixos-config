@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -39,9 +41,21 @@ func NewCommand(argv []string) Command {
 	}
 }
 
+var options = []tea.ProgramOption{tea.WithColorProfile(style.Profile)}
+
 // Run shows the screen until it quits, and returns it as it was then.
 func Run(m tea.Model) (tea.Model, error) {
-	return tea.NewProgram(m, tea.WithColorProfile(style.Profile)).Run()
+	// Bubble Tea quits on it as if that was picked, so the command wouldn't know
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM)
+	defer signal.Stop(stop)
+	last, err := tea.NewProgram(m, options...).Run()
+	select {
+	case <-stop:
+		return nil, errors.Join(errors.New("stopped by SIGTERM"), err)
+	default:
+		return last, err
+	}
 }
 
 // View is a screen's lines, cut to the window.
