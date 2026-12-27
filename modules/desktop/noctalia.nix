@@ -4,14 +4,40 @@ let
   nixos = config.ephemeral.aspects.nixos;
 in
 {
+  # in base, so a module for every desktop can set it
+  flake.modules.nixos.base =
+    { lib, ... }:
+    {
+      options.ephemeral.noctalia.excludePackages = lib.mkOption {
+        type = lib.types.listOf lib.types.package;
+        default = [ ];
+        example = lib.literalExpression "[ pkgs.papers ]";
+        description = "Apps niri and Umbriel come with to leave out: loupe, papers, gnome-text-editor, file-roller or gnome-calculator.";
+      };
+    };
+
   flake.modules.nixos.noctalia-base =
     {
       config,
       lib,
       pkgs,
+      utils,
       ...
     }:
     let
+      apps = utils.removePackagesByName (with pkgs; [
+        loupe
+        papers
+        gnome-text-editor
+        file-roller
+        gnome-calculator
+      ]) config.ephemeral.noctalia.excludePackages;
+      # nothing opens in an app that's left out
+      opens =
+        app: desktop: types:
+        lib.optionalAttrs (lib.elem (lib.getName app) (map lib.getName apps)) (
+          lib.genAttrs types (_: desktop)
+        );
       greeter = config.services.greetd.settings.default_session.user;
       # nixpkgs' own as soon as it has one, which its cache has built
       luciole = pkgs.luciole or (pkgs.callPackage ./_luciole.nix { });
@@ -84,33 +110,35 @@ in
       xdg.portal.extraPortals = [ luciole ];
 
       # the apps GNOME comes with, so files in Luciole open in something
-      environment.systemPackages = with pkgs; [
-        luciole
-        brightnessctl
-        playerctl
-        loupe
-        papers
-        gnome-text-editor
-        file-roller
-        gnome-calculator
-        gst-thumbnailers
-      ];
+      environment.systemPackages =
+        apps
+        ++ (with pkgs; [
+          luciole
+          brightnessctl
+          playerctl
+          gst-thumbnailers
+        ]);
 
       # VS Code and browsers claim folders, text and images too, and with no default either could open them
       xdg.mime.defaultApplications =
-        lib.genAttrs [ "image/png" "image/jpeg" "image/gif" "image/webp" "image/avif" "image/svg+xml" ] (
-          _: "org.gnome.Loupe.desktop"
-        )
-        // lib.genAttrs [
+        opens pkgs.loupe "org.gnome.Loupe.desktop" [
+          "image/png"
+          "image/jpeg"
+          "image/gif"
+          "image/webp"
+          "image/avif"
+          "image/svg+xml"
+        ]
+        // opens pkgs.file-roller "org.gnome.FileRoller.desktop" [
           "application/zip"
           "application/x-tar"
           "application/x-compressed-tar"
           "application/x-7z-compressed"
-        ] (_: "org.gnome.FileRoller.desktop")
+        ]
+        // opens pkgs.papers "org.gnome.Papers.desktop" [ "application/pdf" ]
+        // opens pkgs.gnome-text-editor "org.gnome.TextEditor.desktop" [ "text/plain" ]
         // {
           "inode/directory" = "dev.noctalia.luciole.desktop";
-          "application/pdf" = "org.gnome.Papers.desktop";
-          "text/plain" = "org.gnome.TextEditor.desktop";
         };
     };
 

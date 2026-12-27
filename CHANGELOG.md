@@ -2,6 +2,12 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 7.1.0
+
+### Added
+
+- `ephemeral.noctalia.excludePackages`, for your own modules, leaves out apps that niri and Umbriel come with: Image Viewer, Document Viewer, Text Editor, File Roller and Calculator. [docs/customizing.md](docs/customizing.md) shows it with another PDF viewer in place of Document Viewer.
+
 ## 7.0.0
 
 ### Breaking

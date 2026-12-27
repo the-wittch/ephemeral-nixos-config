@@ -74,7 +74,7 @@ If you'd rather work in a clone of this repo, put your files in `modules/local/`
 
 - **Apps**: untick them in `ephemeral apps` and rebuild. That covers Firefox and the other apps ticked by default, too.
 - **The shell tools**: `"extras": false` in `settings.json` leaves out all of them. To keep the rest and drop one, turn it off in Home Manager, as below.
-- **Apps the desktop installs on its own**, such as GNOME's Maps, Weather and Web, or Plasma's Elisa and Konsole: list them in `environment.gnome.excludePackages` or `environment.plasma6.excludePackages`.
+- **Apps the desktop installs on its own**, such as GNOME's Maps, Weather and Web, or Plasma's Elisa and Konsole: list them in `environment.gnome.excludePackages` or `environment.plasma6.excludePackages`. On niri and Umbriel, `ephemeral.noctalia.excludePackages` takes `loupe`, `papers`, `gnome-text-editor`, `file-roller` and `gnome-calculator`. Files they opened need another app then, which `xdg.mime.defaultApplications` sets.
 - **Anything this repo turns on with an option**, such as printing, Syncthing, starship or atuin: set that option to `false` with `lib.mkForce`.
 
 ```nix
@@ -87,6 +87,15 @@ If you'd rather work in a clone of this repo, put your files in `modules/local/`
         gnome-weather
         epiphany
       ];
+    };
+
+  # Zathura for PDFs instead of Document Viewer
+  flake.modules.nixos.umbriel =
+    { pkgs, ... }:
+    {
+      ephemeral.noctalia.excludePackages = [ pkgs.papers ];
+      environment.systemPackages = [ pkgs.zathura ];
+      xdg.mime.defaultApplications."application/pdf" = "org.pwmt.zathura.desktop";
     };
 
   flake.modules.nixos.pc =
