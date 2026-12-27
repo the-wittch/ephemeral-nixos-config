@@ -1,13 +1,16 @@
 # shellcheck shell=bash
 # The reset's own script on a scratch btrfs disk, from every mix of root, root-new and root-prev it
 # can find, with each command it runs failing or cut off in turn. root-reset.nix runs it in a VM.
-# KEEP and WIPE are the script with keepPreviousRoot on and off, DISK the disk to format.
+# KEEP and WIPE are the script with keepPreviousRoot on and off, DISK the disk to format. SHARD is
+# "0 of 4" for the first of four machines that share the work.
 set -uo pipefail
 
 btrfs=$(type -P btrfs) top=/top state=/fault
 export FAULT_AT=0 FAULT_KIND=''
 boot_id=$(</proc/sys/kernel/random/boot_id)
 bad=0 runs=0
+read -r shard _ shards <<<"${SHARD:-0 of 1}"
+part=0
 carry=var/lib/carry
 mkdir -p "$top" "$state/bin"
 ln -sfn "$DISK" /dev/mapper/cryptroot
@@ -90,6 +93,9 @@ received() {
   python3 -c 'import fcntl, os, sys
 fcntl.ioctl(os.open(sys.argv[1], os.O_RDONLY), 0xC0C89425, bytearray(b"r" * 16 + bytes(184)))' "$1"
 }
+
+# mine: whether the next part of the work is this machine's
+mine() { ((part++ % shards == shard)); }
 
 check() { # what it should be, then the test
   local what=$1
@@ -179,6 +185,7 @@ scenario() { # KEEP STATE KIND AT
 
 for keep in 1 0; do
   for start in "root" "root prev" "root new" "root new prev" "new prev" "new" "prev"; do
+    mine || continue
     for kind in fail cut; do
       at=1
       while scenario "$keep" "$start" "$kind" "$at"; do at=$((at + 1)); done
@@ -197,27 +204,10 @@ for keep in 1 0; do
   # shellcheck disable=SC2153 # KEEP is the script, keep the setting
   [[ $keep == 0 ]] || script=$KEEP
 
-  case="keep=$keep, from nothing" had_last=0
-  disk ""
-  run "$script"
-  open
-  after_clean "$keep"
-  close
-
-  for start in "root" "root new prev" "new prev" "new" "prev"; do
-    case="keep=$keep, from [$start], no root-blank"
-    disk "$start noblank"
-    run "$script"
-    check "the reset fails" [ "$status" != 0 ]
-    open
-    check "there's a root to boot" test -e "$top/root"
-    if [[ $start != new ]]; then check "it's the last boot's" test -e "$top/root/last"; fi
-    close
-  done
-
   # Subvolumes made by hand under /persist: the kept path itself, the folder it's in, or both. The
   # path has to stay what it was, whether or not a step fails.
   for made in "$carry" "${carry%/*}" "${carry%/*} $carry"; do
+    mine || continue
     for kind in fail cut; do
       at=1
       while :; do
@@ -254,6 +244,27 @@ for keep in 1 0; do
         at=$((at + 1))
       done
     done
+  done
+
+  mine || continue
+  FAULT_AT=0
+
+  case="keep=$keep, from nothing" had_last=0
+  disk ""
+  run "$script"
+  open
+  after_clean "$keep"
+  close
+
+  for start in "root" "root new prev" "new prev" "new" "prev"; do
+    case="keep=$keep, from [$start], no root-blank"
+    disk "$start noblank"
+    run "$script"
+    check "the reset fails" [ "$status" != 0 ]
+    open
+    check "there's a root to boot" test -e "$top/root"
+    if [[ $start != new ]]; then check "it's the last boot's" test -e "$top/root/last"; fi
+    close
   done
 
   # Read-only subvolumes with others inside them, in the last boot's root and the one before, with
@@ -345,4 +356,5 @@ for keep in 1 0; do
 done
 
 echo "$runs interrupted resets, $bad checks failed"
-((bad == 0))
+# a machine with nothing to do would pass without having tested anything
+((bad == 0 && runs > 0))

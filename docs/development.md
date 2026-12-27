@@ -53,7 +53,7 @@ On every pull request, CI runs the secret scan, the link check (`scripts/check-l
 - `sandbox-eval` finds each root service a file in `modules/` defines, and fails on one without the sandbox unless `flake/checks-security.nix` says why.
 - `settings-reject` checks that bad `settings.json` values stay refused: an unknown desktop, a disk path with `..`, a vault name with `$`, an old `settings.nix`. They go through the loader a machine uses.
 - `without-stylix` evaluates every desktop with the theme turned off.
-- `ci-scripts` runs the scripts in `.github/` that a wrong answer from would show only at a release: `changed.sh` and `changelog-add.sh`.
+- `ci-scripts` runs the scripts in `.github/` that a wrong answer from would show only at a release: `changed.sh`, `changelog-add.sh` and `vm-tests.sh`.
 - `docs-examples` loads every `nix` block in `docs/` into a GNOME machine on the full profile and evaluates it. So each block has to be a whole module for `modules/`, and they can't contradict each other; show a fragment in a `text` block instead.
 - `scripts` builds every command, and with them `scripts/ephemeral`, whose Go tests run in the build: every word in the `tools` table reaching its command with its arguments untouched, exit codes, mistakes, the small install, the explorer, the menu and the commands' screens driven without a terminal (folders, filters, search, going to a path, going back to a question, a refused answer, errors, help, every line fitting at any size), and the colours' contrast. `gofmt` and `go vet` run there too. To work on it: `nix shell nixpkgs#go -c go test ./...` in `scripts/ephemeral`.
 - `scripts-behaviour` runs `ephemeral-update`, `ephemeral-passwd`, `ephemeral-doctor` and `ssh-pubs-from-pass` against fake `curl`, `nh`, `sudo`, `systemctl` and `fwupdmgr`: what gets offered, what gets refused, which secrets stop a rebuild, that a bad password never replaces the old one, what the persistence explorer's engine classifies, backs up and audits on a fake machine, what the audit reports, and what the doctor says about Secure Boot, the TPM and firmware updates. It also answers for the screens of `ephemeral setup`, `ephemeral apps` and `ephemeral shares`, and checks what gets saved. Then it runs those three with their real screens, pressing keys in a terminal, so the two halves can't drift apart. The `scripts/lib/` functions are tested on their own, and every command's `--help`, its refusal of an unknown option (exit 2, nothing run), and that the ones with questions stop without a terminal.
@@ -67,11 +67,11 @@ When only docs changed (Markdown, `docs/`, the license, issue templates), the se
 - `upgrade` boots a machine on the previous release (`tests/upgrade/previous.json`) and switches it to the current code. `upgrade-major` does the same from the first release of the current major version (`tests/upgrade/major.json`), since `ephemeral update` moves a machine straight to the newest release however many it skips. The weekly release moves `previous.json`; move `major.json` by hand when a new major version comes out.
 - `disk` formats a VM disk with the real layout (LUKS, btrfs, the rollback the other tests switch off), checks the wipe and what survives it, that a newly kept path keeps what was in it, then deletes `root-blank` and brings it back with the steps `ephemeral doctor --fix-root-reset` runs.
 - `secure-boot` turns `secureBoot` on after an update from the previous release, boots with Secure Boot enforced, also from the fallback path alone, and checks Limine refuses a changed kernel or a changed menu, and that a boot loader without the menu's checksum isn't signed.
-- `root-reset` runs the script that resets `/` on a scratch disk, from every state an interrupted reset can leave, with each command in it failing or cut off in turn, and on a full disk. After each there has to be a root to boot, with the last boot's files still there.
+- `root-reset` runs the script that resets `/` on a scratch disk, from every state an interrupted reset can leave, with each command in it failing or cut off in turn, and on a full disk. After each there has to be a root to boot, with the last boot's files still there. Four VMs share the work.
 
 Beside them:
 
-- `desktop-build` builds every desktop and most feature hosts, a job per desktop. The tests below run in three `more-boot-tests` jobs, grouped so each takes about as long as `boot-test`.
+- `desktop-build` builds every desktop and most feature hosts, a job per desktop. `boot-test` runs `boot`, `boot-minimal`, `root-reset` and `disk`. The other tests run in three `more-boot-tests` jobs, grouped so each takes about as long as `boot-test`. `.github/vm-tests.sh` runs them, goes on after one that fails, and gives a test whose VM never started a second try.
 - `desktop-boot-plasma`, `-niri` and `-umbriel` boot those desktops to their login screen. On niri and Umbriel they also log in, through greetd's autologin, and check that Noctalia starts with the Ephemeral plugin loaded and no user service fails, and that the panel can read the snapshot dates.
 - `upgrade-boot` and `upgrade-boot-major` boot the current code on the `/persist` a VM of each of those releases wrote, then that release again on what the current code left.
 - `profile-switch` switches a running small install to the full system, as `ephemeral-setup` does, then back.
@@ -108,12 +108,12 @@ cp hardware-configuration.example.nix hardware-configuration.nix
 Build the VM tests one at a time:
 
 ```bash
-for t in boot boot-minimal upgrade upgrade-major disk secure-boot desktop-boot-plasma desktop-boot-niri desktop-boot-umbriel upgrade-boot upgrade-boot-major profile-switch network-filter tpm-unlock remote-unlock remote-unlock-sealed backups; do
+for t in boot boot-minimal upgrade upgrade-major disk root-reset secure-boot desktop-boot-plasma desktop-boot-niri desktop-boot-umbriel upgrade-boot upgrade-boot-major profile-switch network-filter tpm-unlock remote-unlock remote-unlock-sealed backups; do
   nix build "path:.#checks.x86_64-linux.$t" -L --no-link
 done
 ```
 
-Building `checks.x86_64-linux.<test>.driver` instead type-checks a test's script the way CI does, without starting a VM. A new VM test gets a `globalTimeout` of about three times what it usually takes, 10 minutes at least, and its CI step a `timeout-minutes` the same way, building included, so a test that hangs fails in minutes.
+Building `checks.x86_64-linux.<test>.driver` instead type-checks a test's script the way CI does, without starting a VM. A new VM test gets a `globalTimeout` of about three times what it usually takes, 10 minutes at least, and its entry in `ci.yml` a limit in minutes the same way, building included, so a test that hangs fails in minutes.
 
 `desktop-parity` checks that each desktop's full and minimal variants agree on the login manager, keyring, wallet, first-login wizard and persisted folders. A difference has to be fixed or listed in `allowedDrift` in `flake/checks.nix` with its reason, and a listed difference that's gone fails the check too.
 
