@@ -13,7 +13,8 @@ apps.
 
   list            every app offered on this desktop, and whether it's picked and
                   installed; --json for scripts
-  add NAME...     pick these apps; one with a warning needs --yes
+  add NAME...     pick these apps; one with a warning asks first, and outside a
+                  terminal needs --yes
   remove NAME...  untick these apps
   apply           rebuild, so the picks in apps.json are installed or removed
 USAGE
@@ -43,16 +44,23 @@ if [[ $running != "$desktop" ]]; then
   note="These are the apps for $desktop, which the next rebuild changes to; $running is running now."
   [[ $cmd == --form ]] || echo "$note" >&2
 fi
-[[ $cmd != add && $cmd != remove ]] || lock_flake "$flake"
-apps_check "$APPS"
 declare -A picked=()
-while IFS= read -r id; do
-  picked[$id]=1
-done < <(apps_picked "$CATALOG" "$APPS" "$desktop")
+# all of them or none: what is saved is made from these, so half a list would lose the rest
+read_picks() {
+  local id list
+  apps_check "$APPS"
+  list=$(apps_picked "$CATALOG" "$APPS" "$desktop") || die "couldn't read the picks in $APPS, so nothing was changed"
+  picked=()
+  while IFS= read -r id; do
+    [[ -z $id ]] || picked[$id]=1
+  done <<<"$list"
+}
+read_picks
 
 save() {
   local content
-  content=$(printf '%s\n' "${!picked[@]}" | apps_file "$CATALOG" "$desktop")
+  content=$(printf '%s\n' "${!picked[@]}" | apps_file "$CATALOG" "$desktop") ||
+    die "couldn't put the picks together, so $APPS is as it was"
   printf '%s\n' "$content" | write_flake_file "$APPS" 644
 }
 
@@ -63,7 +71,8 @@ rebuild() {
 
 # the apps offered here, with what's picked in apps.json and what this generation was built with
 list_json() {
-  local installed=${EPHEMERAL_ROOT:-}/etc/ephemeral/apps.json
+  local installed=${EPHEMERAL_ROOT:-}/etc/ephemeral/apps.json needs_sudo=true
+  if flake_file_writable "$APPS"; then needs_sudo=false; fi
   # a Flatpak is installed after the rebuild, at login, so being in the system doesn't say it's there
   local flatpaks=null out
   if command -v flatpak >/dev/null && out=$(flatpak list --user --columns=application 2>/dev/null); then
@@ -71,10 +80,21 @@ list_json() {
   fi
   # shellcheck disable=SC2016 # jq's variables
   apps_offered "$CATALOG" "$desktop" | jq -R . | jq -s --argjson flatpaks "$flatpaks" \
+    --arg desktop "$desktop" --arg running "$running" --argjson needs_sudo "$needs_sudo" \
     --slurpfile c "$CATALOG" \
     --argjson picked "$(printf '%s\n' "${!picked[@]}" | jq -R 'select(. != "")' | jq -s .)" \
     --argjson installed "$(if [[ -f $installed ]]; then cat "$installed"; else echo null; fi)" '
-    { version: 1,
+    # what a rebuild would do with it; "unknown" when what that depends on is not known
+    def state:
+      if .picked then
+        if .installed == false then "add"
+        elif .flatpak_installed == false then "download"
+        elif .installed == null or (.flatpak and .flatpak_installed == null) then "unknown"
+        else "installed" end
+      elif .installed == null then "unknown"
+      elif .installed then "remove"
+      else "available" end;
+    { version: 1, $desktop, running_desktop: $running, $needs_sudo,
       apps: map(. as $id | $c[0][$id] | {
         id: $id, label, category, description,
         unfree: ((.unfree // []) != []),
@@ -85,12 +105,12 @@ list_json() {
         installed: (if $installed == null then null else ($installed | index($id) != null) end),
         flatpak_installed: (if .flatpak == null or $flatpaks == null then null
           else (.flatpak as $f | $flatpaks | index($f) != null) end)
-      }) }'
+      } | . + {state: state}) }'
 }
 
 offered_or_die() {
   local id offered
-  offered=$(apps_offered "$CATALOG" "$desktop")
+  offered=$(apps_offered "$CATALOG" "$desktop") || die "couldn't read the app catalog"
   for id in "$@"; do
     grep -qxF -- "$id" <<<"$offered" ||
       die "$id isn't in the app list here; ephemeral apps list shows what is"
@@ -101,7 +121,8 @@ case $cmd in
   --form)
     (($# == 0)) || usage_error
     # shellcheck disable=SC2016 # jq's variables
-    list_json | jq --arg note "$note" --argjson categories "$(apps_categories "$CATALOG" "$desktop" | jq -Rn '[inputs]')" \
+    categories=$(apps_categories "$CATALOG" "$desktop" | jq -Rn '[inputs]') || die "couldn't read the app catalog"
+    list_json | jq --arg note "$note" --argjson categories "$categories" \
       --argjson actions "$(form_options rebuild "Save and rebuild" "" save "Save" "rebuild later with: ephemeral update")" \
       '. + {$categories, $actions, notes: [$note | select(. != "")]}'
     exit 0
@@ -111,10 +132,10 @@ case $cmd in
       --json) list_json ;;
       "")
         list_json | jq -r '.apps[] |
-          (if .picked and (.installed == false or .flatpak_installed == false) then "to add    "
-           elif .picked and (.installed == null or (.flatpak and .flatpak_installed == null)) then "unknown   "
-           elif .picked then "installed "
-           elif .installed then "to remove "
+          (if .state == "add" or .state == "download" then "to add    "
+           elif .state == "remove" then "to remove "
+           elif .state == "installed" then "installed "
+           elif .picked then "unknown   "
            else "          " end)
           + "\(.id)  \(.label) · \(.category)"'
         ;;
@@ -137,6 +158,24 @@ case $cmd in
     done
     ((${#names[@]})) || usage_error
     offered_or_die "${names[@]}"
+    # asked before the lock, so nothing else waits on the answer
+    declare -A agreed=()
+    if [[ $cmd == add ]]; then
+      for id in "${names[@]}"; do
+        warn=$(jq -r --arg id "$id" '.[$id].warn // empty' "$CATALOG")
+        [[ -z ${picked[$id]:-} ]] || continue
+        if [[ -z $warn ]] || ((yes)); then
+          agreed[$id]=1
+          continue
+        fi
+        echo "$id: $warn" >&2
+        [[ -t 0 ]] || die "add it with --yes once you've read that"
+        ask "Add $id anyway?" || die "$id wasn't added"
+        agreed[$id]=1
+      done
+    fi
+    lock_flake "$flake"
+    read_picks
     changed=0
     for id in "${names[@]}"; do
       if [[ $cmd == add ]]; then
@@ -144,11 +183,7 @@ case $cmd in
           echo "$id is picked already"
           continue
         fi
-        warn=$(jq -r --arg id "$id" '.[$id].warn // empty' "$CATALOG")
-        if [[ -n $warn ]] && ((! yes)); then
-          echo "$id: $warn" >&2
-          die "add it with --yes once you've read that"
-        fi
+        [[ -n ${agreed[$id]:-} ]] || die "another command just took $id out; try again"
         picked[$id]=1
       else
         if [[ -z ${picked[$id]:-} ]]; then
@@ -176,8 +211,13 @@ answer=$(ask_screen apps)
 [[ -n $answer ]] || exit 0
 # what's offered and what's ticked by default depend on it, and it can have changed meanwhile
 desktop=$(setting desktop)
-mapfile -t added < <(jq -r '.add[]' <<<"$answer")
-mapfile -t removed < <(jq -r '.remove[]' <<<"$answer")
+# an answer that can't be read isn't one that changes nothing
+added=() removed=()
+if ! add=$(jq -r '.add[]' <<<"$answer") || ! remove=$(jq -r '.remove[]' <<<"$answer") || ! action=$(jq -r .action <<<"$answer"); then
+  die "couldn't read what was picked, so nothing was changed"
+fi
+[[ -z $add ]] || mapfile -t added <<<"$add"
+[[ -z $remove ]] || mapfile -t removed <<<"$remove"
 if ((${#added[@]} + ${#removed[@]} == 0)); then
   echo "Nothing changed."
   exit 0
@@ -186,19 +226,14 @@ offered_or_die "${added[@]}" "${removed[@]}"
 
 # only these changes, on what apps.json has by now: another command may have added to it meanwhile
 lock_flake "$flake"
-apps_check "$APPS"
-now=$(apps_picked "$CATALOG" "$APPS" "$desktop")
-picked=()
-while IFS= read -r id; do
-  [[ -z $id ]] || picked[$id]=1
-done <<<"$now"
+read_picks
 for id in "${added[@]}"; do picked[$id]=1; done
 for id in "${removed[@]}"; do unset "picked[$id]"; done
 save
 unlock_flake
 echo "Saved $APPS"
 
-if [[ $(jq -r .action <<<"$answer") == rebuild ]]; then
+if [[ $action == rebuild ]]; then
   rebuild
 else
   echo "Rebuild later with: ephemeral update"

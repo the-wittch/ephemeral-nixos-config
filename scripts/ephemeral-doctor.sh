@@ -16,7 +16,8 @@ With nothing: check this machine, and say how to fix whatever isn't right.
                     --offline doesn't look up the newest release
   persistence       what survives a reboot and what's backed up; --help for more
   kept              the folders and files kept across reboots
-  lost [--json]     files written on / since this boot, which the next reboot removes
+  lost [--json [--limit N]]
+                    files written on / since this boot, which the next reboot removes
   previous          what the previous boot wrote on /, kept until the next boot or for a day
   previous copy PATH DEST
                     copy PATH from the previous boot's / to DEST, which mustn't exist
@@ -35,10 +36,13 @@ json=
 # are extra lines, such as the firmware updates waiting, set by the check just before
 findings=()
 details=()
+# set before a warning that only needs time, such as the first snapshot, so the panel can tell it
+# from something to fix
+waiting=
 report() {
   if [[ -n $json ]]; then
-    findings+=("$(jq -cn --arg s "$1" --arg m "$2" --arg h "${3:-}" '$ARGS.positional as $d |
-      {status: $s, message: $m, hint: (if $h == "" then null else $h end), details: $d}' --args "${details[@]}")")
+    findings+=("$(jq -cn --arg s "$1" --arg m "$2" --arg h "${3:-}" --arg w "$waiting" '$ARGS.positional as $d |
+      {status: $s, waiting: ($w != ""), message: $m, hint: (if $h == "" then null else $h end), details: $d}' --args "${details[@]}")")
   else
     # words on the text console, whose font has neither
     if [[ ${TERM:-} == linux ]]; then
@@ -50,6 +54,7 @@ report() {
     [[ -z ${3:-} ]] || while IFS= read -r line; do printf '    %s\n' "$line"; done <<<"$3"
   fi
   details=()
+  waiting=
 }
 ok() { report ok "$1"; }
 warn() { report warning "$1" "${2:-}"; }
@@ -60,7 +65,11 @@ bad() {
 
 percent_used() { df --output=pcent "$1" | tail -n 1 | tr -dc 0-9; }
 
-boot_time() { awk '/^btime/ { print $2 }' /proc/stat; }
+boot_time() {
+  local stat=${EPHEMERAL_ROOT:-}/proc/stat
+  [[ -r $stat ]] || stat=/proc/stat
+  awk '/^btime/ { print $2 }' "$stat"
+}
 
 # a default route, IPv4 or IPv6, other than the kernel's unreachable one on lo
 has_route() {
@@ -230,7 +239,7 @@ service_findings() {
       [[ -e $d && ! -L $d && $p != /var/lib/private ]] || continue
       [[ -z ${seen[$p]:-} ]] || continue
       if is_kept "$p" || holds_kept "$p" || ! has_content "$d"; then continue; fi
-      if jq -ne --arg p "$p" "$(rebuilt_jq)"' $p | rebuilt' >/dev/null; then
+      if jq -ne --arg p "$p" --argjson copied '[]' "$(rebuilt_jq)"' $p | rebuilt' >/dev/null; then
         found informational "$p" "$p ($(size "$d")) isn't kept, and the system makes it again" \
           "it's a cache, a log or something else that's only of use on this boot" \
           "nothing in /etc/ephemeral/kept.json covers it" "nothing to do"
@@ -310,13 +319,13 @@ persistence() {
       --json) json=1 ;;
       --summary) summary=1 ;;
       --path)
-        (($# >= 2)) || usage_error
-        paths+=("$(realpath -ms -- "$2")")
+        [[ -n ${2:-} ]] || usage_error
+        paths+=("$2")
         shift
         ;;
       --children)
-        (($# >= 2)) || usage_error
-        children=$(realpath -ms -- "$2")
+        [[ -n ${2:-} ]] || usage_error
+        children=$2
         shift
         ;;
       -h | --help)
@@ -340,6 +349,26 @@ persistence() {
     --argjson audit "$audit" '. + {now: $now, release: $release, audit: ($audit == 1)}' \
     "$work/meta.json" >"$work/meta.new" && mv "$work/meta.new" "$work/meta.json"
   ((! audit)) || service_findings >"$work/extra.json"
+
+  # to where they really are, and which can't be told
+  local real_path real_path_why i
+  local -a unresolved=()
+  for i in "${!paths[@]}"; do
+    real_path "${paths[i]}" "$work"
+    paths[i]=$real_path
+    [[ -z $real_path_why ]] || unresolved+=("$real_path" "$real_path_why")
+  done
+  if [[ -n $children ]]; then
+    real_path "$children" "$work"
+    children=$real_path
+    if [[ -n $real_path_why ]]; then
+      # nor can what is in it, so it goes alone
+      unresolved+=("$real_path" "$real_path_why")
+      paths=("$children") children="" json=1
+    fi
+  fi
+  ((${#unresolved[@]} == 0)) ||
+    printf '%s\0' "${unresolved[@]}" | jq -Rs 'split("\u0000") | [range(0; length - 1; 2) as $i | {(.[$i]): .[$i + 1]}] | add' >"$work/unresolved.json"
 
   if [[ -n $children ]]; then
     persist_children "$children" "$work"
@@ -391,9 +420,18 @@ case ${1:-} in
     case ${1:-} in
       "") lost ;;
       --json)
-        lost quiet | jq -Rn --argjson complete "$((EUID == 0))" --arg since "$(date -Is -d "@$(boot_time)")" \
-          "$(rebuilt_jq)"' [inputs] as $paths
-          | {version: 1, since: $since, complete: ($complete == 1), paths: $paths, rebuilt: ($paths | map(select(rebuilt)))}'
+        limit=null
+        if (($# > 1)); then
+          [[ $# -eq 3 && $2 == --limit && $3 =~ ^[1-9][0-9]*$ ]] || usage_error
+          limit=$3
+        fi
+        # with a limit, the ones worth a look come first
+        lost quiet | jq -Rn --argjson complete "$((EUID == 0))" --arg since "$(date -Is -d "@$(boot_time)")" --argjson limit "$limit" \
+          --argjson copied "$(etc_copied)" \
+          "$(rebuilt_jq)"' [inputs] as $all | ($all | map(select(rebuilt))) as $rebuilt
+          | (if $limit then (($all | map(select(rebuilt | not))) + $rebuilt)[:$limit] else $all end) as $paths
+          | {version: 1, since: $since, complete: ($complete == 1), total: ($all | length), rebuilt_total: ($rebuilt | length),
+             $paths, rebuilt: ($paths | map(select(rebuilt)))}'
         ;;
       *) usage_error ;;
     esac
@@ -424,7 +462,10 @@ if systemctl cat root-reset-check.service >/dev/null 2>&1; then
   case $(systemctl is-active root-reset-check.service 2>/dev/null || true) in
     active) ok "/ was wiped at this boot" ;;
     failed) bad "/ wasn't wiped at this boot, so files outside the kept ones stay" "sudo ephemeral doctor --fix-root-reset" ;;
-    *) warn "/ hasn't been reset since this system was installed; it starts at the next boot" ;;
+    *)
+      waiting=1
+      warn "/ hasn't been reset since this system was installed; it starts at the next boot"
+      ;;
   esac
   if [[ -e /run/ephemeral/previous-root ]]; then
     previous_until=$(($(boot_time) + 86400))
@@ -466,12 +507,15 @@ else
 fi
 
 if systemctl cat snapper-timeline.timer >/dev/null 2>&1; then
-  last=$(systemctl show snapper-timeline.service -p ExecMainExitTimestamp --value)
+  # the timer's, since the service forgets its last run at a reboot
+  last=$(systemctl show snapper-timeline.timer -p LastTriggerUSec --value)
   if [[ -z $last ]]; then
-    warn "no snapshot of /persist yet this boot; the first comes within the hour"
+    waiting=1
+    warn "no snapshot of /persist yet; the first comes within the hour"
   else
     age=$((($(date +%s) - $(date -d "$last" +%s)) / 60))
-    if ((age > 120)); then
+    # as in the panel: not in the first hour after a boot, before snapper has caught up
+    if ((age > 180 && $(date +%s) - $(boot_time) > 3600)); then
       bad "the last snapshot of /persist was taken $age minutes ago; they're hourly" "systemctl status snapper-timeline.service"
     else
       ok "the last snapshot of /persist is $age minutes old"

@@ -52,12 +52,12 @@
       };
     };
 
-  # only Noctalia's panel shows them
-  flake.modules.nixos.noctalia =
+  # for the panel on niri and Umbriel, and the app on GNOME and Plasma
+  flake.modules.nixos.snapshot-dates =
     { config, pkgs, ... }:
     {
       # The snapshots are root's alone, but when they were taken isn't secret: this writes how many
-      # there are and when the newest is from, for the Ephemeral panel, which warns when they've
+      # there are and when the newest is from, for the desktop, which warns when they've
       # stopped. The boot time is there so a machine just switched on, whose newest snapshot is
       # from before, isn't taken for one whose snapper broke.
       # On a timer of its own: snapper-timeline returns before the snapshot exists, so running after

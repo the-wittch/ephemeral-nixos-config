@@ -3,7 +3,12 @@
 # own for a Terminal=true entry.
 {
   flake.modules.nixos.graphical =
-    { lib, pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
       tokens = lib.importJSON ./branding/tokens.json;
       svg = import ./branding/_snowflake.nix {
@@ -44,9 +49,7 @@
       };
     in
     {
-      environment.systemPackages = [
-        icon
-        entry
-      ];
+      # the app has an entry of its own
+      environment.systemPackages = [ icon ] ++ lib.optional (!config.ephemeral.app.inMenu) entry;
     };
 }

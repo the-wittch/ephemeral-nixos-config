@@ -12,11 +12,12 @@ apps_check() {
     die "$1 has to be a list of app names"
 }
 
-# <catalog> <apps.json> [desktop]: the picked apps, one per line, those for other desktops included
+# <catalog> <apps.json> [desktop]: the picked apps, one per line, those for other desktops included.
+# Check that it worked before using them: none, and a list that couldn't be read, look the same.
 # shellcheck disable=SC2329 # not every command calls it
 apps_picked() {
   local entries='[]'
-  [[ -f $2 ]] && entries=$(<"$2")
+  if [[ -f $2 ]]; then entries=$(cat -- "$2") || return 1; fi
   # shellcheck disable=SC2016 # jq's variables
   jq -rn --argjson e "$entries" --slurpfile c "$1" --arg d "${3:-}" '
     ($e | map(select(startswith("-") | not))) as $listed
@@ -43,7 +44,7 @@ apps_categories() {
   local present c
   # shellcheck disable=SC2016
   present=$(jq -r --arg d "$2" '[.[] | select(if $d == "none" then .category == "Terminal"
-    else .desktops == [] or $d == "" or (.desktops | index($d)) end) | .category] | unique | .[]' "$1")
+    else .desktops == [] or $d == "" or (.desktops | index($d)) end) | .category] | unique | .[]' "$1") || return 1
   for c in "${app_categories[@]}"; do
     if grep -qxF "$c" <<<"$present"; then echo "$c"; fi
   done

@@ -26,6 +26,13 @@ type loadedMsg struct {
 	err error
 }
 
+// foundMsg is where a path given to g really is
+type foundMsg struct {
+	typed string
+	r     report
+	err   error
+}
+
 type inputMode int
 
 const (
@@ -67,6 +74,16 @@ func (m model) fetch(n *node) tea.Cmd {
 	return func() tea.Msg {
 		r, err := load(dir)
 		return loadedMsg{n: n, r: r, err: err}
+	}
+}
+
+// find asks the engine where a typed path is: a link on the way, and a .. after one, go where the
+// kernel would take them, which cleaning up the text doesn't
+func (m model) find(typed string) tea.Cmd {
+	load := m.load
+	return func() tea.Msg {
+		r, err := load("/" + typed)
+		return foundMsg{typed: typed, r: r, err: err}
 	}
 }
 
@@ -230,6 +247,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.goStep()
 		}
 		return m, nil
+	case foundMsg:
+		if msg.err != nil || len(msg.r.Paths) == 0 {
+			m.status = "couldn't look for " + msg.typed
+			if msg.err != nil {
+				m.status = msg.err.Error()
+			}
+			return m, nil
+		}
+		at := msg.r.Paths[0]
+		if at.Exists == "unknown" && at.Classification == "unknown" {
+			m.status = "can't tell where " + msg.typed + " is: " + at.Mechanism
+			return m, nil
+		}
+		m.target = at.Path
+		return m, m.goStep()
 	case tea.KeyPressMsg:
 		return m.key(keys.Plain(msg))
 	case tea.PasteMsg:
@@ -269,8 +301,7 @@ func (m model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			if typed != "" {
-				m.target = path.Clean("/" + typed)
-				return m, m.goStep()
+				return m, m.find(typed)
 			}
 		case tea.KeyBackspace:
 			if r := []rune(m.typed); len(r) > 0 {

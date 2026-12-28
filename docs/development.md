@@ -10,7 +10,7 @@
 | `modules/first-boot.nix` | what the small install (profile `minimal`) has instead of the full system |
 | `modules/vm.nix` | the VM used by `nix run .#vm` and the boot test |
 | `modules/settings/` | the settings options with their defaults (`_schema.nix`), and the loader that checks `settings.json` against them |
-| `modules/desktop/` | Plasma, GNOME, niri, Umbriel, `none` for a server without a screen, and the Noctalia shell niri and Umbriel share |
+| `modules/desktop/` | Plasma, GNOME, niri, Umbriel, `none` for a server without a screen, the Noctalia shell niri and Umbriel share with the Ephemeral panel, and the Ephemeral app for the other two |
 | `modules/dotfiles/` | Home Manager dotfiles |
 | `modules/packages/` | the helper commands, and `app-catalog`, which the installer reads |
 | `modules/apps/` | the app catalog for `ephemeral-apps`, one file per category |
@@ -58,7 +58,8 @@ On every pull request, CI runs the secret scan, the link check (`scripts/check-l
 - `scripts` builds every command, and with them `scripts/ephemeral`, whose Go tests run in the build: every word in the `tools` table reaching its command with its arguments untouched, exit codes, mistakes, the small install, the explorer, the menu and the commands' screens driven without a terminal (folders, filters, search, going to a path, going back to a question, a refused answer, errors, help, every line fitting at any size), and the colours' contrast. `gofmt` and `go vet` run there too. To work on it: `nix shell nixpkgs#go -c go test ./...` in `scripts/ephemeral`.
 - `scripts-behaviour` runs `ephemeral-update`, `ephemeral-passwd`, `ephemeral-doctor` and `ssh-pubs-from-pass` against fake `curl`, `nh`, `sudo`, `systemctl` and `fwupdmgr`: what gets offered, what gets refused, which secrets stop a rebuild, that a bad password never replaces the old one, what the persistence explorer's engine classifies, backs up and audits on a fake machine, what the audit reports, and what the doctor says about Secure Boot, the TPM and firmware updates. It also answers for the screens of `ephemeral setup`, `ephemeral apps` and `ephemeral shares`, and checks what gets saved. Then it runs those three with their real screens, pressing keys in a terminal, so the two halves can't drift apart. The `scripts/lib/` functions are tested on their own, and every command's `--help`, its refusal of an unknown option (exit 2, nothing run), and that the ones with questions stop without a terminal.
 - the installer still evaluates against this code, so a change that would break it shows before the installer moves to the release. When a major version needs changes there too, push them to a branch of the installer named after it, such as `v7`, and this uses that branch until it's merged.
-- `noctalia-plugin` lints the Ephemeral panel with Noctalia's own linter, runs `luau-analyze` on its scripts, and checks its `plugin_api` is one the Noctalia in nixpkgs still loads, read from that Noctalia's source, so an update that would drop the panel fails here.
+- `noctalia-plugin` lints the Ephemeral panel with Noctalia's own linter, runs `luau-analyze` on its scripts, and checks its `plugin_api` is one the Noctalia in nixpkgs still loads, read from that Noctalia's source, so an update that would drop the panel fails here. It also runs the panel and the launcher against a Noctalia made of tables, `flake/tests/_noctalia-plugin.luau`: what they show for each answer a command can give, late and broken ones too, and what they run. Some of those answers come from the real commands, run on the small machine `flake/tests/_small-machine.sh` makes.
+- `ephemeral-desktop` builds the Ephemeral app, whose tests click through its window on an X server without a screen, with a runner that writes down what would be run. Then the same window runs the real commands on that small machine: it checks paths, and adds an app and takes it back.
 
 When only docs changed (Markdown, `docs/`, the license, issue templates), the secret scan, the link check and the check that the commands and settings the docs name exist are all that run; `.github/changed.sh` decides, and counts a change inside a `nix` block in `docs/` as code, since `docs-examples` evaluates it. The boot tests run on manual runs, and on a pull request once you add the `boot-test` label. They always run on pull requests from a `release/v…` branch, so every release is boot-tested before it's merged:
 
@@ -72,13 +73,26 @@ When only docs changed (Markdown, `docs/`, the license, issue templates), the se
 Beside them:
 
 - `desktop-build` builds every desktop and most feature hosts, a job per desktop. `boot-test` runs `boot`, `boot-minimal`, `root-reset` and `disk`. The other tests run in three `more-boot-tests` jobs, grouped so each takes about as long as `boot-test`. `.github/vm-tests.sh` runs them, goes on after one that fails, and gives a test whose VM never started a second try.
-- `desktop-boot-plasma`, `-niri` and `-umbriel` boot those desktops to their login screen. On niri and Umbriel they also log in, through greetd's autologin, and check that Noctalia starts with the Ephemeral plugin loaded and no user service fails, and that the panel can read the snapshot dates.
+- `desktop-boot-gnome`, `-plasma`, `-niri` and `-umbriel` boot each desktop, log in through autologin, and check that no user service fails. On Plasma they also check that the colours follow the wallpaper, and on niri and Umbriel that Noctalia starts with the Ephemeral plugin loaded and that the panel can read the snapshot dates. On Umbriel, which the VM can draw, the test also opens each tab of the panel, reads its words off the screen, fails on an error from it, and adds an app and takes it back. On GNOME and Plasma it does that in the Ephemeral app, opened from the menu: every page, a path, an app, a path handed to a terminal, and nothing left running once it's closed.
 - `upgrade-boot` and `upgrade-boot-major` boot the current code on the `/persist` a VM of each of those releases wrote, then that release again on what the current code left.
 - `profile-switch` switches a running small install to the full system, as `ephemeral-setup` does, then back.
 - `network-filter` checks OpenSnitch against a second machine: what it blocks, what the guard holds back at boot and after a crash, and that a requested stop lets traffic through, even when the daemon dies on the way out.
 - `tpm-unlock` unlocks a LUKS root with a software TPM and a PIN, then with the passphrase once wrong PINs have locked the TPM out.
 - `remote-unlock` unlocks a server's LUKS root over SSH from a second machine, with the host key the boot loader adds to the initrd, then logs in with a key and has a password refused. `remote-unlock-sealed` does the same with that key sealed to a software TPM.
 - `backups` backs up over SSH to a second machine, as a storage box, with the key and passphrase `backup-setup` made, then checks the archive has what the patterns keep and none of what they leave out, that the restore `docs/backup.md` gives brings a folder back with its owner and mode, and that a repository with damaged data fails its check.
+
+## The app and the panel
+
+What `modules/desktop/noctalia-plugin` does on niri and Umbriel, `modules/desktop/app` does on GNOME and Plasma. A rule belongs in the command they both ask, never in one of them. When you change one:
+
+- Put what it needs to know in the command's JSON, as a field that can be missing, with a test in `flake/tests/_scripts.sh`. Raise `version` only when an old reader would get it wrong.
+- Read it in `lib.luau` and in the app's `contracts.py`. Both refuse an answer they can't read, and neither shows a 0 for something it doesn't know.
+- Words both use go in the panel's `translations/en.json`, which the app is built with. Its own `en.json` has only what differs.
+- What opens in a terminal goes in the app's `actions.py`, as a name in its list.
+- Make the same change on the other side, or say in the pull request why it isn't needed there.
+- Run `noctalia-plugin`, `ephemeral-desktop` and `scripts-behaviour`, then `desktop-boot-gnome`, `-plasma` and `-umbriel`, and look at the screenshots they leave.
+
+To work on the app without building it, run its tests from `modules/desktop/app/tests` with `PYTHONPATH` set to the folder above, and `EPHEMERAL_DESKTOP_SHARE` to one with the `words.json` that `_package.nix` makes.
 
 ## What blocks a release
 
@@ -90,7 +104,7 @@ These need real hardware or a person, so no test covers them:
 
 - Secure Boot on real firmware. The VM test uses OVMF, and firmware differs: some hides its variables from Linux, some won't take keys over its own.
 - TPM and PIN unlock with a hardware TPM. The VM tests use a software TPM.
-- The desktops past their login screen: the desktop tests stop there. Log in on each desktop a release changes, and look at the theme, the bar and the Ephemeral panel, whose buttons no test clicks.
+- How the desktops look: the tests log in, but only read the words of the panel on Umbriel and of the app on GNOME and Plasma. Log in on each desktop a release changes, and look at the theme, the bar and the panel (on niri no test sees it at all) or the app, with its file dialogs and a screen reader, which no test uses.
 - Suspend and resume, fingerprint readers, NVIDIA and hybrid graphics, and Wi-Fi, which [the installer's hardware page](https://github.com/the-wittch/ephemeral-nixos/blob/main/docs/hardware.md) lists as untested.
 
 ## Running the checks
@@ -108,7 +122,7 @@ cp hardware-configuration.example.nix hardware-configuration.nix
 Build the VM tests one at a time:
 
 ```bash
-for t in boot boot-minimal upgrade upgrade-major disk root-reset secure-boot desktop-boot-plasma desktop-boot-niri desktop-boot-umbriel upgrade-boot upgrade-boot-major profile-switch network-filter tpm-unlock remote-unlock remote-unlock-sealed backups; do
+for t in boot boot-minimal upgrade upgrade-major disk root-reset secure-boot desktop-boot-gnome desktop-boot-plasma desktop-boot-niri desktop-boot-umbriel upgrade-boot upgrade-boot-major profile-switch network-filter tpm-unlock remote-unlock remote-unlock-sealed backups; do
   nix build "path:.#checks.x86_64-linux.$t" -L --no-link
 done
 ```

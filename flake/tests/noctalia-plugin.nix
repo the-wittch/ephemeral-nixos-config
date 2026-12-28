@@ -1,19 +1,26 @@
 {
   perSystem =
-    { pkgs, ... }:
+    { lib, pkgs, ... }:
     {
       # Noctalia skips a plugin whose plugin_api it no longer supports, with a line in its log
       # and nothing in the bar, and the lint doesn't look at that. So this reads the range from
       # the Noctalia this nixpkgs builds. It also type-checks the scripts, past the names
-      # Noctalia gives them.
+      # Noctalia gives them, and runs them against a Noctalia made of tables.
       checks.noctalia-plugin =
         pkgs.runCommand "noctalia-plugin"
           {
             nativeBuildInputs = [
+              # what the commands run with, for what they print
+              pkgs.bashNonInteractive
+              pkgs.gawk
+              pkgs.jq
               pkgs.noctalia
               pkgs.luau
             ];
             plugin = ../../modules/desktop/noctalia-plugin;
+            tokens = ../../modules/branding/tokens.json;
+            SCRIPTS = ../../scripts;
+            PRELUDE = pkgs.writeText "prelude.sh" (import ../../modules/packages/_prelude.nix { inherit lib; });
             api = "${pkgs.noctalia.src}/src/scripting/plugin_api.h";
           }
           ''
@@ -34,6 +41,12 @@
             fi
             echo "plugin_api $ours, Noctalia loads $oldest to $current"
 
+            warning=$(jq -r '.terminal.warning | "\"\(.dark)\" or \"\(.light)\""' "$tokens")
+            if ! grep -qF "isDarkMode() and $warning" "$plugin/panel.luau"; then
+              echo "the panel's colour for a warning isn't $warning, as in tokens.json" >&2
+              exit 1
+            fi
+
             mkdir plugins
             cp -r "$plugin" plugins/ephemeral
             HOME=$TMPDIR noctalia plugins lint plugins
@@ -45,6 +58,43 @@
                 cat "$TMPDIR/errors.txt" >&2
                 exit 1
               fi
+            fi
+            cd "$TMPDIR"
+
+            bash ${./_small-machine.sh} >real.luau
+
+            # one file, since the luau command gives a script no way to read another
+            {
+              echo "local english = {"
+              jq -r 'paths(strings) as $p | "[\($p | join(".") | @json)] = \(getpath($p) | @json),"' "$plugin/translations/en.json"
+              echo "}"
+              echo "local sources = {}"
+              echo "function sources.lib(noctalia)"
+              cat "$plugin/lib.luau"
+              echo "end"
+              echo "function sources.panel(noctalia, ui, panel, launcher, require)"
+              cat "$plugin/panel.luau"
+              echo "return { onOpen = onOpen, onClose = onClose } end"
+              echo "function sources.launcher(noctalia, ui, panel, launcher, require)"
+              cat "$plugin/launcher.luau"
+              echo "return { onQuery = onQuery, onActivate = onActivate } end"
+              cat real.luau ${./_noctalia-plugin.luau}
+            } >tests.luau
+            luau tests.luau | tee tests.txt
+
+            # what the panel hands a terminal, through the shell Noctalia starts there
+            n=0
+            while IFS=$'\t' read -r word line; do
+              n=$((n + 1))
+              said=$(sh -c "$line" </dev/null || true)
+              if [[ $said != "$word"$'\n\n'"That's all; \$(echo no)" ]]; then
+                echo "FAIL: sh made of <$word>: $said" >&2
+                exit 1
+              fi
+            done < <(sed -n 's/^sh: //p' tests.txt)
+            if ((n != 9)); then
+              echo "FAIL: $n lines for sh, not 9" >&2
+              exit 1
             fi
             touch $out
           '';
