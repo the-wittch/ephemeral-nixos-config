@@ -5,7 +5,7 @@ import time
 from . import model
 from .answers import answer_rows, keep_group
 from .store import PathCheck
-from .widgets import Adw, Gio, GLib, GObject, Group, Gtk, announce, button, label, opens_terminal, row
+from .widgets import Adw, Gio, GLib, GObject, Group, Gtk, announce, button, label, opens_terminal, row, search
 
 
 class _Folder(GObject.Object):
@@ -44,8 +44,7 @@ class WipedPage(Gtk.Box):
         head = Gtk.Box(spacing=6)
         head.append(self.count)
         head.append(self.again)
-        self.search = Gtk.SearchEntry(placeholder_text=tr("lost.search"))
-        self.search.connect("search-changed", lambda _entry: self._fill())
+        self.search = search(tr("lost.search"), self._fill)
         self.toggle = Gtk.CheckButton(label="")
         self.toggle.connect("toggled", self._toggled)
         top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=12, margin_bottom=8, margin_start=12, margin_end=12)

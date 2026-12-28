@@ -207,6 +207,8 @@ class Start(Case):
         self.assertEqual(self.window.stack.get_visible_child_name(), "apps")
         self.assertTrue(self.window.get_focus().is_ancestor(self.pages["apps"].search))
         self.window.activate_action("win.view", GLib.Variant("s", "system"))
+        for argv in (fakes.HEALTH, fakes.BACKUP, fakes.APPS):
+            self.runner.last(argv).say(why="no answer")
         for view, argv in (("system", fakes.HEALTH), ("apps", fakes.APPS), ("lost", fakes.LOST)):
             self.go(view)
             before = self.runner.count(argv)
@@ -238,6 +240,12 @@ class Start(Case):
         self.assertFalse(self.button("Review…").is_sensitive())
         self.list(fakes.app("one", picked=True, state="add"), fakes.app("two", picked=True, state="add"))
         self.assertTrue(self.button("Review…").is_sensitive())
+
+    def test_search_boxes_have_a_name(self):
+        for view in ("kept", "lost", "apps"):
+            search = self.pages[view].search
+            for part in (search, search.get_delegate()):
+                self.assertTrue(Gtk.test_accessible_has_property(part, Gtk.AccessibleProperty.LABEL), view)
 
     def test_every_icon_is_there_whatever_the_theme(self):
         theme = Gtk.IconTheme(theme_name="none")
@@ -338,6 +346,24 @@ class SystemPage(Case):
             self.activate(title)
         self.assertEqual([argv[3] for argv in self.runner.spawned], ["update", "versions", "checks", "menu"])
 
+    def test_a_held_key_starts_one_reading(self):
+        self.runner.last(fakes.APPS).say(fakes.apps())
+        for view, argv in (("system", fakes.HEALTH), ("system", fakes.BACKUP), ("apps", fakes.APPS)):
+            self.go(view)
+            for _ in range(20):
+                self.window.activate_action("win.refresh", None)
+            self.assertEqual(sum(call.argv == argv and not call.answered and not call.cancelled for call in self.runner.calls), 1, argv)
+
+    def test_a_chosen_name_that_isnt_text(self):
+        page = self.go("system")
+        page.path.set_text("/etc/before")
+        page._chose(os.fsdecode(b"/tmp/caf\xe9"))
+        self.shows("isn't valid text")
+        self.assertEqual(page.path.get_text(), "")
+        page._chose("/tmp/café")
+        self.hides("isn't valid text")
+        self.assertEqual(page.path.get_text(), "/tmp/café")
+
     def test_no_terminal_says_what_to_run(self):
         self.runner.fail_spawn = True
         self.activate("All checks")
@@ -367,6 +393,17 @@ class KeptPage(Case):
         settle(0.4)
         self.click("Check", self.row("/etc/machine-id"))
         self.assertEqual(self.runner.calls[-1].argv, ["ephemeral", "persistence", "export", "/etc/machine-id"])
+
+    def test_the_list_is_only_drawn_anew_when_its_another(self):
+        page = self.go("kept")
+        before = list(page._groups)
+        self.window.activate_action("win.refresh", None)
+        settle()
+        self.assertEqual(page._groups, before)
+        self.write("/etc/ephemeral/kept.json", json.dumps({"entries": [{"kind": "file", "path": "/etc/other"}]}))
+        self.window.activate_action("win.refresh", None)
+        self.shows("/etc/other")
+        self.hides("/etc/machine-id")
 
     def test_a_path_goes_as_it_was_typed(self):
         for typed, path in (
@@ -419,6 +456,27 @@ class KeptPage(Case):
         self.shows("Survives a reboot: No")
         page.path.set_text("/abc")
         self.hides("Survives a reboot")
+
+    def test_a_chosen_name_that_isnt_text(self):
+        page = self.ask("/a")
+        self.export("/a", classification="persistent")
+        page.look(os.fsdecode(b"/tmp/caf\xe9"))
+        self.hides("Survives a reboot")
+        self.shows("isn't valid text")
+        self.assertEqual(page.path.get_text(), "")
+
+    def test_the_answer_is_read_again_with_the_page(self):
+        self.ask("/a")
+        self.export("/a", classification="persistent")
+        self.window.activate_action("win.refresh", None)
+        self.hides("Survives a reboot: Yes")
+        self.export("/a")
+        self.shows("Survives a reboot: No")
+        self.app.store.handed_off = True
+        self.app.store.returned()
+        self.hides("Survives a reboot")
+        self.export("/a", classification="persistent")
+        self.shows("Survives a reboot: Yes")
 
 
 class WipedPage(Case):
@@ -677,6 +735,37 @@ class AppsPage(Case):
         self.assertEqual(self.runner.spawned, [])
         self.list(now)
         self.assertEqual(self.runner.spawned, [["/bin/ghostty", "-e", "/run", "apply"]])
+
+    def test_a_closed_review_opens_nothing(self):
+        now = fakes.app("one", picked=True, state="add")
+        self.show_all(now)
+        self.click("Review…")
+        self.click("Apply", self.dialog())
+        self.dialog().close()
+        settle(0.5)
+        self.assertIsNone(self.dialog())
+        self.click("Review…")
+        self.list(now)
+        self.assertEqual(self.runner.spawned, [])
+        self.click("Review…")
+        self.click("Apply", self.dialog())
+        self.list(now)
+        self.assertEqual(self.runner.spawned, [["/bin/ghostty", "-e", "/run", "apply"]])
+
+    def test_a_review_says_why_it_cant_go_on(self):
+        now = fakes.app("one", picked=True, state="add")
+        self.show_all(now)
+        self.click("Review…")
+        dialog = self.dialog()
+        self.click("Apply", dialog)
+        self.runner.last(fakes.APPS).say(why="it broke")
+        settle(0.5)
+        self.shows("Couldn't read it: it broke", dialog)
+        self.click("Try again", dialog)
+        self.list(now)
+        self.assertFalse(dialog.changed.get_revealed())
+        self.assertEqual(self.runner.spawned, [])
+        self.assertTrue(self.button("Apply", dialog).is_sensitive())
 
     def test_every_change_is_in_the_review(self):
         self.show_all(*(fakes.app(f"app{i:03}", picked=True, state="add") for i in range(300)))

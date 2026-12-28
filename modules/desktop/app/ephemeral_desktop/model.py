@@ -85,6 +85,15 @@ class Picks(Source):
         return self.data is not None and not self.loading and not self.saving and self._has == self._changes
 
 
+def is_text(name):
+    """A file's name can have bytes that aren't text, which an entry can't hold."""
+    try:
+        name.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def typed_path(text, home):
     """A path as typed, and None; or None and the reason it can't be one. Only spaces in front go,
     since at the end they can be part of the name, and .. stays, since where it leads depends on
@@ -94,15 +103,13 @@ def typed_path(text, home):
         return None, "path.empty"
     if re.search(r"[\x00-\x1f\x7f]", path):
         return None, "path.control"
-    try:
-        size = len(path.encode())
-    except UnicodeEncodeError:
+    if not is_text(path):
         return None, "path.encoding"
     if path == "~" or path.startswith("~/"):
         path = home + path[1:]
     if not path.startswith("/"):
         return None, "path.relative"
-    if size > 4096:
+    if len(path.encode()) > 4096:
         return None, "path.long"
     return path, None
 

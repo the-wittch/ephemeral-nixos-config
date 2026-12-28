@@ -23,9 +23,11 @@ class Store:
         self.app_errors = {}
         self.handed_off = False
         self._after_apps = None
+        self._reading = {}
         self._listeners = {}
 
-    # listeners, by what changed: files, health, lost, backup, apps, and terminal for one that failed
+    # listeners, by what changed: files, health, lost, backup, apps, kept for what the Kept page
+    # asked, and terminal for one that failed
     def on(self, name, tell):
         self._listeners.setdefault(name, []).append(tell)
         return tell
@@ -81,11 +83,15 @@ class Store:
         of it. When that ends isn't known, so Refresh is still there for later."""
         if self.handed_off:
             self.read_files()
+            self._tell("kept")
             self.load_backup()
             if not self.picks.saving:
                 self.load_apps()
 
     def _load(self, name, source, argv, parse, then=None, **more):
+        # nobody waits for the one before any more
+        if source.loading and self._reading.get(name):
+            self._reading[name].cancel()
         token = source.start()
 
         def done(data, why):
@@ -94,7 +100,7 @@ class Store:
                 if then:
                     then()
 
-        self.runner.read(argv, parse, done, **more)
+        self._reading[name] = self.runner.read(argv, parse, done, **more)
         self._tell(name)
 
     def load_health(self):
@@ -117,15 +123,20 @@ class Store:
         self._load("apps", self.picks, ["ephemeral", "apps", "list", "--json"], contracts.parse_apps, then)
 
     def refresh(self, view):
+        """Reads a page again. What's being read already is left to end, as a key that's held down
+        asks many times a second."""
+        if view in ("system", "kept"):
+            self.read_files()
         if view == "system":
-            self.read_files()
-            self.load_health()
-            self.load_backup()
+            if not self.health.loading:
+                self.load_health()
+            if not self.backup.loading:
+                self.load_backup()
         elif view == "kept":
-            self.read_files()
+            self._tell("kept")
         elif view == "lost":
             self.load_lost()
-        elif view == "apps":
+        elif view == "apps" and not self.picks.loading:
             self.load_apps()
 
     def change(self, app, add, warned=False):
@@ -172,6 +183,10 @@ class Store:
         self._after_apps = then
         self.load_apps()
 
+    def forget_apply(self):
+        """The review was closed before the list was read again, so nothing opens."""
+        self._after_apps = None
+
     def open(self, action, value=None):
         """Opens a command in a terminal. That it opened is all that's known of it."""
         argv = actions.handoff(self._helper, action, value, self.environ, **self._which)
@@ -215,5 +230,5 @@ class PathCheck:
         self._changed()
 
     def again(self):
-        if self.asked:
+        if self.asked and not self.source.loading:
             self.ask(self.asked)

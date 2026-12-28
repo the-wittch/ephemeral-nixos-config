@@ -27,7 +27,7 @@ class SystemPage(Adw.PreferencesPage):
             self.path.add_suffix(
                 button(
                     "",
-                    lambda folder=folder: choose(self, folder, store.home, self.path.set_text),
+                    lambda folder=folder: choose(self, folder, store.home, self._chose),
                     "flat",
                     icon_name=icon,
                     tooltip=tr("app.path.choose_folder" if folder else "app.path.choose_file"),
@@ -69,13 +69,22 @@ class SystemPage(Adw.PreferencesPage):
         tr = self.tr
         confirm(self, tr("app.update.heading"), tr("app.update.body"), (tr("apps.cancel"), tr("system.update")), lambda: self.store.open("update"))
 
+    def _chose(self, path):
+        good = model.is_text(path)
+        self.path.set_text(path if good else "")
+        if not good:
+            self._refuse("path.encoding")
+
+    def _refuse(self, why):
+        self.problem.set_title(self.tr(why))
+        self.problem.set_visible(True)
+        self.path.grab_focus()
+
     def _restore(self):
         tr = self.tr
         path, why = model.typed_path(self.path.get_text(), self.store.home)
         if why:
-            self.problem.set_title(tr(why))
-            self.problem.set_visible(True)
-            self.path.grab_focus()
+            self._refuse(why)
             return
         confirm(
             self,
