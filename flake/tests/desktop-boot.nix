@@ -58,6 +58,9 @@ let
             enable = true;
             user = "alice";
           };
+          # GDM ends the splash 10 seconds after a login. When GNOME hasn't drawn anything by then, as
+          # on a slow runner, it puts its login screen in front. The boot test has the splash.
+          boot.plymouth.enable = lib.mkIf (desktop == "gnome") (lib.mkForce false);
           # the default bochs-drm repaints only parts of Umbriel's screen
           virtualisation.qemu.options = lib.mkIf (desktop == "umbriel") [
             "-vga none"

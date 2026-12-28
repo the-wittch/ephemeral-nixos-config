@@ -39,17 +39,19 @@ with subtest("the Ephemeral app opens from the menu, shows this machine, and sav
     # the firewall asks about programs that start at the first login, on top of everything
     machine.execute("pkill -f '[o]pensnitch-ui'")
     machine.sleep(10)
-    if desktop == "plasma":
-        machine.send_key("alt-f2")
+    # as often as it takes: on a slow machine the desktop may not take keys yet
+    for _ in range(8):
+        # past the tour, and out of a search that was cut short
+        press("esc", 3)
+        machine.send_key("alt-f2" if desktop == "plasma" else "meta_l")
         machine.sleep(3)
-    else:
-        # skips the tour; behind it is the overview, which searches as you type
+        machine.send_chars("Ephemeral")
+        machine.sleep(5)
+        machine.screenshot("app-menu")
         press("ret")
-        machine.sleep(3)
-    machine.send_chars("Ephemeral")
-    machine.sleep(5)
-    machine.screenshot("app-menu")
-    press("ret")
+        machine.execute("timeout 20 sh -c \"until pgrep -u alice -f '[.]ephemeral-desktop-wrapped'; do sleep 1; done\"")
+        if running():
+            break
     see("Kept across reboots")
     see("limited checks", "app-system")
     machine.fail("pgrep -f 'ephemeral-doctor [l]ost'")
