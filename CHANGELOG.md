@@ -2,6 +2,12 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 7.2.1
+
+### Fixed
+
+- `ephemeral doctor` no longer warns after every restart that there's no snapshot of `/persist` yet. It shows how old the last one is, also when that's from before the restart.
+
 ## 7.2.0
 
 ### Added

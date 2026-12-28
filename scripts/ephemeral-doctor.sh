@@ -466,9 +466,10 @@ else
 fi
 
 if systemctl cat snapper-timeline.timer >/dev/null 2>&1; then
-  last=$(systemctl show snapper-timeline.service -p ExecMainExitTimestamp --value)
+  # the timer's, since the service forgets its last run at a reboot
+  last=$(systemctl show snapper-timeline.timer -p LastTriggerUSec --value)
   if [[ -z $last ]]; then
-    warn "no snapshot of /persist yet this boot; the first comes within the hour"
+    warn "no snapshot of /persist yet; the first comes within the hour"
   else
     age=$((($(date +%s) - $(date -d "$last" +%s)) / 60))
     if ((age > 120)); then

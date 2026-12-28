@@ -870,6 +870,14 @@ doctor_sb
 if grep -qF "the battery stops charging at 80%" "$work/out"; then
   pass "doctor: a charge limit that took is fine"
 else fail "doctor: a working charge limit"; fi
+# doctor: the timer remembers its last run across a reboot, the service doesn't
+fake systemctl '[[ $1 == is-active ]] && exit 1; [[ $* == "show snapper-timeline.timer -p LastTriggerUSec --value" ]] && echo "$FAKE_SNAPSHOT"; exit 0'
+snapshot_said() { FAKE_SNAPSHOT=$1 doctor_sb && grep -q "$2" "$work/out"; }
+if snapshot_said "$(date -d '50 minutes ago')" '✓ the last snapshot of /persist is 5[01] minutes old' &&
+  snapshot_said "$(date -d '5 hours ago')" '✗ the last snapshot of /persist was taken 30[01] minutes ago' &&
+  snapshot_said "" '! no snapshot of /persist yet; the first comes within the hour'; then
+  pass "doctor: a snapshot from before the reboot counts, an old one is a failure, and none yet is a warning"
+else fail "doctor: the last snapshot's age: $(grep snapshot "$work/out")"; fi
 rm "$fakes/fwupdmgr" "$fakes/systemctl"
 
 pubs=$(tool ssh-pubs-from-pass)
