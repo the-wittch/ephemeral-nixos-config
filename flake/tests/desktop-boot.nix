@@ -1,6 +1,6 @@
-# The boot test runs GNOME; these boot the other desktops far enough to show their login screen.
-# On niri and Umbriel the test also logs in, through greetd's autologin rather than typing into
-# the greeter, and checks that the shell comes up with the Ephemeral plugin loaded.
+# The boot test runs GNOME; these boot the other desktops and log in, through the display manager's
+# autologin rather than typing into the greeter. On niri and Umbriel the test checks that the shell
+# comes up with the Ephemeral plugin loaded, on Plasma that the colours follow the wallpaper.
 { config, lib, ... }:
 let
   nixos = config.ephemeral.aspects.nixos;
@@ -11,12 +11,13 @@ let
   test =
     pkgs: desktop:
     let
-      logsIn = lib.elem desktop noctalia;
+      hasNoctalia = lib.elem desktop noctalia;
     in
     pkgs.testers.runNixOSTest {
       name = "desktop-boot-${desktop}";
       # it usually takes a minute, and the login a few more with software rendering
-      globalTimeout = if logsIn then 1200 else 600;
+      globalTimeout = 1200;
+      enableOCR = desktop == "umbriel";
       node.pkgsReadOnly = false;
 
       nodes.machine =
@@ -38,7 +39,7 @@ let
           };
           boot.consoleLogLevel = lib.mkForce 7;
           # what the greeter starts for each session, as their wayland-sessions entries say
-          services.greetd.settings.initial_session = lib.mkIf logsIn {
+          services.greetd.settings.initial_session = lib.mkIf hasNoctalia {
             user = "alice";
             command =
               {
@@ -47,8 +48,17 @@ let
               }
               .${desktop};
           };
-          # the VM's only GPU is bochs-drm, so the renderer is llvmpipe, which wlroots refuses
-          # unless told otherwise; real machines never need this
+          services.displayManager.autoLogin = lib.mkIf (desktop == "plasma") {
+            enable = true;
+            user = "alice";
+          };
+          # the default bochs-drm repaints only parts of Umbriel's screen
+          virtualisation.qemu.options = lib.mkIf (desktop == "umbriel") [
+            "-vga none"
+            "-device virtio-gpu-pci"
+          ];
+          # neither GPU has 3D, so the renderer is llvmpipe, which wlroots refuses unless told
+          # otherwise; real machines never need this
           systemd.user.settings.Manager.DefaultEnvironment = lib.mkIf (
             desktop == "umbriel"
           ) "WLR_RENDERER_ALLOW_SOFTWARE=1";
@@ -69,13 +79,38 @@ let
             print(f"ok: boot {boot} is clean")
 
         boot_is_clean(1)
+        uid = machine.succeed("id -u alice").strip()
+        def user(cmd):
+            return f"runuser -u alice -- env XDG_RUNTIME_DIR=/run/user/{uid} {cmd}"
+        def no_user_unit_failed():
+            failed = machine.succeed(user("systemctl --user --failed --no-legend --plain")).strip()
+            assert failed == "", f"failed user units after login\n{failed}"
       ''
-      + lib.optionalString logsIn ''
+      + lib.optionalString (desktop == "plasma") ''
+
+        with subtest("the session starts, and the colours follow the wallpaper"):
+            import time
+            machine.wait_until_succeeds(user("systemctl --user is-active --quiet plasma-workspace.target"), timeout=timedelta(seconds=300))
+            state = "/home/alice/.local/state/ephemeral/plasma-wallpaper"
+            machine.wait_until_succeeds(f"test -s {state}", timeout=timedelta(seconds=120))
+            rc = "/home/alice/.config/plasma-org.kde.plasma.desktop-appletsrc"
+            # Plasma saves this file many times in a row, above all at the first login
+            for _ in range(12):
+                machine.succeed(f"runuser -u alice -- touch {rc}")
+                time.sleep(0.3)
+            picture = machine.succeed(
+                "find -L /run/current-system/sw/share/wallpapers -path '*/contents/images/*' -type f"
+                f" | grep -vxF \"$(cat {state})\" | sort | sed -n 1p"
+            ).strip()
+            assert picture != "", "no second wallpaper to pick"
+            machine.succeed(f"runuser -u alice -- sed -i '1i [Test]\\nImage=file://{picture}\\n' {rc}")
+            machine.wait_until_succeeds(f"grep -qxF '{picture}' {state}", timeout=timedelta(seconds=60))
+            no_user_unit_failed()
+            machine.screenshot("session")
+      ''
+      + lib.optionalString hasNoctalia ''
 
         with subtest("the session starts, with Noctalia and its Ephemeral plugin"):
-            uid = machine.succeed("id -u alice").strip()
-            def user(cmd):
-                return f"runuser -u alice -- env XDG_RUNTIME_DIR=/run/user/{uid} {cmd}"
             machine.wait_until_succeeds(user("systemctl --user is-active --quiet graphical-session.target"), timeout=timedelta(seconds=300))
             machine.wait_until_succeeds(user("systemctl --user is-active --quiet noctalia.service"), timeout=timedelta(seconds=120))
             # Noctalia skips a plugin it can't load with a line in its log and nothing in the bar
@@ -88,8 +123,7 @@ let
                 "journalctl -b _SYSTEMD_USER_UNIT=noctalia.service -o cat | grep -qF 'registered Polkit authentication agent'",
                 timeout=timedelta(seconds=60),
             )
-            failed = machine.succeed(user("systemctl --user --failed --no-legend --plain")).strip()
-            assert failed == "", f"failed user units after login\n{failed}"
+            no_user_unit_failed()
             machine.screenshot("session")
 
         with subtest("the dates of the snapshots, which the panel reads as alice"):
@@ -100,6 +134,33 @@ let
             machine.succeed("systemctl start snapshot-dates.service")
             dates = json.loads(machine.succeed("runuser -u alice -- cat /run/ephemeral-snapshots/snapshots.json"))
             assert dates["count"] >= 1 and dates["last"] > dates["booted"] > 0, f"snapshot dates: {dates}"
+      ''
+      # niri can't draw on this VM's GPU, so only Umbriel shows the panel
+      + lib.optionalString (desktop == "umbriel") ''
+
+        with subtest("the panel opens on each tab, and reads this machine without an error"):
+            display = machine.succeed(user("systemctl --user show-environment") + " | sed -n 's/^WAYLAND_DISPLAY=//p'").strip()
+            # Umbriel shows its keybinds on the first login, on top of the panel, until a key is pressed
+            machine.wait_for_text("Umbriel keybinds", timeout=timedelta(seconds=60))
+            machine.send_key("esc")
+            machine.sleep(2)
+            for tab, words in [
+                ("system", "Kept across reboots"),
+                ("kept", "the config keeps these"),
+                ("lost", "Written outside your home"),
+                # this VM has no flake to list apps from, and the panel says so
+                ("apps", "no flake at"),
+            ]:
+                toggle = user(f"env WAYLAND_DISPLAY={display} noctalia msg panel-toggle ephemeral/ephemeral:panel {tab}")
+                machine.succeed(toggle)
+                machine.wait_for_text(words, timeout=timedelta(seconds=60))
+                machine.screenshot(f"panel-{tab}")
+                machine.succeed(toggle)
+                machine.sleep(1)
+            errors = machine.succeed(
+                "journalctl -b _SYSTEMD_USER_UNIT=noctalia.service -o cat | grep 'plugin ephemeral/ephemeral' || true"
+            ).strip()
+            assert errors == "", f"the panel's errors:\n{errors}"
       ''
       + ''
 

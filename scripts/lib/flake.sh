@@ -74,12 +74,16 @@ lock_flake() {
 # shellcheck disable=SC2329 # not every command calls it
 unlock_flake() { exec {flake_lock}<&-; }
 
+# whether <dest> can be replaced without sudo, which is only needed while the folder or file belongs to root
+# shellcheck disable=SC2329 # not every command calls it
+flake_file_writable() { [[ -w $(dirname "$1") && (! -e $1 || -w $1) ]]; }
+
 # Replaces <dest> with standard input, as one rename, so it's never half written. With sudo only
 # when the folder or file still belongs to root.
 # shellcheck disable=SC2329 # not every command calls it
 write_flake_file() {
   local dest=$1 mode=$2 tmp
-  if [[ -w $(dirname "$dest") && (! -e $dest || -w $dest) ]]; then
+  if flake_file_writable "$dest"; then
     tmp=$(mktemp "$dest.XXXXXX")
     trap 'rm -f "$tmp"' INT TERM
     if ! cat >"$tmp" || ! chmod "$mode" "$tmp" || ! mv -f "$tmp" "$dest"; then

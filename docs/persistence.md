@@ -49,6 +49,10 @@ $ ephemeral persistence inspect ~/Documents /etc
 
 Outside a terminal, or as `ephemeral persistence summary`, it prints how many paths are declared and set up, and a tree of where the kept ones are.
 
+### Checking a path in the panel
+
+On the full system with niri or Umbriel, the Kept tab of the [Ephemeral panel](appearance.md#niri-and-umbriel) does the same for one path. Type it, press Enter, and it says whether the path survives a reboot and whether the scheduled backup covers it, with the reason for each. It reads the backup's rules, so a Yes there means the file should be in a backup, not that one has been opened to look.
+
 ### Kept isn't backed up
 
 A kept path survives a reboot, not a lost or broken disk. The backups line says whether the [scheduled backups](backup.md#scheduled-backups) read it, from their own list: `/home`, `/persist/etc` and `/persist/var/lib/sbctl`, less caches and the rest that list leaves out, and less any folder with a `.nobackup` file or a `CACHEDIR.TAG`. `/var/lib/bluetooth` is kept and not backed up, for one. A folder can be partly backed up, like `/home/you` without `.cache`. Without scheduled backups it says so; other backup tools, such as Vorta, aren't seen.
@@ -102,7 +106,7 @@ None of these change anything. Adding a path to what's kept is up to you, as bel
 - `backup`: `configured`, `last_result`, `last_success`, `last_check`
 - `summary`: how many of the paths are each class, and `paths`, `declared`, `declared_verified`
 - `paths`, one per path:
-  - `path`, `exists` (`yes`, `no`, `unknown`), `type` (`directory`, `file`, `link`, `other`), `owner`, `group`, `mode`, `link`
+  - `path` (where it really is: links on the way to it are followed, one at its end isn't), `exists` (`yes`, `no`, `unknown`), `type` (`directory`, `file`, `link`, `other`), `owner`, `group`, `mode`, `link`
   - `classification` (`persistent`, `ephemeral`, `mixed`, `unknown`, `unverified`), and `own_classification`, what holds the path itself
   - `survives_reboot` (true, false, or null when it can't tell or it's mixed), `mechanism`, `backing` (`mount`, `fs_type`, `source`, `subvolume`)
   - `declared`, `declaration` (`kind`, `how`, `in_initrd`, `user`, `group`, `mode`), `declared_in` (the modules), `inside_declared`, `verified` (null when it isn't declared)
@@ -113,7 +117,7 @@ None of these change anything. Adding a path to what's kept is up to you, as bel
 
 A field that can't be known is null, never left out. File contents are never read, and the host name isn't in it.
 
-`ephemeral doctor lost --json` lists the files written on `/` since boot that aren't kept, outside `/tmp`: `version` (1), `since` (the boot time), `complete` (false without sudo, when folders only root can read were skipped) `paths`, and `rebuilt` (the ones among them that are made again at every boot, so nothing is lost with them). It walks the whole root file system, so it takes a few seconds.
+`ephemeral doctor lost --json` lists the files written on `/` since boot that aren't kept, outside `/tmp`: `version` (1), `since` (the boot time), `complete` (false without sudo, when folders only root can read were skipped), `total` and `rebuilt_total` (how many there are), `paths`, and `rebuilt` (the ones among them that are made again at every boot, so nothing is lost with them). `--limit N` after `--json` prints at most N of the paths, the ones in `rebuilt` last. It walks the whole root file system, so it takes a few seconds.
 
 ### What it can't tell
 
@@ -152,7 +156,7 @@ To keep more, save this as `/persist/etc/nixos/modules/keep.nix`, with your own 
 
 They're kept from the next reboot, with what's in them then, so when there's something in one already, `ephemeral update` waits for the reboot instead of switching live. Don't switch with `--now` or `nixos-rebuild switch` there: the program would find an empty folder until the reboot, and once it writes to it, the old files aren't copied. At that boot, before the old `/` is wiped, what was written to a newly kept path is copied to `/persist`. It's only copied where `/persist` has nothing there yet, or an empty folder or file as the rebuild leaves it, so nothing already kept is ever overwritten. `journalctl -b -u rollback` lists what was copied, and anything that couldn't be, when the disk is full for example: then `/` isn't wiped at that boot, `ephemeral doctor` says so, and the next boot tries again, unless something has been written to its empty folder by then, by the program or as another kept path inside it. Free some space and reboot soon. The old files are still in `/`, under the empty folder that's mounted over them. If the program has written to it, copy them out yourself before the reboot: `sudo mkdir -p /run/old && sudo mount --bind / /run/old` shows them in `/run/old`. It doesn't need a clean shutdown: after a crash or a power cut, the old `/` is still there at the next boot. Paths in `/home` aren't looked at, since the home folders are kept from the install on.
 
-On the full system with niri or Umbriel, the Wiped tab of the [Ephemeral panel](appearance.md#niri-and-umbriel) has **Keep…** on each path it lists. It shows the entry for that path or its folder, with the owner and mode it has now, ready to copy into `keep.nix`.
+On the full system with niri or Umbriel, the Wiped tab of the [Ephemeral panel](appearance.md#niri-and-umbriel) has **Keep…** on each path it lists, apart from the ones the system makes again. It shows the entry for that path or its folder, with the owner and mode it has now, ready to copy into `keep.nix`. There's no entry for a link, a socket, a folder with something kept in it already, since the rest of it wouldn't be carried over, a path whose owner no longer exists, or a name with a quote, backslash or `%` in it, which NixOS can't set up.
 
 A kept folder gets the owner and mode given here at every boot, root and `0755` unless you say otherwise, so give them for a folder a service owns, as above. `ls -ld` on the folder shows what they are now, and `sudo ephemeral persistence audit` suggests the entry for a service's folder with them filled in. The options are [preservation's](https://nix-community.github.io/preservation/configuration-options.html).
 

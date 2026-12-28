@@ -633,7 +633,9 @@ mkdir -p "$pf/etc/ephemeral" "$pf/home/alice/Documents" "$pf/home/alice/.cache" 
   "$pf/persist/home/alice" "$pf/persist/etc" "$pf/persist/var/lib/bluetooth" "$pf/persist/var/lib/libvirt" \
   "$pf/persist/var/lib/docker" "$pf/var/lib/bluetooth" "$pf/var/lib/libvirt" "$pf/var/lib/docker" \
   "$pf/var/lib/systemd" "$pf/var/lib/locked/inside" "$pf/tmp" "$pf/mnt/nas" "$pf/srv/my files" \
-  "$pf/persist/srv/my files" "$pf/sys/firmware/efi/efivars" "$pf/var/lib/borgmatic/checks/r1"
+  "$pf/persist/srv/my files" "$pf/sys/firmware/efi/efivars" "$pf/var/lib/borgmatic/checks/r1" "$pf/home/alice/nas"
+ln -s /tmp/scratch "$pf/home/alice/scratch"
+ln -s ../home/alice "$pf/srv/alice"
 echo x >"$pf/home/alice/Documents/a"
 : >"$pf/home/alice/Videos/.nobackup"
 echo id >"$pf/persist/etc/machine-id"
@@ -652,6 +654,7 @@ jq -n --arg u "$u" --arg g "$g" '
                  {mountPoint: "/boot", fsType: "vfat", subvolume: null}],
    entries: [dir("/home"; "0755"; "modules/persist.nix"), dir("/var/lib/bluetooth"; "0700"; "modules/hardware.nix"),
              dir("/var/lib/libvirt"; "0755"; "this machine'"'"'s flake: modules/virt.nix"), dir("/srv/my files"; "0755"; "modules/x.nix"),
+             dir("/etc/NetworkManager"; "0755"; "modules/net.nix"),
              {kind: "file", path: "/etc/machine-id", how: "symlink", inInitrd: true, user: $u, group: $g, mode: "0644", declaredIn: ["modules/persist.nix"]},
              {kind: "file", path: "/var/lib/systemd/random-seed", how: "symlink", inInitrd: true, user: $u, group: $g, mode: "0644", declaredIn: ["modules/persist.nix"]}]}' \
   >"$pf/etc/ephemeral/kept.json"
@@ -664,6 +667,7 @@ mounts() {
       sub("/var/lib/docker"; "/persist/var/lib/docker"), sub("/srv/my files"; "/persist/srv/my files"),
       {target: "/tmp", source: "tmpfs", fsroot: "/", fstype: "tmpfs"},
       {target: "/mnt/nas", source: "//nas/files", fsroot: "/", fstype: "cifs"},
+      {target: "/home/alice/nas", source: "//nas/alice", fsroot: "/", fstype: "cifs"},
       {target: "/sys/firmware/efi/efivars", source: "efivarfs", fsroot: "/", fstype: "efivarfs"}]}' >"$FAKE_MOUNTS"
 }
 mounts /root
@@ -679,9 +683,9 @@ code=0
 persist --json --path /home/alice/Documents --path /home/alice/.cache --path /home/alice/Videos --path /tmp \
   --path / --path /var --path /var/lib/libvirt --path /var/lib/libvirt/images --path /mnt/nas \
   --path /sys/firmware/efi/efivars --path /etc/machine-id --path /var/lib/systemd/random-seed \
-  --path "/srv/my files" --path "/tmp/new"$'\n'"line" --path /var/lib/locked/inside --path /nope \
+  --path "/srv/my files" --path "/tmp/new"$'\n'"line" --path /var/lib/locked/inside --path /nope --path /var/lib/locked/inside/deeper/file \
   >"$work/p.json" 2>"$work/err" || code=$?
-if ((code == 0)) && jq -e '.version == 1 and (.paths | length) == 16' "$work/p.json" >/dev/null; then
+if ((code == 0)) && jq -e '.version == 1 and (.paths | length) == 17' "$work/p.json" >/dev/null; then
   pass "persistence --json: valid, version 1, a path each, exit 0"
 else fail "persistence --json exited $code: $(head -c 300 "$work/err")"; fi
 if is /home/alice/Documents .classification persistent && is /home/alice/Documents .inside_declared /home &&
@@ -702,9 +706,19 @@ if is /var/lib/libvirt .classification unverified && is /var/lib/libvirt .verifi
   pass "persistence: declared but not mounted is unverified, inside it too, with the module that declared it"
 else fail "persistence: unverified $(at /var/lib/libvirt)"; fi
 if is /mnt/nas .classification unknown && is /sys/firmware/efi/efivars .classification unknown &&
-  is /mnt/nas .survives_reboot null && is /var/lib/locked/inside .exists unknown; then
+  is /mnt/nas .survives_reboot null && is /var/lib/locked/inside .exists unknown &&
+  is /var/lib/locked/inside/deeper/file .exists unknown; then
   pass "persistence: a share, firmware storage and an unreadable path are unknown, not guessed"
 else fail "persistence: unknown $(at /mnt/nas) $(at /var/lib/locked/inside)"; fi
+persist --json --path /home/alice/scratch/new --path /srv/alice/Documents/a --path /home/alice/scratch \
+  --path /home/alice/nas/photo >"$work/links.json" 2>/dev/null || true
+if jq -e '[.paths[] | [.path, .classification]] == [["/tmp/scratch/new", "ephemeral"], ["/home/alice/Documents/a", "persistent"],
+    ["/home/alice/scratch", "persistent"], ["/home/alice/nas/photo", "unknown"]]' "$work/links.json" >/dev/null; then
+  pass "persistence: a path through a link is where the link leads, and the link itself isn't followed"
+else fail "persistence: through a link $(jq -c '[.paths[] | [.path, .classification]]' "$work/links.json")"; fi
+if jq -e '.paths[3] | .inside_declared == null and .declared_in == [] and .survives_reboot == null' "$work/links.json" >/dev/null; then
+  pass "persistence: a share mounted in the home folder isn't called kept, or lost"
+else fail "persistence: a share in /home $(jq -c '.paths[3]' "$work/links.json")"; fi
 if is /etc/machine-id .classification persistent && is /etc/machine-id .verified true &&
   is /var/lib/systemd/random-seed .classification persistent && is /var/lib/systemd/random-seed .type link; then
   pass "persistence: a kept link is persistent, a broken one too, without following it"
@@ -719,6 +733,10 @@ if jq -e '.backup == {configured: true, last_result: "success", last_success: "2
     and (.backup.last_check | test("repository"))' "$work/p.json" >/dev/null; then
   pass "persistence: the last backup and check come from systemd and borgmatic"
 else fail "persistence: backup status $(jq -c .backup "$work/p.json")"; fi
+persist --json --path /etc/NetworkManager/x >"$work/unset.json" 2>/dev/null || true
+if jq -e '.paths[0] | .classification == "unverified" and .backup_coverage == "partial" and (.backup_reason | test("isn.t backed up"))' "$work/unset.json" >/dev/null; then
+  pass "persistence: where a kept folder isn't mounted, a backup of the copy on /persist isn't one of what's written now"
+else fail "persistence: backup of an unmounted kept folder $(jq -c '.paths[0]' "$work/unset.json")"; fi
 # the fields other tools can count on; a change here is a new version
 if [[ $(jq -c 'keys' "$work/p.json") == '["as_root","backup","generated_at","paths","summary","system","truncated","version"]' ]] &&
   [[ $(jq -c '.paths[0] | keys' "$work/p.json") == '["backing","backup_coverage","backup_reason","backup_via","classification","declaration","declared","declared_in","exists","group","inside_declared","kept_inside","link","mechanism","mode","notes","own_classification","owner","path","survives_reboot","type","unknown_inside","verified"]' ]] &&
@@ -761,7 +779,7 @@ if is /home/alice/Documents .classification persistent && is /var/lib/bluetooth 
 else fail "persistence with /persist on its own disk: $(at /var/lib/bluetooth) $(at /persist/home/alice)"; fi
 mounts /root
 persist --summary >"$work/out" 2>&1 || true
-if audit_says "declared       6 (4 folders, 2 files)" && audit_says "set up now     5 of them; not: /var/lib/libvirt" &&
+if audit_says "declared       7 (5 folders, 2 files)" && audit_says "set up now     5 of them; not: /etc/NetworkManager, /var/lib/libvirt" &&
   audit_says "◐ MIXED       var/" && audit_says "  ● PERSISTENT  home/"; then
   pass "persistence: the summary counts what's declared and set up, and draws the tree"
 else fail "persistence --summary: $(cat "$work/out")"; fi
@@ -872,12 +890,22 @@ if grep -qF "the battery stops charging at 80%" "$work/out"; then
 else fail "doctor: a working charge limit"; fi
 # doctor: the timer remembers its last run across a reboot, the service doesn't
 fake systemctl '[[ $1 == is-active ]] && exit 1; [[ $* == "show snapper-timeline.timer -p LastTriggerUSec --value" ]] && echo "$FAKE_SNAPSHOT"; exit 0'
+mkdir -p "$sb/proc"
+booted() { echo "btime $(date -d "$1" +%s)" >"$sb/proc/stat"; }
+booted '1 day ago'
 snapshot_said() { FAKE_SNAPSHOT=$1 doctor_sb && grep -q "$2" "$work/out"; }
 if snapshot_said "$(date -d '50 minutes ago')" '✓ the last snapshot of /persist is 5[01] minutes old' &&
   snapshot_said "$(date -d '5 hours ago')" '✗ the last snapshot of /persist was taken 30[01] minutes ago' &&
+  snapshot_said "$(date -d '150 minutes ago')" '✓ the last snapshot of /persist is 15[01] minutes old' &&
+  booted '10 minutes ago' &&
+  snapshot_said "$(date -d '5 hours ago')" '✓ the last snapshot of /persist is 30[01] minutes old' &&
   snapshot_said "" '! no snapshot of /persist yet; the first comes within the hour'; then
-  pass "doctor: a snapshot from before the reboot counts, an old one is a failure, and none yet is a warning"
+  pass "doctor: a snapshot from before the reboot counts, an old one is a failure once the machine has been up for an hour, and none yet is a warning"
 else fail "doctor: the last snapshot's age: $(grep snapshot "$work/out")"; fi
+FAKE_SNAPSHOT="" USER=alice EPHEMERAL_ROOT=$sb FLAKE_DIR=$work/flake bash "$doctor" --json --offline >"$work/out" 2>/dev/null || true
+if jq -e '[.checks[] | select(.waiting) | .message] | length == 2 and (.[0] | test("hasn.t been reset")) and (.[1] | test("no snapshot of /persist yet"))' "$work/out" >/dev/null; then
+  pass "doctor --json: the first reset and the first snapshot are marked as waiting, and nothing else is"
+else fail "doctor --json: waiting: $(jq -c '[.checks[] | select(.waiting)]' "$work/out")"; fi
 rm "$fakes/fwupdmgr" "$fakes/systemctl"
 
 pubs=$(tool ssh-pubs-from-pass)
@@ -1512,6 +1540,11 @@ if apps_cli list --json && jq -e '[.apps[] | {id, picked, installed}] == [
   jq -e '.apps[] | select(.id == "keepassxc") | .warn == "it keeps a database of passwords"' "$work/out" >/dev/null; then
   pass "apps list --json: what's offered here, picked in apps.json, and built into this system"
 else fail "apps list --json: $(head -c 400 "$work/out")"; fi
+if jq -e '.version == 1 and .desktop == "gnome" and .running_desktop == "gnome" and .needs_sudo == false
+    and ([.apps[] | {(.id): .state}] | add) == {firefox: "remove", tweaks: "installed", htop: "installed", keepassxc: "available", steam: "add"}' \
+  "$work/out" >/dev/null; then
+  pass "apps list --json: each app's state, the desktop it's for, and that saving needs no sudo"
+else fail "apps list --json state: $(head -c 400 "$work/out")"; fi
 if apps_cli list && grep -qx 'to add    steam  Steam · Gaming' "$work/out" && grep -qx 'to remove firefox  Firefox · Browsers' "$work/out" &&
   grep -qx 'installed htop  htop · Terminal' "$work/out"; then
   pass "apps list: says what's waiting for a rebuild"
@@ -1524,6 +1557,42 @@ if apps_cli add --yes keepassxc && apps_cli remove htop &&
   [[ $(jq -c . "$work/af/apps.json") == '["-firefox","-htop","keepassxc","steam","tweaks"]' ]]; then
   pass "apps add --yes and remove save apps.json, with -<name> for an unticked default"
 else fail "apps add and remove: $(jq -c . "$work/af/apps.json") $(head -c 300 "$work/out")"; fi
+# in a terminal it asks instead, and only a yes adds it
+cp "$work/af/apps.json" "$work/apps.asked"
+printf '["steam"]\n' >"$work/af/apps.json"
+asked() { CATALOG=$work/catalog-warn.json FLAKE_DIR=$work/af EPHEMERAL_ROOT=$work/aroot on_tty "$1" bash "$apps" add keepassxc; }
+code=0
+asked $'n\n' || code=$?
+if ((code == 1)) && grep -q 'it keeps a database of passwords' "$work/out" && [[ $(<"$work/af/apps.json") == '["steam"]' ]] &&
+  asked $'y\n' && jq -e 'index("keepassxc") != null' "$work/af/apps.json" >/dev/null; then
+  pass "apps add in a terminal: shows the warning, asks, and adds it only on a yes"
+else fail "apps add on a terminal (exit $code): $(jq -c . "$work/af/apps.json") $(tail -c 300 "$work/out")"; fi
+# without a list of what's built or of the Flatpaks, nothing is said to be there or on its way
+jq '.steam.flatpak = "com.valvesoftware.Steam"' "$work/catalog.json" >"$work/catalog-flatpak.json"
+printf '["-firefox", "steam"]\n' >"$work/af/apps.json"
+states() { # <root> <the Flatpaks, or nothing when they can't be listed>
+  fake flatpak "${2:-exit 1}"
+  CATALOG=$work/catalog-flatpak.json FLAKE_DIR=$work/af EPHEMERAL_ROOT=$1 bash "$apps" list --json 2>/dev/null </dev/null |
+    jq -r '[.apps[] | select(.id == ("steam", "firefox", "htop", "keepassxc")) | "\(.id)=\(.state)"] | sort | join(" ")'
+}
+mkdir -p "$work/aroot-steam/etc/ephemeral" "$work/aroot-none"
+printf '["firefox", "htop", "steam", "tweaks"]\n' >"$work/aroot-steam/etc/ephemeral/apps.json"
+got="$(states "$work/aroot-steam" 'echo org.other.App')|$(states "$work/aroot-steam" 'echo com.valvesoftware.Steam')|$(states "$work/aroot-steam")|$(states "$work/aroot-none" 'echo com.valvesoftware.Steam')"
+if [[ $got == "firefox=remove htop=installed keepassxc=available steam=download|firefox=remove htop=installed keepassxc=available steam=installed|firefox=remove htop=installed keepassxc=available steam=unknown|firefox=unknown htop=unknown keepassxc=unknown steam=unknown" ]]; then
+  pass "apps list --json: a Flatpak that didn't download, and unknown for what can't be read"
+else fail "apps list --json states: $got"; fi
+rm "$fakes/flatpak"
+# apps.json that only root can write, and a desktop that changes with the next rebuild
+chmod 444 "$work/af/apps.json"
+printf '{"desktop": "plasma"}\n' >"$work/af/settings.json"
+printf 'gnome\n' >"$work/aroot/etc/ephemeral/desktop"
+if CATALOG=$work/catalog.json FLAKE_DIR=$work/af EPHEMERAL_ROOT=$work/aroot bash "$apps" list --json 2>/dev/null </dev/null |
+  jq -e '.needs_sudo == true and .desktop == "plasma" and .running_desktop == "gnome"' >/dev/null; then
+  pass "apps list --json: says when saving needs sudo, and when the next rebuild changes the desktop"
+else fail "apps list --json: needs_sudo or the desktops"; fi
+rm "$work/aroot/etc/ephemeral/desktop"
+printf '{"desktop": "gnome"}\n' >"$work/af/settings.json"
+mv -f "$work/apps.asked" "$work/af/apps.json"
 # two at once, as the panel starts them when two apps are ticked quickly
 cp "$work/af/apps.json" "$work/apps.before"
 lost=0
@@ -1605,13 +1674,31 @@ echo '{"entries": [{"kind": "directory", "path": "/etc/ephemeral"}, {"kind": "di
 : >"$work/lroot/etc/new.conf"
 mkdir -p "$work/lroot/var/cache/man" && : >"$work/lroot/var/cache/man/index.db" && : >"$work/lroot/etc/passwd"
 : >"$work/lroot/var/lib/kept/db"
+# NixOS copies an /etc file with a mode of its own, and says so next to it in /etc/static
+mkdir -p "$work/lroot-static/fwupd" "$work/lroot/etc/fwupd"
+printf 0640 >"$work/lroot-static/fwupd/fwupd.conf.mode"
+touch -d 2000-01-01 "$work/lroot-static/fwupd/fwupd.conf.mode"
+ln -s "$work/lroot-static" "$work/lroot/etc/static"
+: >"$work/lroot/etc/fwupd/fwupd.conf"
+: >"$work/lroot/etc/resolv.conf"
 : >"$work/lroot/tmp/scratch"
 : >"$work/lroot/.root-reset"
 if EPHEMERAL_ROOT=$work/lroot bash "$doctor" lost --json >"$work/out" 2>&1 &&
-  jq -e '.version == 1 and (.paths | sort) == ["/etc/new.conf", "/etc/passwd", "/var/cache/man/index.db"] and
-    (.rebuilt | sort) == ["/etc/passwd", "/var/cache/man/index.db"] and (.complete | type == "boolean") and (.since | length > 0)' "$work/out" >/dev/null; then
+  jq -e '.version == 1 and (.paths | sort) == ["/etc/fwupd/fwupd.conf", "/etc/new.conf", "/etc/passwd", "/etc/resolv.conf", "/var/cache/man/index.db"] and
+    (.rebuilt | sort) == ["/etc/fwupd/fwupd.conf", "/etc/passwd", "/etc/resolv.conf", "/var/cache/man/index.db"] and (.complete | type == "boolean") and (.since | length > 0)' "$work/out" >/dev/null; then
   pass "doctor lost --json: what's written outside the kept folders and /tmp since boot, without the reset marker, and which of it the system makes again"
 else fail "doctor lost --json: $(head -c 300 "$work/out")"; fi
+code=0
+EPHEMERAL_ROOT=$work/lroot bash "$doctor" lost --json --limit 1 >"$work/limited" 2>&1 || code=$?
+if ((code == 0)) && jq -e --slurpfile all "$work/out" '($all[0].paths - $all[0].rebuilt)[:1] == .paths and .rebuilt == []
+    and .total == ($all[0].paths | length) and .rebuilt_total == ($all[0].rebuilt | length) and $all[0].total == .total' "$work/limited" >/dev/null; then
+  pass "doctor lost --json --limit: only so many paths, the ones worth a look first, and how many there are"
+else fail "doctor lost --json --limit (exit $code): $(head -c 300 "$work/limited")"; fi
+code=0
+EPHEMERAL_ROOT=$work/lroot bash "$doctor" lost --json --limit 0 >/dev/null 2>&1 || code=$?
+if ((code == 2)); then
+  pass "doctor lost --json --limit: not a number of paths is refused"
+else fail "doctor lost --json --limit 0 exited $code"; fi
 
 # previous: the reset's kept root, mounted by a fake mount that copies $FAKE_PREV in; only what that
 # boot wrote outside the kept folders is listed, and copy won't overwrite or leave the root

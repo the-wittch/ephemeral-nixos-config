@@ -90,7 +90,14 @@ or this in `~/.config/umbriel/local.toml`:
 default_extent_fraction = 0.5
 ```
 
-On the full system, the wallpaper's snowflake in Noctalia's bar, with a couple of bands knocked sideways and a few pixels breaking off, opens the Ephemeral panel. The control centre is the button next to it. It shows the release and desktop this machine runs, what `ephemeral doctor` finds wrong, with the hint for each, when the scheduled backup last finished, what it keeps across a reboot, what the next reboot wipes, with the `keep.nix` entry for keeping any of it ([Keeping things across reboots](persistence.md)), and while the previous boot's files are still on the disk, a button to list them ([After a reboot](persistence.md#after-a-reboot)), when the last snapshot was taken, with a box for bringing a file back from one ([Snapshots](features.md#snapshots)), and your apps, which you can add and remove there ([Apps](features.md#apps)). Its buttons run `ephemeral update`, `ephemeral doctor` and the other commands in a terminal. It reads all this when it opens, so it does nothing in the background. If you've rearranged the bar's right-hand side in Noctalia's settings, your arrangement wins and the snowflake isn't in it; add it from the bar's widget list.
+On the full system, the wallpaper's snowflake in Noctalia's bar, with a couple of bands knocked sideways and a few pixels breaking off, opens the Ephemeral panel. The control centre is the button next to it. The panel has four tabs:
+
+- **System** sums up what `ephemeral doctor` finds, with the hint for each warning a click away, and shows the last snapshot and the last scheduled backup. A box brings a file back from a snapshot ([Snapshots](features.md#snapshots)).
+- **Kept** lists what survives a reboot. Type a path at the top to check any file: whether it's still there after a reboot, and whether the scheduled backup has it ([Checking a path in the panel](persistence.md#checking-a-path-in-the-panel)).
+- **Wiped** lists what the next reboot removes, with the `keep.nix` entry for keeping any of it. It looks when you open the tab, and without your password it can't look everywhere; **Full scan** can. While the previous boot's files are still on the disk, **View previous boot** shows them ([After a reboot](persistence.md#after-a-reboot)).
+- **Apps** adds and removes your apps ([Apps](features.md#apps)).
+
+The buttons at the bottom open a terminal, where `ephemeral update` and the other commands ask for your password when they need it. The panel reads everything when it opens, so it does nothing in the background. If you've rearranged the bar's right-hand side in Noctalia's settings, your arrangement wins and the snowflake isn't in it; add it from the bar's widget list.
 
 ## Boot splash
 

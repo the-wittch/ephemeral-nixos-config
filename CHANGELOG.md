@@ -2,6 +2,36 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 7.3.0
+
+### Added
+
+- The Kept tab of the Ephemeral panel checks a path: whether it survives a reboot, whether the scheduled backup covers it, and why. The Wiped tab's files can be checked the same way. [Keeping things across reboots](docs/persistence.md#checking-a-path-in-the-panel) has more.
+- The panel searches what's kept and what's wiped, and the Apps tab shows installed apps, all of them or only what's waiting for a rebuild, with a list of what Apply will change.
+- `ephemeral apps list --json` has each app's `state`, the desktop the list is for, and whether a change needs sudo. `ephemeral doctor --json` marks what only needs time as `waiting`, and `ephemeral doctor lost --json` counts what it found and takes `--limit`.
+
+### Changed
+
+- The panel's System tab starts with a summary of the checks, each warning's hint opens on a click, and the buttons for updates and checks stay in view. The panel looks for wiped files when you open that tab, not each time it opens.
+- `ephemeral apps add` in a terminal shows an app's warning and asks. In a script it still needs `--yes`.
+
+### Fixed
+
+- The panel gives a slow command a minute rather than 5 seconds. A long scan failed, and adding an app while another command was changing the picks could be cut off.
+- The Wiped tab suggested keeping a folder as if it were a file when the system isn't in English.
+- An app whose Flatpak didn't download is no longer shown as installed in the launcher.
+- Adding an app from the launcher only offers to go past a warning when there is one, not after any error.
+- The panel counts `/home` once, says when it couldn't read something rather than showing nothing or 0, and doesn't say all is well when some checks were left out.
+- `ephemeral persistence inspect` says it can't tell about a path deep inside a folder only root can read. It said the path didn't exist.
+- `ephemeral persistence inspect` and `export` follow the links on the way to a path. A file in `~/scratch` was called kept when `~/scratch` was a link to `/tmp`.
+- A share or disk mounted inside your home folder is one they can't tell about. They said it was declared as kept but not set up.
+- Where a kept folder isn't mounted, a backup of the copy on `/persist` no longer counts as one of what's written there now.
+- The Wiped tab counts the files NixOS copies into `/etc`, and `/etc/resolv.conf`, as made again, and has no **Keep…** for them. Keeping one stopped the next rebuild from replacing it.
+- `ephemeral doctor` calls snapshots late after three hours, not in the first hour after a boot, as the panel does. It gave them two, so the two could disagree.
+- A new machine's "/ hasn't been reset" is shown as something that only needs a restart, not as a warning to fix, in the panel.
+- Warnings in the panel are amber, as everywhere else. They were blue.
+- On Plasma, the colours follow the wallpaper Plasma starts with, and the others that come with it. Only a picture file worked. The service that does it no longer fails at the first login.
+
 ## 7.2.1
 
 ### Fixed

@@ -1,263 +1,304 @@
 --!nonstrict
 -- The Ephemeral panel. What's kept comes from /etc/ephemeral/kept.json, the rest from the
 -- ephemeral commands, which own every rule about the machine. Picking an app only edits apps.json
--- through `ephemeral apps`; anything that rebuilds opens in a terminal, where the password prompt
--- and the build can be seen.
+-- through `ephemeral apps`; anything that rebuilds, restores or needs root opens in a terminal,
+-- where the password prompt and the build can be seen.
 
+local lib = require("./lib.luau")
 local tr = noctalia.tr
+local trp = noctalia.trp
 
 local tab = "system"
-local kept = nil -- { groups = { { name, paths } }, count }
-local lost = nil -- nil until read; then { loading } or the JSON, or { error }
-local apps = nil
-local query = ""
-local busy = {} -- app ids being added or removed
-local confirming = nil -- the app whose warning is showing, before it's added
-local appsError = nil -- the last add or remove that failed
+local isOpen = false
+local requests = lib.requests()
+
+-- What each command said, by name: { data } or { error }, with loading while it's asked (again)
+local got = {}
+
+local release, desktop -- read once per opening
+local kept = nil -- { entries, count, home } or { error }
+local checkedAt = nil -- when the health checks were last read
+
+local openIssues = {} -- the health checks opened to show their hints
 local restorePath = "" -- what to bring back from a snapshot
-local openFolders = {} -- the Wiped folders opened to show their files
-local rebuiltPaths = {} -- the Wiped files the system makes again by itself
-local showRebuilt = false -- the Wiped files the system makes again anyway, shown too
+local restoreError = nil
+
+local pathText = "" -- the path to check, as typed
+local pathError = nil
+local checked = nil -- the path the answer is for
+local keptQuery = ""
+local keptFolded = {} -- the Kept groups that were closed
+local keptOpen = {} -- the kept paths opened to show where they come from
+
+local lostQuery = ""
+local lostOpen = {} -- the Wiped folders opened or closed by hand
+local rebuilt = {} -- the Wiped files the system makes again by itself
+local lostGroups, lostAll = {}, {} -- the folders of the ones that aren't among those, and of all of them
+local showRebuilt = false
 local keeping = nil -- the Wiped path whose keep.nix entry is showing
 local keepFolder = false -- the entry for its folder rather than the path itself
-local owners = {} -- stat of each path an entry was asked for
-local backup = nil -- the scheduled backup's state, from ephemeral persistence export
-local health = nil -- ephemeral-doctor --json: nil until read; then { loading } or the JSON, or { error }
 
--- a whole list in one panel slows the shell for nothing; the terminal shows the rest
+local appQuery = ""
+local appFilter = "installed"
+local busy = {} -- app ids being added or removed; these run to the end, even with the panel closed
+local confirming = nil -- the app whose warning is showing, before it's added
+local appsError = nil -- the last change that failed: { id, add, why }
+local terminalError = false
+
+-- more rows than this slow the shell for nothing; a search or the terminal shows the rest
 local maxRows = 250
+-- and a script gets 25 ms at a time, which reading more paths than this could go past
+local maxPaths = 2000
 
-local function trim(s)
-  return (string.gsub(s or "", "^%s*(.-)%s*$", "%1"))
+local render
+
+local function draw()
+  if isOpen then
+    render()
+  end
 end
 
-local function firstLine(path)
-  local text = noctalia.readFile(path)
-  return text and trim(text) or nil
+-- Asks a command again. What it said before stays until the new answer's there.
+local function load(name, argv, valid, after, allowExit)
+  local current = requests.start(name)
+  got[name] = got[name] or {}
+  got[name].loading = true
+  lib.read(argv, valid, function(data, why)
+    if not current() then
+      return
+    end
+    got[name] = { data = data, error = why }
+    if after then
+      after(data)
+    end
+    draw()
+  end, allowExit)
 end
 
--- keeps the terminal open after the command, so its last words can be read
-local function inTerminal(command)
-  noctalia.runInTerminal(command .. "; printf '\\n%s' " .. "'" .. tr("terminal.close") .. "'; read -r _")
-  panel.close()
+local function loadHealth()
+  load("health", { "ephemeral-doctor", "--json", "--offline" }, lib.valid.health, function()
+    checkedAt = os.date("%H:%M")
+  end, 1)
+end
+
+local function loadLost()
+  keeping = nil
+  load("lost", { "ephemeral-doctor", "lost", "--json", "--limit", tostring(maxPaths) }, lib.valid.lost, function(data)
+    if not data then
+      return
+    end
+    rebuilt = {}
+    for _, path in ipairs(data.rebuilt) do
+      rebuilt[path] = true
+    end
+    -- once here, rather than each time the panel's drawn
+    local worth = {}
+    for _, path in ipairs(data.paths) do
+      if not rebuilt[path] then
+        table.insert(worth, path)
+      end
+    end
+    lostGroups = lib.groupBy(worth, lib.groupOf)
+    lostAll = #worth == #data.paths and lostGroups or lib.groupBy(data.paths, lib.groupOf)
+  end)
+end
+
+local function loadApps()
+  load("apps", { "ephemeral", "apps", "list", "--json" }, lib.valid.apps)
+end
+
+local function loadBackup()
+  load("backup", { "ephemeral", "persistence", "export", "/etc/ephemeral" }, lib.valid.paths)
+end
+
+-- what holds a path and whether the backups read it; it reads no file's contents
+local function loadPath(path)
+  got["path:" .. path] = nil
+  load("path:" .. path, { "ephemeral", "persistence", "export", path }, lib.valid.paths)
 end
 
 local function readKept()
   local raw = noctalia.readFile("/etc/ephemeral/kept.json")
   local data = raw and noctalia.json.decode(raw)
-  if not data or not data.entries then
-    return { groups = {}, count = 0, missing = true }
-  end
-  local byModule, order = {}, {}
-  for _, entry in ipairs(data.entries) do
-    local name = (entry.declaredIn and entry.declaredIn[1]) or "?"
-    name = string.gsub(name, "^this machine's flake: ", "")
-    if not byModule[name] then
-      byModule[name] = {}
-      table.insert(order, name)
-    end
-    table.insert(byModule[name], entry)
-  end
-  table.sort(order)
-  local groups = {}
-  for _, name in ipairs(order) do
-    table.sort(byModule[name], function(a, b)
-      return a.path < b.path
+  local good = type(data) == "table"
+    and lib.isList(data.entries, function(entry)
+      return type(entry) == "table"
+        and type(entry.path) == "string"
+        and (entry.declaredIn == nil or lib.isList(entry.declaredIn))
     end)
-    table.insert(groups, { name = name, entries = byModule[name] })
+  if not good then
+    return { error = true }
   end
-  return { groups = groups, count = #data.entries }
+  local entries, home = {}, false
+  for _, entry in ipairs(data.entries) do
+    if entry.path == "/home" then
+      home = true
+    else
+      table.insert(entries, entry)
+    end
+  end
+  return { entries = entries, count = #entries, home = home }
 end
 
-local render
-
--- allowExit: the highest exit code that still comes with JSON, as ephemeral-doctor's 1 for a
--- failed check
-local function readJson(argv, done, allowExit)
-  local ok = noctalia.runAsync(argv, function(result)
-    if result.exitCode < 0 or result.exitCode > (allowExit or 0) then
-      done({ error = trim(result.stderr) ~= "" and trim(result.stderr) or tr("error.failed") })
-      return
-    end
-    local data, err = noctalia.json.decode(result.stdout)
-    done(data or { error = err })
-  end)
-  if not ok then
-    done({ error = tr("error.failed") })
+local function inTerminal(argv)
+  terminalError = not noctalia.runInTerminal(lib.terminalLine(argv))
+  if terminalError then
+    render()
+  else
+    panel.close()
   end
 end
 
-local function loadLost()
-  lost = { loading = true }
-  readJson({ "ephemeral-doctor", "lost", "--json" }, function(data)
-    lost = data
-    rebuiltPaths = {}
-    for _, path in ipairs(data.rebuilt or {}) do
-      rebuiltPaths[path] = true
-    end
-    render()
-  end)
-end
-
-local function loadHealth()
-  health = { loading = true }
-  readJson({ "ephemeral-doctor", "--json", "--offline" }, function(data)
-    health = data
-    render()
-  end, 1)
-end
-
-local function loadApps(keep)
-  if not (keep and apps and apps.apps) then
-    apps = { loading = true }
-  end
-  readJson({ "ephemeral", "apps", "list", "--json" }, function(data)
-    apps = data
-    -- picked and built, but it didn't download; Apply tries again
-    for _, app in ipairs(data.apps or {}) do
-      if app.flatpak_installed == false then
-        app.installed = false
-      end
-    end
-    render()
-  end)
-end
-
--- ids go into a shell command in the terminal, so only the catalog's plain ones
-local function plainId(id)
-  return string.match(id, "^[%w][%w%._%+%-]*$") ~= nil
-end
-
--- Edits apps.json and nothing else; Apply does the rebuild. Where the installer left the flake to
--- root it needs sudo, which can't ask for a password here, so that goes to a terminal.
+-- Edits apps.json and nothing else; Apply does the rebuild. Where apps.json belongs to root the
+-- change needs a password, and with no terminal here to type it in, it opens in one.
 local function change(app, add, yes)
+  if busy[app.id] or not lib.plainId(app.id) then
+    return
+  end
+  confirming = nil
+  appsError = nil
   local argv = { "ephemeral", "apps", add and "add" or "remove" }
   if yes then
     table.insert(argv, "--yes")
   end
   table.insert(argv, app.id)
-  busy[app.id] = true
-  appsError = nil
-  local started = noctalia.runAsync(argv, function(result)
-    busy[app.id] = nil
-    if result.exitCode ~= 0 then
-      local err = trim(result.stderr)
-      if string.find(err, "sudo", 1, true) and plainId(app.id) then
-        inTerminal(table.concat(argv, " "))
-        return
-      end
-      appsError = err ~= "" and err or tr("error.failed")
-    end
-    loadApps(true)
-  end)
-  if not started then
-    busy[app.id] = nil
-    appsError = tr("error.failed")
+  if got.apps.data.needs_sudo then
+    inTerminal(argv)
+    return
   end
+  busy[app.id] = true
+  lib.run(argv, function(why)
+    busy[app.id] = nil
+    if why then
+      appsError = { id = app.id, add = add, label = app.label, why = why }
+    end
+    -- read what's saved now, once the last change is in
+    if isOpen and next(busy) == nil then
+      loadApps()
+    end
+    draw()
+  end)
   render()
 end
 
-
-local function muted(text, props)
+local function label(text, props)
   props = props or {}
   props.text = text
-  props.color = props.color or "on_surface_variant"
-  props.maxLines = props.maxLines or 3
+  props.color = props.color or "on_surface"
+  props.maxLines = props.maxLines or 4
   return ui.label(props)
 end
 
-local function fact(glyph, name, value, key)
-  return ui.row({ key = key, gap = 10, align = "center" }, {
-    ui.glyph({ name = glyph, size = 16, color = "primary" }),
-    ui.label({ text = name, color = "on_surface", flexGrow = 1 }),
-    ui.label({ text = value, color = "on_surface_variant" }),
-  })
+local function muted(text, props)
+  props = props or {}
+  props.color = "on_surface_variant"
+  return label(text, props)
 end
 
-local function pathRow(path, glyph, key)
-  return ui.row({ key = key, gap = 8, align = "center", paddingH = 4 }, {
-    ui.glyph({ name = glyph, size = 14, color = "on_surface_variant" }),
-    ui.label({ text = path, color = "on_surface", maxLines = 2 }),
-  })
+local function heading(text)
+  return ui.label({ text = text, fontSize = 12, color = "primary", flexGrow = 1 })
 end
 
-local function action(text, glyph, command, variant)
+-- Noctalia's theme has no role for a warning, so its colour is tokens.json's; the noctalia-plugin
+-- check compares them
+local function glyph(name, color, size)
+  if color == "warning" then
+    color = noctalia.isDarkMode() and "#f0c27a" or "#8a5d0f"
+  end
+  return ui.glyph({ name = name, size = size or 14, color = color or "on_surface_variant" })
+end
+
+-- a glyph and a line or more of text beside it
+local function note(name, color, text, props)
+  props = props or {}
+  props.flexGrow = 1
+  return ui.row({ gap = 8, align = "start" }, { glyph(name, color), (props.color and label or muted)(text, props) })
+end
+
+local function button(text, name, onClick, props)
+  props = props or {}
+  props.text = text
+  props.glyph = name
+  props.variant = props.variant or "outline"
+  props.controlSize = "sm"
+  props.onClick = onClick
+  return ui.button(props)
+end
+
+-- opens a command in a terminal
+local function action(text, name, argv, variant)
+  return button(text, name, function()
+    inTerminal(argv)
+  end, { variant = variant })
+end
+
+local function waiting(text)
+  return note("loader", nil, text)
+end
+
+local function failed(why, again)
+  local parts = { note("alert-triangle", "error", tr("error.prefix", { error = why }), { color = "error" }) }
+  if again then
+    table.insert(parts, ui.row({}, { button(tr("error.again"), "refresh", function()
+      again()
+      render()
+    end) }))
+  end
+  return ui.column({ gap = 8 }, parts)
+end
+
+local function more(hidden)
+  return muted(trp("list.more", hidden))
+end
+
+-- the name of what folds, as one button
+local function fold(key, text, open, onClick, name)
   return ui.button({
+    key = key,
     text = text,
-    glyph = glyph,
-    variant = variant or "secondary",
+    glyph = name or (open and "chevron-down" or "chevron-right"),
+    variant = "ghost",
+    contentAlign = "start",
     controlSize = "sm",
-    onClick = function()
-      inTerminal(command)
+    onClick = onClick,
+  })
+end
+
+local function search(key, value, placeholder, onChange)
+  return ui.input({
+    key = key,
+    value = value,
+    placeholder = placeholder,
+    controlSize = "sm",
+    onChange = function(text)
+      onChange(text)
+      render()
     end,
   })
 end
 
-local function waiting(text)
-  return ui.row({ gap = 8, align = "center" }, {
-    ui.glyph({ name = "loader", size = 14, color = "on_surface_variant" }),
-    muted(text),
-  })
+local function contains(text, words)
+  return words == "" or string.find(string.lower(text), words, 1, true) ~= nil
 end
 
-local function failed(err, key)
-  return ui.row({ gap = 8, align = "center" }, {
-    ui.glyph({ name = "alert-triangle", size = 14, color = "error" }),
-    muted(tr(key or "error.prefix", { error = err }), { color = "error" }),
-  })
-end
+local select
 
-
--- What the system makes again by itself or that's only of use this boot, as `ephemeral doctor lost`
--- says. Folded away, so what might be worth keeping isn't lost among them, and with no Keep….
-local function isRebuilt(path)
-  return rebuiltPaths[path] == true
-end
-
-local function worthLooking(paths)
-  local n = 0
-  for _, path in ipairs(paths) do
-    if not isRebuilt(path) then
-      n += 1
-    end
+local function checkPath(text)
+  pathText = text
+  local path, why = lib.path(text)
+  pathError = why
+  checked = path
+  if path then
+    loadPath(path)
   end
-  return n
+  if tab == "kept" then
+    render()
+  else
+    select("kept")
+  end
 end
 
--- the folder a path is listed under: three levels down at most, so /var/lib/fwupd/a/b and
--- /var/lib/fwupd/c go together, and /etc/foo.conf goes under /etc
-local function groupOf(path)
-  local parts = {}
-  for part in string.gmatch(path, "[^/]+") do
-    table.insert(parts, part)
-  end
-  local depth = math.min(3, #parts - 1)
-  if depth < 1 then
-    return "/"
-  end
-  return "/" .. table.concat(parts, "/", 1, depth)
-end
-
--- for the shell: one quoted word, with a leading ~ left outside the quotes so it still means home
-local function shellPath(path)
-  local home, rest = "", path
-  if rest == "~" or string.sub(rest, 1, 2) == "~/" then
-    home, rest = "\"$HOME\"", string.sub(rest, 2)
-  end
-  if rest == "" then
-    return home
-  end
-  return home .. "'" .. string.gsub(rest, "'", "'\\''") .. "'"
-end
-
--- The snapshots are root's alone, since old ones hold old password hashes and keys, so the panel
--- can't list them; the restore asks for sudo and offers them in a terminal.
-local function when(epoch)
-  if os.date("%Y-%m-%d", epoch) == os.date("%Y-%m-%d") then
-    return os.date("%H:%M", epoch)
-  end
-  return os.date("%d %b %H:%M", epoch)
-end
+---- System
 
 -- From the snapshot-dates service, which can read the snapshots' dates. They're hourly, so three
 -- hours without one means they've stopped; not in the first hour after a boot, before snapper has
@@ -265,417 +306,683 @@ end
 local function snapshotStatus()
   local raw = noctalia.readFile("/run/ephemeral-snapshots/snapshots.json")
   local data = raw and noctalia.json.decode(raw)
-  if not data or type(data.last) ~= "number" then
-    return nil
+  if type(data) ~= "table" or type(data.last) ~= "number" then
+    return note("help-circle", nil, tr("snapshots.unknown"))
   end
   local now = os.time()
-  local stale = now - data.last > 3 * 3600 and now - (data.booted or 0) > 3600
-  if not stale then
-    if data.last == 0 then
-      return muted(tr("snapshots.first"))
-    end
-    return muted(tr("snapshots.last", { when = when(data.last), count = data.count }))
+  local when = lib.when(os.date("%Y-%m-%dT%H:%M", data.last))
+  if now - data.last > 3 * 3600 and now - (tonumber(data.booted) or 0) > 3600 then
+    return note("alert-triangle", "error", data.last == 0 and tr("snapshots.none") or tr("snapshots.stale", { when = when }), { color = "error" })
+  elseif data.last == 0 then
+    return note("clock", nil, tr("snapshots.first"))
   end
-  return ui.column({ gap = 8 }, {
-    ui.row({ gap = 8, align = "start" }, {
-      ui.glyph({ name = "alert-triangle", size = 14, color = "error" }),
-      ui.label({
-        text = data.last == 0 and tr("snapshots.none") or tr("snapshots.stale", { when = when(data.last) }),
-        color = "error",
-        maxLines = 4,
-        flexGrow = 1,
-      }),
-    }),
-    ui.row({ gap = 8 }, { action(tr("system.doctor"), "stethoscope", "ephemeral doctor") }),
-  })
+  return note("camera", "primary", tr("snapshots.last", { when = when, count = tonumber(data.count) or "?" }))
+end
+
+local function backupStatus()
+  local answer = got.backup or {}
+  if not answer.data then
+    if answer.loading or not answer.error then
+      return waiting(tr("backup.loading"))
+    end
+    return note("help-circle", nil, tr("backup.unknown"))
+  end
+  local backup = answer.data.backup
+  if not backup.configured then
+    return note("database", nil, tr("backup.none"))
+  elseif backup.last_result and backup.last_result ~= "success" then
+    local text = tr("backup.failed", { result = lib.clean(backup.last_result) })
+    if backup.last_success then
+      text = text .. " " .. tr("backup.last", { when = lib.when(backup.last_success) })
+    end
+    return note("alert-triangle", "error", text, { color = "error" })
+  elseif backup.last_success then
+    return note("database", "primary", tr("backup.last", { when = lib.when(backup.last_success) }))
+  end
+  return note("database", nil, tr("backup.never"))
 end
 
 local function snapshotsSection()
   local function restore()
-    local path = trim(restorePath)
-    if path ~= "" then
-      inTerminal("ephemeral snapshot restore " .. shellPath(path))
+    local path, why = lib.path(restorePath)
+    restoreError = why
+    if path then
+      inTerminal({ "ephemeral", "snapshot", "restore", path })
+    else
+      render()
     end
   end
-  local parts = { ui.label({ text = tr("snapshots.title"), fontSize = 12, color = "primary" }) }
-  local status = snapshotStatus()
-  if status then
-    table.insert(parts, status)
-  end
-  table.insert(parts, muted(tr("snapshots.explain"), { maxLines = 4 }))
-  table.insert(parts, ui.row({ gap = 8, align = "center" }, {
-    ui.input({
-      key = "restore",
-      value = restorePath,
-      placeholder = tr("snapshots.placeholder"),
-      controlSize = "sm",
-      submitOnEnter = true,
-      flexGrow = 1,
-      onChange = function(text)
-        restorePath = text
-      end,
-      onSubmit = restore,
+  local parts = {
+    heading(tr("snapshots.title")),
+    snapshotStatus(),
+    backupStatus(),
+    muted(tr("snapshots.explain"), { fontSize = 12 }),
+    ui.row({ gap = 8, align = "center" }, {
+      ui.input({
+        key = "restore",
+        value = restorePath,
+        placeholder = tr("snapshots.placeholder"),
+        controlSize = "sm",
+        submitOnEnter = true,
+        flexGrow = 1,
+        onChange = function(text)
+          restorePath = text
+        end,
+        onSubmit = restore,
+      }),
+      button(tr("snapshots.restore"), "arrow-back-up", restore),
     }),
-    ui.button({ text = tr("snapshots.restore"), glyph = "arrow-back-up", variant = "secondary", controlSize = "sm", onClick = restore }),
-  }))
-  return ui.column({ gap = 10 }, parts)
+  }
+  if restoreError then
+    table.insert(parts, note("alert-triangle", "error", tr(restoreError), { color = "error" }))
+  end
+  return ui.column({ gap = 8 }, parts)
 end
 
--- ephemeral doctor's checks, as the user: what isn't right, each with its hint, and a word when
--- the ones that need root were left out. Running it fixes nothing; the hints say how.
-local healthGlyphs = { warning = { "alert-triangle", "tertiary" }, failure = { "alert-triangle", "error" } }
+local looks = {
+  failure = { "circle-x", "error" },
+  warning = { "alert-triangle", "warning" },
+  unknown = { "help-circle", "tertiary" },
+}
 
+-- one check that isn't right; its details and hint are a click away
+local function issueRow(check, kind, key)
+  local text = kind == "unknown" and tr("health.unknown_status", { message = check.message, status = lib.clean(check.status) }) or check.message
+  local extra = {}
+  for _, line in ipairs(check.details or {}) do
+    table.insert(extra, muted(line, { fontSize = 12, maxLines = 2 }))
+  end
+  if type(check.hint) == "string" then
+    table.insert(extra, muted(check.hint, { fontSize = 12, maxLines = 8 }))
+  end
+  local open = openIssues[check.message]
+  local cells = { glyph(looks[kind][1], looks[kind][2]), label(text, { flexGrow = 1, maxLines = open and 8 or 2 }) }
+  if #extra == 0 then
+    return ui.row({ key = key, gap = 8, align = "start", paddingV = 2 }, cells)
+  end
+  table.insert(cells, glyph(open and "chevron-down" or "chevron-right"))
+  local row = ui.row({ gap = 8, align = "start", paddingV = 2, onClick = function()
+    openIssues[check.message] = not open
+    render()
+  end }, cells)
+  if not open then
+    return ui.column({ key = key }, { row })
+  end
+  return ui.column({ key = key, gap = 4 }, { row, ui.column({ gap = 4, paddingH = 22 }, extra) })
+end
+
+-- ephemeral doctor's checks, as the user: a line that sums them up, then what isn't right. Nothing
+-- here fixes anything; the hints say how.
 local function healthSection()
-  local parts = { ui.label({ text = tr("health.title"), fontSize = 12, color = "primary" }) }
-  if not health or health.loading then
-    table.insert(parts, waiting(tr("health.loading")))
-    return ui.column({ gap = 10 }, parts)
-  end
-  if health.error or not health.checks then
-    table.insert(parts, failed(health.error or tr("error.failed")))
-    return ui.column({ gap = 10 }, parts)
-  end
-  local rows, passed = {}, 0
-  for i, check in ipairs(health.checks) do
-    local look = healthGlyphs[check.status]
-    if not look then
-      passed += 1
-    else
-      local text = { ui.label({ text = check.message, color = "on_surface", maxLines = 4 }) }
-      for _, line in ipairs(check.details or {}) do
-        table.insert(text, muted(line, { fontSize = 12, maxLines = 2 }))
-      end
-      if check.hint then
-        table.insert(text, muted(check.hint, { fontSize = 12, maxLines = 6 }))
-      end
-      table.insert(rows, ui.row({ key = "h:" .. i, gap = 8, align = "start" }, {
-        ui.glyph({ name = look[1], size = 14, color = look[2] }),
-        ui.column({ gap = 2, flexGrow = 1 }, text),
-      }))
-    end
-  end
-  if #rows == 0 then
-    table.insert(parts, ui.row({ gap = 8, align = "center" }, {
-      ui.glyph({ name = "circle-check", size = 14, color = "primary" }),
-      muted(tr("health.all_ok", { count = passed }), { flexGrow = 1 }),
-    }))
-  else
-    table.insert(parts, ui.column({ gap = 8 }, rows))
-    table.insert(parts, muted(tr("health.passed", { count = passed })))
-  end
-  if health.complete == false then
-    table.insert(parts, ui.row({ gap = 8, align = "center" }, {
-      ui.glyph({ name = "lock", size = 14, color = "tertiary" }),
-      muted(tr("health.incomplete"), { flexGrow = 1 }),
-    }))
-  end
-  table.insert(parts, ui.row({ gap = 8 }, {
-    ui.button({ text = tr("health.refresh"), glyph = "refresh", variant = "secondary", controlSize = "sm", onClick = function()
+  local answer = got.health or {}
+  local again = button(tr("health.refresh"), "refresh", function()
+    if not answer.loading then
       loadHealth()
       render()
-    end }),
-    action(tr("health.all"), "stethoscope", "sudo ephemeral doctor"),
-  }))
-  return ui.column({ gap = 10 }, parts)
+    end
+  end, { variant = "ghost", enabled = not answer.loading })
+  if not answer.data then
+    if answer.error and not answer.loading then
+      return failed(answer.error, loadHealth)
+    end
+    return waiting(tr("health.loading"))
+  end
+
+  local data = answer.data
+  local sorted = lib.sortChecks(data.checks)
+  local words = {}
+  for _, kind in ipairs({ "failure", "warning", "unknown" }) do
+    if #sorted[kind] > 0 then
+      table.insert(words, trp("health.count_" .. kind, #sorted[kind]))
+    end
+  end
+  local good = #words == 0 and sorted.passed > 0
+  if good then
+    table.insert(words, trp("health.count_ok", sorted.passed))
+  elseif #words == 0 then
+    table.insert(words, tr("health.count_none"))
+  end
+  if data.complete ~= true then
+    table.insert(words, tr("health.limited"))
+  end
+  local look = #sorted.failure > 0 and looks.failure or good and { "circle-check", "primary" } or looks.warning
+  local parts = {
+    ui.row({ gap = 8, align = "center" }, {
+      glyph(look[1], look[2], 18),
+      ui.column({ gap = 2, flexGrow = 1 }, {
+        label(table.concat(words, " · "), { fontWeight = "bold", maxLines = 2 }),
+        muted(answer.loading and tr("health.loading") or tr("health.checked", { when = checkedAt or "?" }), { fontSize = 12 }),
+      }),
+      again,
+    }),
+  }
+  local rows = {}
+  for _, kind in ipairs({ "failure", "warning", "unknown" }) do
+    for i, check in ipairs(sorted[kind]) do
+      table.insert(rows, issueRow(check, kind, "h:" .. kind .. i))
+    end
+  end
+  if #rows > 0 then
+    table.insert(parts, ui.column({ gap = 6 }, rows))
+  end
+  for _, check in ipairs(sorted.waiting) do
+    table.insert(parts, note("clock", nil, tr("health.waiting", { message = check.message })))
+  end
+  if data.complete ~= true then
+    table.insert(parts, note("lock", nil, tr("health.incomplete"), { fontSize = 12 }))
+  end
+  return ui.column({ gap = 8 }, parts)
 end
 
-local desktopNames = { gnome = "GNOME", plasma = "Plasma", niri = "niri", umbriel = "Umbriel", none = "none" }
+-- how many apps there are, and how many are waiting for a rebuild; unknown ones apart
+local function countApps(apps)
+  local count = { installed = 0, pending = 0, unknown = 0 }
+  for _, app in ipairs(apps) do
+    if lib.appState(app) == "unknown" then
+      count.unknown += app.picked and 1 or 0
+    elseif lib.isInstalled(app) then
+      count.installed += 1
+    end
+    count.pending += lib.isPending(app) and 1 or 0
+  end
+  return count
+end
+
+-- a tab in a line: what it has now, and a click to it
+local function tabLine(id, name, text)
+  return ui.row({ key = "go:" .. id, gap = 8, align = "center", paddingV = 2, onClick = function()
+    select(id)
+  end }, {
+    ui.glyph({ name = name, size = 14, color = "primary" }),
+    label(tr("system." .. id), { maxLines = 1, flexGrow = 1 }),
+    muted(text, { maxLines = 1 }),
+    glyph("chevron-right"),
+  })
+end
 
 local function systemTab()
-  local desktop = firstLine("/etc/ephemeral/desktop") or "?"
-  local rows = {
-    fact("tag", tr("system.release"), firstLine("/etc/ephemeral/release") or "?", "release"),
-    fact("layout-dashboard", tr("system.desktop"), desktopNames[desktop] or desktop, "desktop"),
+  local lines = {
+    tabLine("kept", "lock", kept.error and tr("system.unreadable") or trp(kept.home and "system.kept_value" or "system.kept_value_only", kept.count)),
   }
-  if kept then
-    table.insert(rows, fact("lock", tr("system.kept"), tr("system.kept_value", { count = kept.count }), "kept"))
-  end
-  if lost and lost.paths then
-    table.insert(rows, fact("file-x", tr("system.lost"), tostring(worthLooking(lost.paths)), "lost"))
-  end
-  if backup then
-    local value
-    if not backup.configured then
-      value = tr("system.backup_none")
-    elseif backup.last_result and backup.last_result ~= "success" then
-      value = tr("system.backup_failed", { result = backup.last_result })
-    elseif backup.last_success then
-      value = string.gsub(backup.last_success, "T(%d+:%d+).*$", " %1")
-    else
-      value = tr("system.backup_never")
-    end
-    table.insert(rows, fact("database", tr("system.backup"), value, "backup"))
-  end
-  if apps and apps.apps then
-    local installed, pending = 0, 0
-    for _, app in ipairs(apps.apps) do
-      if app.installed then
-        installed += 1
-      end
-      if app.picked ~= app.installed then
-        pending += 1
-      end
-    end
-    local value = tostring(installed)
-    if pending > 0 then
-      value = tr("system.apps_pending", { count = installed, pending = pending })
-    end
-    table.insert(rows, fact("apps", tr("system.apps"), value, "apps"))
-  end
 
-  return ui.column({ gap = 16 }, {
-    ui.column({ gap = 10 }, rows),
-    ui.separator({}),
+  local lost = got.lost or {}
+  local text = tr("system.lost_unread")
+  if lost.loading then
+    text = tr("system.reading")
+  elseif lost.error then
+    text = tr("system.unreadable")
+  elseif lost.data then
+    text = tr(lost.data.complete == true and "system.lost_value" or "system.lost_partial", { count = lost.data.total - lost.data.rebuilt_total })
+  end
+  table.insert(lines, tabLine("lost", "file-x", text))
+
+  local apps = got.apps or {}
+  if apps.data then
+    local count = countApps(apps.data.apps)
+    text = count.unknown > 0 and tr("system.apps_unknown", { count = count.unknown }) or tostring(count.installed)
+    if count.pending > 0 then
+      text = tr("system.apps_pending", { count = text, pending = count.pending })
+    end
+  else
+    text = tr(apps.error and "system.unreadable" or "system.reading")
+  end
+  table.insert(lines, tabLine("apps", "apps", text))
+
+  return ui.column({ gap = 14 }, {
     healthSection(),
     ui.separator({}),
-    muted(tr("system.explain")),
-    ui.column({ gap = 8, align = "start" }, {
-      action(tr("system.update"), "refresh", "ephemeral update", "primary"),
-      action(tr("system.list"), "history", "ephemeral update --list"),
-    }),
+    ui.column({ gap = 6 }, lines),
     ui.separator({}),
     snapshotsSection(),
   })
 end
 
-local function keptTab()
-  local children = { muted(tr("kept.explain")) }
-  if kept.missing then
-    table.insert(children, failed(tr("kept.missing")))
-  end
-  for _, group in ipairs(kept.groups) do
-    local rows = { ui.label({ text = group.name, fontSize = 12, color = "primary" }) }
-    for _, entry in ipairs(group.entries) do
-      table.insert(rows, pathRow(entry.path, entry.kind == "file" and "file" or "folder", "k:" .. entry.path))
-    end
-    table.insert(children, ui.column({ key = "g:" .. group.name, gap = 4 }, rows))
-  end
-  table.insert(children, ui.row({ gap = 8 }, {
-    action(tr("kept.explore"), "list-details", "ephemeral persistence"),
-  }))
-  return ui.column({ gap = 14 }, children)
-end
-
--- keep.nix is Nix, so the path goes in as a Nix string
-local function nixString(s)
-  s = string.gsub(s, "\\", "\\\\")
-  s = string.gsub(s, "\"", "\\\"")
-  s = string.gsub(s, "%${", "\\${")
-  return "\"" .. s .. "\""
-end
-
-local function parentOf(path)
-  return string.match(path, "^(.+)/[^/]+$") or "/"
-end
-
--- The entry for keep.nix, with the owner and mode the path has now: preservation sets them at
--- every boot, and root and 0755 would break a folder a service owns.
-local function keepEntry(target, info)
-  local folder = info.kind == "directory"
-  local plain = info.user == "root" and info.group == "root" and info.mode == (folder and "755" or "644")
-  if plain then
-    return nixString(target)
-  end
-  return table.concat({
-    "{",
-    "  " .. (folder and "directory" or "file") .. " = " .. nixString(target) .. ";",
-    "  user = " .. nixString(info.user) .. ";",
-    "  group = " .. nixString(info.group) .. ";",
-    "  mode = \"" .. string.format("%04d", tonumber(info.mode) or 0) .. "\";",
-    "}",
-  }, "\n")
-end
-
-local function readOwner(target)
-  owners[target] = { loading = true }
-  local started = noctalia.runAsync({ "stat", "-c", "%U\t%G\t%a\t%F", "--", target }, function(result)
-    local user, group, mode, kind = string.match(result.stdout or "", "^([^\t]+)\t([^\t]+)\t(%d+)\t([^\n]+)")
-    if result.exitCode ~= 0 or not user then
-      owners[target] = { error = trim(result.stderr) ~= "" and trim(result.stderr) or tr("error.failed") }
-    else
-      owners[target] = { user = user, group = group, mode = mode, kind = kind == "directory" and "directory" or "file" }
-    end
-    render()
-  end)
-  if not started then
-    owners[target] = { error = tr("error.failed") }
-  end
-end
-
--- folders that hold the whole system, which no keep.nix entry should take in one go
-local tooBroad = { ["/"] = true, ["/etc"] = true, ["/var"] = true, ["/var/lib"] = true, ["/usr"] = true, ["/opt"] = true, ["/srv"] = true, ["/root"] = true }
-
-local function lostRow(path)
-  local open = keeping == path and not isRebuilt(path)
-  local cells = {
-    ui.glyph({ name = "file", size = 14, color = "on_surface_variant" }),
-    ui.label({ text = path, color = "on_surface", maxLines = 2, flexGrow = 1 }),
+local function systemActions()
+  return {
+    action(tr("system.update"), "refresh", { "ephemeral", "update" }, "primary"),
+    action(tr("system.list"), "history", { "ephemeral", "update", "--list" }),
+    action(tr("system.all_checks"), "lock", { "sudo", "ephemeral", "doctor" }),
   }
-  if isRebuilt(path) then
-    return ui.column({ key = "l:" .. path, paddingH = 4 }, { ui.row({ gap = 8, align = "center" }, cells) })
-  end
-  table.insert(cells, ui.button({ text = open and tr("lost.keep_close") or tr("lost.keep"), variant = "ghost", controlSize = "sm", onClick = function()
-    if open then
-      keeping = nil
-    else
-      keeping, keepFolder = path, false
-      if not owners[path] then
-        readOwner(path)
-      end
-    end
-    render()
-  end }))
-  local row = ui.row({ gap = 8, align = "center" }, cells)
-  if not open then
-    return ui.column({ key = "l:" .. path, paddingH = 4 }, { row })
-  end
-
-  local target = keepFolder and parentOf(path) or path
-  local info = owners[target]
-  local body
-  if not info or info.loading then
-    body = waiting(tr("lost.keep_reading"))
-  elseif info.error then
-    body = failed(info.error)
-  else
-    local entry = keepEntry(target, info)
-    body = ui.column({ gap = 8 }, {
-      muted(tr(info.kind == "directory" and "lost.keep_explain_dir" or "lost.keep_explain_file"), { maxLines = 5 }),
-      ui.column({ fill = "surface_container", radius = 6, padding = 8 }, {
-        ui.label({ text = entry, color = "on_surface", maxLines = 8 }),
-      }),
-      ui.row({ gap = 8 }, {
-        ui.button({ text = tr("lost.keep_copy"), glyph = "copy", variant = "secondary", controlSize = "sm", onClick = function()
-          noctalia.copyToClipboard(entry, "text/plain")
-        end }),
-      }),
-    })
-  end
-  local parts = { row }
-  if not tooBroad[parentOf(path)] then
-    table.insert(parts, ui.row({ gap = 6 }, {
-      ui.button({ text = tr("lost.keep_this"), variant = keepFolder and "ghost" or "secondary", selected = not keepFolder, controlSize = "sm", onClick = function()
-        keepFolder = false
-        render()
-      end }),
-      ui.button({ text = tr("lost.keep_folder", { folder = parentOf(path) }), variant = keepFolder and "secondary" or "ghost", selected = keepFolder, controlSize = "sm", onClick = function()
-        keepFolder = true
-        if not owners[parentOf(path)] then
-          readOwner(parentOf(path))
-        end
-        render()
-      end }),
-    }))
-  end
-  table.insert(parts, body)
-  return ui.column({ key = "l:" .. path, gap = 8, paddingH = 4 }, parts)
 end
 
-local function lostTab()
-  if not lost or lost.loading then
-    return waiting(tr("lost.loading"))
+---- Check a path
+
+local answers = {
+  persistent = { "circle-check", "primary" },
+  ephemeral = { "circle-x", "error" },
+  mixed = { "circle-dashed", "tertiary" },
+  unverified = { "alert-triangle", "error" },
+  unknown = { "help-circle", "tertiary" },
+  included = { "circle-check", "primary" },
+  partial = { "circle-dashed", "tertiary" },
+  excluded = { "circle-x", "error" },
+  ["not-configured"] = { "circle-x", "error" },
+}
+
+-- a question, the answer in a few words, and why
+local function answerRow(question, prefix, word, lines)
+  local look = answers[word]
+  if not look then
+    look, word = answers.unknown, "unknown"
   end
-  if lost.error then
-    return failed(lost.error)
-  end
-  local children = {
-    muted(tr("lost.explain", { since = string.gsub(lost.since or "?", "T(%d+:%d+).*$", " %1") })),
+  local text = {
+    muted(question, { fontSize = 12 }),
+    label(tr(prefix .. word), { fontWeight = "bold" }),
   }
-  if lost.complete == false then
-    table.insert(children, ui.row({ gap = 8, align = "center" }, {
-      ui.glyph({ name = "lock", size = 14, color = "tertiary" }),
-      muted(tr("lost.incomplete"), { flexGrow = 1 }),
-    }))
+  for _, line in ipairs(lines) do
+    table.insert(text, muted(line, { fontSize = 12 }))
   end
-  -- reading it takes root, so it opens in a terminal
-  if health and health.previous_root_until then
-    table.insert(children, ui.column({ gap = 6 }, {
-      ui.row({ gap = 8, align = "start" }, {
-        ui.glyph({ name = "history", size = 14, color = "primary" }),
-        muted(tr("lost.previous", { ["until"] = string.gsub(health.previous_root_until, "T(%d+:%d+).*$", " %1") }), { maxLines = 4, flexGrow = 1 }),
-      }),
-      ui.row({ gap = 8 }, { action(tr("lost.previous_list"), "history", "sudo ephemeral doctor previous") }),
-    }))
-  end
-  if #lost.paths == 0 then
-    table.insert(children, muted(tr("lost.none")))
-  end
+  return ui.row({ gap = 8, align = "start" }, {
+    glyph(look[1], look[2], 18),
+    ui.column({ gap = 2, flexGrow = 1 }, text),
+  })
+end
 
-  local groups, order, rebuilt = {}, {}, 0
-  for _, path in ipairs(lost.paths) do
-    if isRebuilt(path) then
-      rebuilt += 1
-    end
-    if showRebuilt or not isRebuilt(path) then
-      local folder = groupOf(path)
-      if not groups[folder] then
-        groups[folder] = {}
-        table.insert(order, folder)
-      end
-      table.insert(groups[folder], path)
+local function modules(names)
+  local words = {}
+  for _, name in ipairs(names or {}) do
+    if type(name) == "string" then
+      table.insert(words, name)
     end
   end
-  table.sort(order)
+  return #words > 0 and table.concat(words, ", ") or nil
+end
 
-  local rows, shown = {}, 0
-  for _, folder in ipairs(order) do
-    local paths = groups[folder]
-    local open = openFolders[folder] or #order == 1
-    table.insert(rows, ui.button({
-      key = "g:" .. folder,
-      text = tr("lost.folder", { folder = folder, count = #paths }),
-      glyph = open and "chevron-down" or "chevron-right",
-      variant = "ghost",
-      contentAlign = "start",
+local function pathAnswer()
+  local answer = got["path:" .. checked]
+  if not answer or answer.loading then
+    return waiting(tr("check.loading"))
+  elseif answer.error then
+    return failed(answer.error, function()
+      loadPath(checked)
+    end)
+  end
+  local facts, backup = answer.data.paths[1], answer.data.backup
+
+  local survives = {}
+  if lib.leadsElsewhere(checked, facts.path) then
+    table.insert(survives, tr("check.leads", { path = checked }))
+  end
+  if facts.exists == "no" then
+    table.insert(survives, tr("check.missing"))
+  elseif facts.exists ~= "yes" then
+    table.insert(survives, tr("check.unreadable"))
+  end
+  if type(facts.link) == "string" then
+    table.insert(survives, tr("check.link", { target = facts.link }))
+  end
+  table.insert(survives, tr("check.why_" .. (answers[facts.classification] and facts.classification or "unknown")))
+  if type(facts.mechanism) == "string" then
+    table.insert(survives, tr("check.how", { how = facts.mechanism }))
+  end
+  if facts.classification == "mixed" and lib.isList(facts.kept_inside) and #facts.kept_inside > 0 then
+    table.insert(survives, tr("check.inside", { paths = table.concat(facts.kept_inside, ", ", 1, math.min(6, #facts.kept_inside)) .. (#facts.kept_inside > 6 and ", …" or "") }))
+  end
+  if facts.unknown_inside == true then
+    table.insert(survives, tr("check.unknown_inside"))
+  end
+  local from = modules(facts.declared_in)
+  if from then
+    table.insert(survives, facts.inside_declared and tr("check.part_of", { path = facts.inside_declared, modules = from }) or tr("check.from", { modules = from }))
+  end
+
+  local covered = {}
+  if facts.backup_coverage ~= "not-configured" then
+    if type(facts.backup_reason) == "string" then
+      table.insert(covered, facts.backup_reason)
+    end
+    if backup.last_result and backup.last_result ~= "success" then
+      table.insert(covered, tr("backup.failed", { result = lib.clean(backup.last_result) }))
+    end
+    table.insert(covered, backup.last_success and tr("backup.last", { when = lib.when(backup.last_success) }) or tr("backup.never"))
+    table.insert(covered, backup.last_check and tr("check.last_check", { when = lib.when(backup.last_check) }) or tr("check.last_check_unknown"))
+    table.insert(covered, tr("check.no_proof"))
+  end
+
+  return ui.column({ key = "answer", gap = 10 }, {
+    label(facts.path, { fontFamily = "JetBrains Mono", fontSize = 12 }),
+    answerRow(tr("check.survives"), "check.survives_", facts.classification, survives),
+    answerRow(tr("check.backed_up"), "check.backup_", facts.backup_coverage, covered),
+  })
+end
+
+local function pathBox()
+  local function check()
+    checkPath(pathText)
+  end
+  return ui.row({ key = "check", gap = 8, align = "center" }, {
+    ui.input({
+      key = "path",
+      value = pathText,
+      placeholder = tr("check.placeholder"),
       controlSize = "sm",
-      onClick = function()
-        openFolders[folder] = not open
-        render()
+      submitOnEnter = true,
+      flexGrow = 1,
+      onChange = function(text)
+        pathText = text
       end,
-    }))
-    if open then
-      table.sort(paths)
-      for _, path in ipairs(paths) do
-        if shown >= maxRows then
-          break
-        end
-        shown += 1
-        table.insert(rows, ui.column({ key = "p:" .. path, paddingH = 16 }, { lostRow(path) }))
-      end
+      onSubmit = check,
+    }),
+    button(tr("check.button"), "search", check, { variant = "primary" }),
+  })
+end
+
+---- Kept
+
+-- where a kept path is, in words; the module that keeps it is in its details
+local places = { "home", "etc", "varlib", "root", "other" }
+
+local function placeOf(path)
+  if string.sub(path, 1, 6) == "/home/" then
+    return "home"
+  elseif string.sub(path, 1, 5) == "/etc/" then
+    return "etc"
+  elseif string.sub(path, 1, 9) == "/var/lib/" then
+    return "varlib"
+  elseif path == "/root" or string.sub(path, 1, 6) == "/root/" then
+    return "root"
+  end
+  return "other"
+end
+
+local function keptRow(entry)
+  local open = keptOpen[entry.path]
+  local row = ui.row({ gap = 8, align = "center", paddingV = 2, onClick = function()
+    keptOpen[entry.path] = not open
+    render()
+  end }, {
+    glyph(entry.kind == "file" and "file" or "folder"),
+    label(entry.path, { maxLines = 2, flexGrow = 1 }),
+    glyph(open and "chevron-down" or "chevron-right"),
+  })
+  if not open then
+    return ui.column({ key = "k:" .. entry.path, paddingH = 16 }, { row })
+  end
+  return ui.column({ key = "k:" .. entry.path, paddingH = 16, gap = 6 }, {
+    row,
+    ui.column({ paddingH = 22, gap = 6 }, {
+      muted(tr("check.from", { modules = modules(entry.declaredIn) or "?" }), { fontSize = 12 }),
+      ui.row({}, { button(tr("kept.check"), "search", function()
+        checkPath(entry.path)
+      end) }),
+    }),
+  })
+end
+
+local function keptTab()
+  local children = {}
+  if pathError then
+    table.insert(children, note("alert-triangle", "error", tr(pathError), { color = "error" }))
+  elseif checked then
+    table.insert(children, pathAnswer())
+  else
+    table.insert(children, muted(tr("check.explain")))
+  end
+  table.insert(children, ui.separator({}))
+
+  if kept.error then
+    table.insert(children, failed(tr("kept.missing"), function()
+      kept = readKept()
+    end))
+    return ui.column({ gap = 12 }, children)
+  end
+  table.insert(children, note("home", "primary", tr(kept.home and "kept.home" or "kept.no_home")))
+  table.insert(children, muted(tr("kept.explain")))
+  table.insert(children, search("kept-search", keptQuery, tr("kept.search"), function(text)
+    keptQuery = text
+  end))
+
+  local words = string.lower(lib.trim(keptQuery))
+  local byPlace = {}
+  for _, entry in ipairs(kept.entries) do
+    if contains(entry.path .. " " .. (modules(entry.declaredIn) or ""), words) then
+      local place = placeOf(entry.path)
+      byPlace[place] = byPlace[place] or {}
+      table.insert(byPlace[place], entry)
     end
   end
-  if shown >= maxRows then
-    table.insert(rows, muted(tr("lost.more_shown", { count = maxRows })))
+  local groups = {}
+  for _, place in ipairs(places) do
+    if byPlace[place] then
+      table.sort(byPlace[place], function(a, b)
+        return a.path < b.path
+      end)
+      table.insert(groups, { name = place, items = byPlace[place] })
+    end
+  end
+  local list, hidden = lib.window(groups, function(group)
+    return words ~= "" or not keptFolded[group.name]
+  end, maxRows)
+  local rows = {}
+  for _, row in ipairs(list) do
+    if row.item then
+      table.insert(rows, keptRow(row.item))
+    else
+      local place = row.group.name
+      table.insert(rows, fold("g:" .. place, tr("list.group", { name = tr("kept.place_" .. place), count = #row.group.items }), row.open, function()
+        keptFolded[place] = not keptFolded[place]
+        render()
+      end))
+    end
+  end
+  if #rows == 0 then
+    table.insert(rows, muted(tr(words == "" and "kept.none" or "kept.no_match")))
+  end
+  if hidden > 0 then
+    table.insert(rows, more(hidden))
   end
   table.insert(children, ui.column({ gap = 4 }, rows))
-  if rebuilt > 0 then
-    table.insert(children, ui.row({ gap = 8, align = "center" }, {
-      ui.glyph({ name = "recycle", size = 14, color = "on_surface_variant" }),
-      muted(tr(showRebuilt and "lost.rebuilt_shown" or "lost.rebuilt_hidden", { count = rebuilt }), { flexGrow = 1 }),
-      ui.button({ text = showRebuilt and tr("lost.rebuilt_hide") or tr("lost.rebuilt_show"), variant = "ghost", controlSize = "sm", onClick = function()
-        showRebuilt = not showRebuilt
-        render()
-      end }),
-    }))
-  end
-  table.insert(children, ui.row({ gap = 8 }, {
-    ui.button({ text = tr("lost.refresh"), glyph = "refresh", variant = "secondary", controlSize = "sm", onClick = function()
-      loadLost()
-      render()
-    end }),
-    action(tr("lost.everywhere"), "search", "sudo ephemeral-doctor lost"),
-  }))
   return ui.column({ gap = 12 }, children)
 end
 
+---- Wiped
+
+local function keepBody(target)
+  local answer = got["path:" .. target]
+  if not answer or answer.loading then
+    return waiting(tr("keep.reading"))
+  elseif answer.error then
+    return failed(answer.error, function()
+      loadPath(target)
+    end)
+  end
+  local facts = answer.data.paths[1]
+  local refusal = lib.keepRefusal(facts)
+  if refusal then
+    return note("circle-x", "tertiary", tr(refusal))
+  end
+  local entry = lib.keepEntry(facts)
+  local folder = facts.type == "directory"
+  local parts = { muted(tr("keep.where", { list = folder and "directories" or "files" })) }
+  if folder then
+    table.insert(parts, note("alert-triangle", "warning", tr("keep.whole_folder", { folder = target })))
+  end
+  table.insert(parts, ui.column({ fill = "surface_variant", radius = 6, padding = 8 }, {
+    label(entry, { maxLines = 12, fontFamily = "JetBrains Mono", fontSize = 12 }),
+  }))
+  table.insert(parts, muted(tr("keep.carry_over"), { fontSize = 12, maxLines = 6 }))
+  table.insert(parts, ui.row({ gap = 8 }, {
+    button(tr("keep.copy"), "copy", function()
+      noctalia.copyToClipboard(entry, "text/plain")
+    end),
+  }))
+  return ui.column({ gap = 8 }, parts)
+end
+
+local function lostRow(path)
+  local open = keeping == path
+  local right
+  if rebuilt[path] then
+    right = button(tr("kept.check"), nil, function()
+      checkPath(path)
+    end, { variant = "ghost" })
+  else
+    right = button(tr(open and "keep.close" or "keep.open"), nil, function()
+      if open then
+        keeping = nil
+      else
+        keeping, keepFolder = path, false
+        loadPath(path)
+      end
+      render()
+    end, { variant = "ghost" })
+  end
+  local row = ui.row({ gap = 8, align = "center" }, { glyph("file"), label(path, { maxLines = 3, flexGrow = 1 }), right })
+  if not open then
+    return ui.column({ key = "l:" .. path, paddingH = 16 }, { row })
+  end
+
+  local parent = lib.parentOf(path)
+  local choices = {
+    button(tr("kept.check"), "search", function()
+      checkPath(path)
+    end),
+  }
+  if not lib.tooBroad(parent) then
+    table.insert(choices, button(tr(keepFolder and "keep.this" or "keep.folder"), keepFolder and "file" or "folder", function()
+      keepFolder = not keepFolder
+      if keepFolder then
+        loadPath(parent)
+      end
+      render()
+    end, { variant = "ghost" }))
+  end
+  return ui.column({ key = "l:" .. path, gap = 8, paddingH = 16 }, {
+    row,
+    ui.row({ gap = 6 }, choices),
+    keepBody(keepFolder and parent or path),
+  })
+end
+
+local function lostTab()
+  local answer = got.lost or {}
+  if not answer.data then
+    if answer.error and not answer.loading then
+      return failed(answer.error, loadLost)
+    end
+    return waiting(tr("lost.loading"))
+  end
+  local lost = answer.data
+  local worth = lost.total - lost.rebuilt_total
+  local children = {
+    ui.row({ gap = 8, align = "center" }, {
+      label(tr(lost.complete == true and "lost.count" or "lost.count_partial", { count = worth }), { fontWeight = "bold", flexGrow = 1 }),
+      button(tr(answer.loading and "lost.refreshing" or "lost.refresh"), "refresh", function()
+        if not (got.lost and got.lost.loading) then
+          loadLost()
+          render()
+        end
+      end, { variant = "ghost", enabled = not answer.loading }),
+    }),
+    muted(tr("lost.explain", { since = lib.when(lost.since) })),
+  }
+  if lost.complete ~= true then
+    table.insert(children, note("lock", "tertiary", tr("lost.incomplete")))
+  end
+
+  local words = string.lower(lib.trim(lostQuery))
+  if #lost.paths < lost.total then
+    table.insert(children, note("list-details", "tertiary", tr("lost.too_many", { count = #lost.paths, total = lost.total })))
+  end
+  local groups = showRebuilt and lostAll or lostGroups
+  if words ~= "" then
+    local matching = {}
+    for _, group in ipairs(groups) do
+      local items = {}
+      for _, path in ipairs(group.items) do
+        if contains(path, words) then
+          table.insert(items, path)
+        end
+      end
+      if #items > 0 then
+        table.insert(matching, { name = group.name, items = items })
+      end
+    end
+    groups = matching
+  end
+  local few = (showRebuilt and lost.total or worth) <= 10
+  local list, hidden = lib.window(groups, function(group)
+    local open = lostOpen[group.name]
+    if open == nil then
+      open = words ~= "" or few
+    end
+    if open and not group.sorted then
+      table.sort(group.items)
+      group.sorted = true
+    end
+    return open
+  end, maxRows)
+  local rows = {}
+  for _, row in ipairs(list) do
+    if row.item then
+      table.insert(rows, lostRow(row.item))
+    else
+      local folder, open = row.group.name, row.open
+      table.insert(rows, fold("g:" .. folder, tr("list.group", { name = folder, count = #row.group.items }), open, function()
+        lostOpen[folder] = not open
+        render()
+      end))
+    end
+  end
+  if #rows == 0 then
+    table.insert(rows, muted(tr(words == "" and "lost.none" or "lost.no_match")))
+  end
+  if hidden > 0 then
+    table.insert(rows, more(hidden))
+  end
+  table.insert(children, ui.column({ gap = 4 }, rows))
+  if lost.rebuilt_total > 0 then
+    -- past the limit they're only counted
+    local listed = #lost.rebuilt > 0
+    table.insert(children, ui.row({ gap = 8, align = "center" }, {
+      glyph("recycle"),
+      muted(trp(listed and showRebuilt and "lost.generated_shown" or "lost.generated_hidden", lost.rebuilt_total), { flexGrow = 1, fontSize = 12 }),
+      listed and button(tr(showRebuilt and "lost.generated_hide" or "lost.generated_show"), nil, function()
+        showRebuilt = not showRebuilt
+        render()
+      end, { variant = "ghost" }) or nil,
+    }))
+  end
+
+  local health = got.health and got.health.data
+  if health and type(health.previous_root_until) == "string" then
+    table.insert(children, note("history", "primary", tr("lost.previous", { ["until"] = lib.when(health.previous_root_until) }), { maxLines = 6 }))
+  end
+  return ui.column({ gap = 10 }, children)
+end
+
+local function lostActions()
+  local actions = { action(tr("lost.everywhere"), "lock", { "sudo", "ephemeral", "doctor", "lost" }) }
+  local health = got.health and got.health.data
+  if health and type(health.previous_root_until) == "string" then
+    table.insert(actions, action(tr("lost.previous_list"), "lock", { "sudo", "ephemeral", "doctor", "previous" }))
+  end
+  return actions
+end
+
+---- Apps
+
+-- what the button on a row does, by the app's state: the pick it changes to, the word and the glyph
+local function choice(app)
+  local state = lib.appState(app)
+  if state == "add" then
+    return "apps.undo", "arrow-back-up"
+  elseif state == "remove" then
+    return "apps.keep", "arrow-back-up"
+  elseif app.picked then
+    return "apps.remove", "minus"
+  end
+  return "apps.add", "plus"
+end
+
+local appGlyphs = { installed = "circle-check", add = "plus", remove = "minus", download = "refresh", unknown = "help-circle", available = "package" }
+
 local function appRow(app)
+  local state = lib.appState(app)
   local tags = {}
-  if app.picked and not app.installed then
-    table.insert(tags, tr("apps.tag_pending"))
-  elseif app.installed and not app.picked then
-    table.insert(tags, tr("apps.tag_leaving"))
-  elseif not app.installed then
-    table.insert(tags, tr("apps.tag_available"))
+  -- every row under Installed has the same word otherwise
+  if state ~= "installed" or appFilter ~= "installed" or appQuery ~= "" then
+    table.insert(tags, tr(state == "available" and app.flatpak_installed and "apps.state_by_hand" or "apps.state_" .. state))
   end
   if app.flatpak then
     table.insert(tags, tr("apps.tag_flathub"))
@@ -683,133 +990,230 @@ local function appRow(app)
   if app.unfree then
     table.insert(tags, tr("apps.tag_unfree"))
   end
-  local right = {}
-  if app.warn then
-    table.insert(right, ui.box({ tooltip = app.warn }, { ui.glyph({ name = "alert-triangle", size = 14, color = "tertiary" }) }))
+  if app.warn and not app.picked then
+    table.insert(tags, tr("apps.tag_warning"))
   end
+  local about = { label(app.label, { maxLines = 1 }), muted(app.description, { fontSize = 12, maxLines = 2 }) }
+  if #tags > 0 then
+    table.insert(about, muted(table.concat(tags, " · "), { fontSize = 12, maxLines = 2 }))
+  end
+  local right
   if busy[app.id] then
-    table.insert(right, ui.glyph({ name = "loader", size = 14, color = "on_surface_variant" }))
+    right = muted(tr("apps.saving"), { fontSize = 12 })
   elseif confirming ~= app.id then
-    table.insert(right, ui.button({
-      text = app.picked and tr("apps.remove") or tr("apps.add"),
-      glyph = app.picked and "minus" or "plus",
-      variant = "ghost",
-      controlSize = "sm",
-      onClick = function()
-        if not app.picked and app.warn then
-          confirming = app.id
-          render()
-        else
-          change(app, not app.picked, false)
-        end
-      end,
-    }))
+    local text, name = choice(app)
+    right = button(tr(text), name, function()
+      if not app.picked and app.warn then
+        confirming = app.id
+        render()
+      else
+        change(app, not app.picked, false)
+      end
+    end, { variant = "ghost" })
   end
-  local row = ui.row({ gap = 10, align = "center" }, {
-    ui.glyph({ name = app.installed and "circle-check" or "package", size = 16, color = app.installed and "primary" or "on_surface_variant" }),
-    ui.column({ gap = 2, flexGrow = 1 }, {
-      ui.label({ text = app.label, color = "on_surface" }),
-      muted(app.description .. (#tags > 0 and ("  ·  " .. table.concat(tags, " · ")) or ""), { fontSize = 12, maxLines = 2 }),
-    }),
-    ui.row({ gap = 4, align = "center" }, right),
-  })
+  local cells = {
+    ui.glyph({ name = appGlyphs[state], size = 16, color = (state == "available" or state == "unknown") and "on_surface_variant" or "primary" }),
+    ui.column({ gap = 2, flexGrow = 1 }, about),
+  }
+  if right then
+    table.insert(cells, right)
+  end
+  local row = ui.row({ gap = 10, align = "center" }, cells)
   if confirming ~= app.id then
     return ui.column({ key = "a:" .. app.id, paddingH = 4 }, { row })
   end
   -- the same warning the picker shows, read before it's added
   return ui.column({ key = "a:" .. app.id, gap = 8, paddingH = 4 }, {
     row,
-    ui.row({ gap = 8, align = "start" }, {
-      ui.glyph({ name = "alert-triangle", size = 14, color = "tertiary" }),
-      ui.label({ text = app.warn, color = "on_surface", maxLines = 6, flexGrow = 1 }),
-    }),
+    note("alert-triangle", "warning", app.warn, { color = "on_surface", maxLines = 12 }),
     ui.row({ gap = 8 }, {
-      ui.button({ text = tr("apps.add_anyway"), glyph = "plus", variant = "secondary", controlSize = "sm", onClick = function()
-        confirming = nil
+      button(tr("apps.add_anyway"), "plus", function()
         change(app, true, true)
-      end }),
-      ui.button({ text = tr("apps.cancel"), variant = "ghost", controlSize = "sm", onClick = function()
+      end),
+      button(tr("apps.cancel"), nil, function()
         confirming = nil
         render()
-      end }),
+      end, { variant = "ghost" }),
     }),
   })
 end
 
-local function appsTab()
-  if not apps or apps.loading then
-    return waiting(tr("apps.loading"))
-  end
-  if apps.error then
-    return failed(apps.error)
-  end
-  local words = string.lower(trim(query))
-  local byCategory, order, shown, pending = {}, {}, 0, 0
-  for _, app in ipairs(apps.apps) do
-    if app.picked ~= (app.installed == true) then
-      pending += 1
-    end
-    local match
-    if words == "" then
-      -- without a search, what's on the machine or about to be, and what's about to go
-      match = app.installed or app.picked
-    else
-      match = noctalia.fuzzyScore(words, string.lower(app.label .. " " .. app.id .. " " .. app.description)) ~= nil
-    end
-    if match then
-      if not byCategory[app.category] then
-        byCategory[app.category] = {}
-        table.insert(order, app.category)
-      end
-      table.insert(byCategory[app.category], app)
-      shown += 1
+-- what the next rebuild does with the picks, by name, above the list with Apply
+local function review(data)
+  local names = { add = {}, remove = {}, download = {} }
+  for _, app in ipairs(data.apps) do
+    if lib.isPending(app) then
+      table.insert(names[lib.appState(app)], app.label)
     end
   end
-  table.sort(order)
-
-  local children = {}
-  if appsError then
-    table.insert(children, failed(appsError, "apps.failed"))
-  end
-  if pending > 0 then
-    table.insert(children, ui.row({ gap = 10, align = "center" }, {
-      muted(tr("apps.pending", { count = pending }), { flexGrow = 1 }),
-      action(tr("apps.apply"), "player-play", "ephemeral apps apply", "primary"),
-    }))
-  end
-  for _, category in ipairs(order) do
-    local rows = { ui.label({ text = category, fontSize = 12, color = "primary" }) }
-    table.sort(byCategory[category], function(a, b)
-      return string.lower(a.label) < string.lower(b.label)
-    end)
-    for _, app in ipairs(byCategory[category]) do
-      table.insert(rows, appRow(app))
+  local lines = {}
+  for _, state in ipairs({ "add", "remove", "download" }) do
+    if #names[state] > 0 then
+      table.insert(lines, label(tr("apps.review_" .. state, { apps = table.concat(names[state], ", ") }), { maxLines = 3 }))
     end
-    table.insert(children, ui.column({ key = "c:" .. category, gap = 6 }, rows))
   end
-  if shown == 0 then
-    table.insert(children, muted(tr("apps.none")))
+  local moves = type(data.desktop) == "string" and type(data.running_desktop) == "string" and data.desktop ~= data.running_desktop
+  if moves then
+    table.insert(lines, label(tr("apps.review_desktop", { to = data.desktop, from = data.running_desktop }), { maxLines = 3 }))
   end
-  table.insert(children, ui.row({ gap = 8 }, {
-    action(tr("apps.pick"), "apps", "ephemeral apps"),
-  }))
-  return ui.column({ gap = 14 }, children)
+  if #lines == 0 then
+    return nil
+  end
+  table.insert(lines, muted(tr("apps.review_saved"), { fontSize = 12 }))
+  return ui.row({ key = "review", gap = 10, align = "center" }, {
+    ui.column({ gap = 2, flexGrow = 1 }, lines),
+    action(tr("apps.apply"), "player-play", { "ephemeral", "apps", "apply" }, "primary"),
+  })
 end
 
+-- what stays above the list while it scrolls
+local function appsTop()
+  local parts = { search("search", appQuery, tr("apps.search"), function(text)
+    appQuery = text
+  end) }
+  local data = got.apps and got.apps.data
+  if not data then
+    return parts
+  end
+  local pending = countApps(data.apps).pending
+  local filters = {}
+  for _, id in ipairs({ "installed", "all", "pending" }) do
+    table.insert(filters, ui.button({
+      key = "filter:" .. id,
+      text = tr("apps.filter_" .. id, { count = pending }),
+      variant = appFilter == id and "secondary" or "ghost",
+      selected = appFilter == id,
+      controlSize = "sm",
+      flexGrow = 1,
+      onClick = function()
+        appFilter = id
+        render()
+      end,
+    }))
+  end
+  table.insert(parts, ui.row({ gap = 6 }, filters))
+  local summary = review(data)
+  if summary then
+    table.insert(parts, summary)
+  end
+  return parts
+end
+
+local function appsTab()
+  local answer = got.apps or {}
+  local children = {}
+  if appsError then
+    local err = appsError
+    table.insert(children, note("alert-triangle", "error", tr("apps.failed", { app = err.label, error = err.why }), { color = "error" }))
+    table.insert(children, ui.row({ gap = 8 }, {
+      action(tr("apps.in_terminal"), "terminal-2", { "ephemeral", "apps", err.add and "add" or "remove", err.id }),
+    }))
+  end
+  if answer.error and not answer.loading then
+    table.insert(children, failed(answer.error, loadApps))
+  end
+  if not answer.data then
+    if answer.loading then
+      table.insert(children, waiting(tr("apps.loading")))
+    end
+    return ui.column({ gap = 14 }, children)
+  end
+  if answer.data.needs_sudo then
+    table.insert(children, note("lock", "tertiary", tr("apps.needs_sudo")))
+  end
+
+  local words = string.lower(lib.trim(appQuery))
+  local matching = {}
+  for _, app in ipairs(answer.data.apps) do
+    local match
+    if words ~= "" then
+      match = noctalia.fuzzyScore(words, string.lower(app.label .. " " .. app.id .. " " .. app.description)) ~= nil
+    elseif appFilter == "installed" then
+      match = lib.isInstalled(app)
+    elseif appFilter == "pending" then
+      match = lib.isPending(app)
+    else
+      match = true
+    end
+    if match then
+      table.insert(matching, app)
+    end
+  end
+  if words ~= "" and appFilter ~= "all" then
+    table.insert(children, muted(tr("apps.searching_all"), { fontSize = 12 }))
+  end
+  table.sort(matching, function(a, b)
+    return string.lower(a.label) < string.lower(b.label)
+  end)
+  local groups = lib.groupBy(matching, function(app)
+    return app.category
+  end)
+  local list, hidden = lib.window(groups, function()
+    return true
+  end, maxRows)
+  for _, row in ipairs(list) do
+    table.insert(children, row.item and appRow(row.item) or ui.row({ key = "c:" .. row.group.name }, { heading(row.group.name) }))
+  end
+  if #matching == 0 then
+    table.insert(children, muted(tr(words ~= "" and "apps.no_match" or "apps.none_" .. appFilter)))
+  end
+  if hidden > 0 then
+    table.insert(children, more(hidden))
+  end
+  return ui.column({ gap = 10 }, children)
+end
+
+---- the panel
 
 local tabs = {
-  { id = "system", glyph = "info-circle" },
-  { id = "kept", glyph = "lock" },
-  { id = "lost", glyph = "file-x" },
-  { id = "apps", glyph = "apps" },
+  { id = "system", glyph = "info-circle", body = systemTab, actions = systemActions },
+  {
+    id = "kept",
+    glyph = "lock",
+    body = keptTab,
+    top = function()
+      return { pathBox() }
+    end,
+    actions = function()
+      return { action(tr("kept.explore"), "terminal-2", { "ephemeral", "persistence" }) }
+    end,
+  },
+  {
+    id = "lost",
+    glyph = "file-x",
+    body = lostTab,
+    top = function()
+      return got.lost and got.lost.data and { search("lost-search", lostQuery, tr("lost.search"), function(text)
+        lostQuery = text
+      end) } or {}
+    end,
+    actions = lostActions,
+  },
+  {
+    id = "apps",
+    glyph = "apps",
+    body = appsTab,
+    top = appsTop,
+    actions = function()
+      return { action(tr("apps.pick"), "terminal-2", { "ephemeral", "apps" }) }
+    end,
+  },
 }
 
-local function select(id)
+local function known(id)
+  for _, t in ipairs(tabs) do
+    if t.id == id then
+      return t
+    end
+  end
+  return nil
+end
+
+select = function(id)
   tab = id
-  if id == "lost" and (not lost or lost.error) then
+  -- it walks the whole of /, so only when someone looks
+  if id == "lost" and not got.lost then
     loadLost()
-  elseif id == "apps" and (not apps or apps.error) then
-    loadApps()
   end
   render()
 end
@@ -831,56 +1235,62 @@ render = function()
     }))
   end
 
-  local top = {
-    ui.row({ gap = 10, align = "center" }, {
+  local current = known(tab)
+  local parts = {
+    ui.row({ key = "title", gap = 10, align = "center" }, {
       ui.image({ path = "snowflake-panel.png", width = 20, height = 20 }),
-      ui.label({ text = tr("title"), fontSize = 16, fontWeight = "bold", color = "on_surface", flexGrow = 1 }),
-      ui.button({ glyph = "x", variant = "ghost", controlSize = "sm", onClick = function()
+      ui.label({ text = tr("title"), fontSize = 16, fontWeight = "bold", color = "on_surface" }),
+      muted(release .. " · " .. desktop, { fontSize = 12, maxLines = 1, flexGrow = 1 }),
+      ui.button({ glyph = "x", variant = "ghost", controlSize = "sm", tooltip = tr("close"), onClick = function()
         panel.close()
       end }),
     }),
-    ui.row({ gap = 6 }, tabButtons),
+    ui.row({ key = "tabs", gap = 6 }, tabButtons),
   }
-  if tab == "apps" then
-    table.insert(top, ui.input({
-      key = "search",
-      value = query,
-      placeholder = tr("apps.search"),
-      controlSize = "sm",
-      onChange = function(text)
-        query = text
-        render()
-      end,
-    }))
+  for _, part in ipairs(current.top and current.top() or {}) do
+    table.insert(parts, part)
   end
-
-  local body
-  if tab == "kept" then
-    body = keptTab()
-  elseif tab == "lost" then
-    body = lostTab()
-  elseif tab == "apps" then
-    body = appsTab()
-  else
-    body = systemTab()
+  table.insert(parts, ui.scroll({ key = "body:" .. tab, flexGrow = 1, gap = 12 }, { current.body() }))
+  if terminalError then
+    table.insert(parts, note("alert-triangle", "error", tr("error.terminal"), { color = "error" }))
   end
+  table.insert(parts, ui.column({ key = "actions:" .. tab, gap = 6 }, {
+    ui.separator({}),
+    ui.row({ gap = 8, align = "center" }, current.actions()),
+    muted(tr("terminal.actions"), { fontSize = 11, maxLines = 2 }),
+  }))
+  panel.render(ui.column({ flexGrow = 1, gap = 10 }, parts))
+end
 
-  table.insert(top, ui.scroll({ key = "body:" .. tab, flexGrow = 1, gap = 12 }, { body }))
-  panel.render(ui.column({ flexGrow = 1, gap = 12 }, top))
+local desktopNames = { gnome = "GNOME", plasma = "Plasma", niri = "niri", umbriel = "Umbriel" }
+
+local function firstLine(path)
+  local text = noctalia.readFile(path)
+  return text and lib.clean(string.match(text, "^[^\n]*")) or "?"
 end
 
 function onOpen(context)
   -- read again at every open: a rebuild or a reboot may have changed all of it
+  isOpen = true
+  requests.forget()
+  got = {}
+  rebuilt = {}
+  keeping, confirming, appsError, terminalError = nil, nil, nil, false
+  pathText, pathError, checked = "", nil, nil
+  restorePath, restoreError = "", nil
+  release = firstLine("/etc/ephemeral/release")
+  desktop = firstLine("/etc/ephemeral/desktop")
+  desktop = desktopNames[desktop] or desktop
   kept = readKept()
-  loadLost()
-  loadHealth()
-  loadApps()
-  readJson({ "ephemeral", "persistence", "export", "/etc/ephemeral" }, function(data)
-    backup = data.backup
-    render()
-  end)
-  if context and context ~= "" then
+  if known(context) then
     tab = context
   end
-  render()
+  loadHealth()
+  loadBackup()
+  loadApps()
+  select(tab)
+end
+
+function onClose()
+  isOpen = false
 end

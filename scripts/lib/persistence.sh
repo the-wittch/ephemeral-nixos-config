@@ -93,7 +93,9 @@ def verified($e; $f):
 
 def classify:
   . as $f | $f.path as $p | mountfor($p) as $m | mountclass($m) as $mc
-  | declared($p) as $d | container($p) as $c
+  | declared($p) as $d
+  # a share or a disk mounted inside a kept folder has files of its own, which nothing here keeps
+  | (if $mc.class == "unknown" then null else container($p) end) as $c
   | (if $d != null then verified($d; $f) else null end) as $v
   | (if $f.type == "link" and $d != null and $d.how == "symlink" and $v then
        {class: "persistent", mechanism: "a link to \($kept.persistRoot)\($p), made again at every boot", backing: $mc.backing}
@@ -202,7 +204,11 @@ def coverage:
   else rules as $R | (.type == "directory") as $isdir
     | [.aliases[] | coverage1($R; .; $isdir)] as $all
     | ({included: 0, partial: 1, unknown: 2, excluded: 3}) as $rank
-    | $all | sort_by($rank[.status]) | first
+    | ($all | sort_by($rank[.status]) | first) as $best
+    # what is written there now is on /, and only the copy from before is on /persist
+    | if .class == "unverified" and $best.via != .path and ($best.status == "included" or $best.status == "partial") then
+        $best + {status: "partial", reason: "only what was kept before, in \($best.via), is; what's written here now isn't backed up"}
+      else $best end
   end;
 
 def classname: {persistent: "PERSISTENT", ephemeral: "EPHEMERAL", mixed: "MIXED", unknown: "UNKNOWN", unverified: "UNVERIFIED"}[.];
@@ -363,7 +369,8 @@ JQ
 # jq's `rebuilt`: whether a path is one the system makes again by itself, or that's only of use on
 # this boot: caches, crash dumps, systemd's message catalogue, login records, the boot splash's
 # timings, and the files NixOS writes into /etc at every boot and rebuild. Nothing to look at when
-# finding what to keep, and keeping one of NixOS's own breaks the next rebuild.
+# finding what to keep, and keeping one of NixOS's own breaks the next rebuild. $copied has the
+# /etc files this system copies, from etc_copied.
 # shellcheck disable=SC2329 # only ephemeral-doctor calls it
 rebuilt_jq() {
   cat <<'JQ'
@@ -372,8 +379,28 @@ def rebuilt: . as $p
       . as $d | $p == $d or ($p | startswith($d + "/")))
     or any("/var/lib/logrotate.status", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/subuid", "/etc/subgid",
       "/etc/sudoers", "/etc/NIXOS", "/etc/.clean", "/etc/.updated", "/var/.updated",
-      "/etc/wpa_supplicant/imperative.conf"; . == $p);
+      "/etc/wpa_supplicant/imperative.conf", "/etc/resolv.conf"; . == $p)
+    or any($copied[]; . == $p);
 JQ
+}
+
+# The /etc files NixOS copies there rather than links, as a JSON array: environment.etc entries with
+# a mode of their own, which /etc/static has a .mode file for.
+# shellcheck disable=SC2329 # only ephemeral-doctor calls it
+etc_copied() {
+  local static=${EPHEMERAL_ROOT:-}/etc/static
+  { [[ ! -d $static ]] || find "$static/" -name "*.mode" -printf "/etc/%P\n"; } | jq -Rn '[inputs | sub("\\.mode$"; "")]'
+}
+
+# PATH, absolute, with the links on the way to it followed: a file is kept or not where it really
+# is. A link at the end stays, as it's classified itself.
+# shellcheck disable=SC2329 # only ephemeral-doctor calls it
+real_path() {
+  local root=${EPHEMERAL_ROOT:-} path parent
+  path=$(realpath -ms -- "$1")
+  parent=$(realpath -m -- "$root${path%/*}/" 2>/dev/null) || parent=$root${path%/*}
+  parent=${parent#"$root"}
+  printf '%s\n' "${parent%/}/${path##*/}"
 }
 
 # facts about each path given NUL-separated on stdin, as JSON. One find reads them all, without
@@ -396,7 +423,9 @@ persist_facts() {
       find "${there[@]}" -maxdepth 0 -printf '%p\0yes\0%y\0%u\0%g\0%m\0%l\0' 2>/dev/null || true
     for p in "${all[@]}"; do
       [[ -e $root$p || -L $root$p ]] && continue
+      # the nearest folder that can be seen: when it can't be searched, nothing below it can be known
       parent=${p%/*}
+      while [[ -n $parent && ! -e $root$parent ]]; do parent=${parent%/*}; done
       if [[ -d $root${parent:-/} && ! -x $root${parent:-/} ]]; then
         printf '%s\0unknown\0\0\0\0\0\0' "$root$p"
       else

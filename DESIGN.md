@@ -13,7 +13,7 @@ The website, [ephemeral-nix.sh](https://ephemeral-nix.sh), is where the look com
 | the `gum` menus in the other shell commands | the prelude (`modules/packages/_prelude.nix`) sets gum's colours and `colour_*` from the file |
 | the installer's screens and the ISO's console | the installer reads the file from the config release it pins; its `theme_test.go` checks the screens |
 | the boot splash, wallpaper, snowflake and wordmark | `assets/wallpaper.svg` and `modules/branding/` |
-| the Ephemeral panel | Noctalia's theme roles, which come from the desktop's scheme |
+| the Ephemeral panel | Noctalia's theme roles, which come from the desktop's scheme, and the warning colour, which has no role there; the `noctalia-plugin` check compares it with the file |
 
 ## Rules
 

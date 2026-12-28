@@ -109,9 +109,9 @@
           [[ -f $rc ]] && image=$(sed -n 's|^Image=\(file://\)\{0,1\}||p' "$rc" | head -n 1)
           # Plasma leaves Image unset until a wallpaper is picked
           [[ -n $image ]] || image=/run/current-system/sw/share/wallpapers/Next
-          # a wallpaper package: take its largest picture
+          # a wallpaper package, which is a link in the system's profile: take its largest picture
           if [[ -d $image ]]; then
-            image=$(find "$image" -path '*/contents/images/*' -type f | sort -V | tail -n 1)
+            image=$(find -L "$image" -path '*/contents/images/*' -type f | sort -V | tail -n 1)
           fi
           [[ -f $image ]] || exit 0
 
@@ -187,6 +187,8 @@
         Unit = {
           Description = "Plasma colors from the wallpaper";
           After = [ "plasma-workspace.target" ];
+          # Plasma saves the file below many times in a row, and most runs change nothing
+          StartLimitIntervalSec = 0;
         };
         Service = {
           Type = "oneshot";

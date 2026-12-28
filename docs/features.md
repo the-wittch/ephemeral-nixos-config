@@ -208,14 +208,14 @@ The same can be done without the menus, by the app's name as `ephemeral apps lis
 
 ```bash
 ephemeral apps list            # what's installed, and what's waiting for a rebuild to be added or removed
-ephemeral apps add obsidian    # an app with a warning shows it, and needs --yes
+ephemeral apps add obsidian    # an app with a warning shows it and asks; a script needs --yes
 ephemeral apps remove vlc
 ephemeral apps apply           # rebuild, so the changes are installed
 ```
 
-On niri and Umbriel, the Apps tab of the [Ephemeral panel](appearance.md#niri-and-umbriel) does the same with buttons: Add and Remove change `apps.json`, an app with a warning shows it and asks first, and Apply opens the rebuild in a terminal. In Noctalia's launcher, `/app` and part of a name finds an app, and Enter adds or removes it.
+On niri and Umbriel, the Apps tab of the [Ephemeral panel](appearance.md#niri-and-umbriel) does the same with buttons. Add and Remove only change your picks in `apps.json`, and an app with a warning shows it and asks first. What the next rebuild will do with them is listed above the apps, each can be undone, and Apply opens the rebuild in a terminal. In Noctalia's launcher, `/app` and part of a name finds an app, and Enter adds or removes it.
 
-`ephemeral apps list --json` prints the list for scripts: each app's `id`, `label`, `category`, `description`, `unfree`, `flatpak`, `warn`, `default`, `picked` (in `apps.json`) `installed` (in the system that's running now), and `flatpak_installed` (whether the Flatpak itself is there: true, false, or null when that isn't known or the app isn't one).
+`ephemeral apps list --json` prints the list for scripts: each app's `id`, `label`, `category`, `description`, `unfree`, `flatpak`, `warn`, `default`, `picked` (in `apps.json`), `installed` (in the system that's running now), `flatpak_installed` (whether the Flatpak itself is there: true, false, or null when that isn't known or the app isn't one), and `state`, what those come to: `installed`, `available`, `add` or `remove` at the next rebuild, `download` for a Flatpak that's in the system but didn't download, which a rebuild tries again, or `unknown`. Next to `apps` it has `desktop`, the one the list is for, `running_desktop`, the one running now, and `needs_sudo`, whether changing the picks takes your password.
 
 The small install ignores `apps.json` and has a fixed set instead: Firefox, VLC, 7-Zip, vim, distrobox, htop, ripgrep, dig and the WireGuard tools, with GNOME Tweaks on GNOME or Discover and Partition Manager on Plasma. Without a desktop, Firefox and VLC are left out.
 
