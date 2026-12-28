@@ -2,6 +2,18 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 7.3.2
+
+### Fixed
+
+- Closing **Review…** in the Ephemeral app right after pressing Apply stops it. The rebuild still opened in a terminal.
+- On GNOME, choosing a file whose name isn't valid text says so. The Ephemeral app kept showing the answer for the path before it.
+- The Ephemeral app reads the path you checked again with **Refresh**, and when you come back from a terminal it opened. It kept showing the old answer.
+- When the app list can't be read, **Review…** says why and can try again. Apply only went grey.
+- Holding `Ctrl+R` in the Ephemeral app no longer starts the same check over and over.
+- The search boxes in the Ephemeral app have a name for a screen reader.
+- `ephemeral persistence` no longer leaves a folder in `/tmp` when it's stopped.
+
 ## 7.3.1
 
 ### Changed

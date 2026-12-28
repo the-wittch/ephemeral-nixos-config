@@ -588,13 +588,12 @@ persist_run() {
   jq -n "$out" --arg mode "$mode" "${args[@]}" -f "$work/program.jq"
 }
 
-# reads the config's list and the mounts once; prints the folder, which persist_close removes
+# <folder>: reads the config's list and the mounts once, into it
 # shellcheck disable=SC2329 # only ephemeral-doctor calls it
 persist_open() {
-  local root=${EPHEMERAL_ROOT:-} work kept
+  local root=${EPHEMERAL_ROOT:-} work=$1 kept
   kept=$root/etc/ephemeral/kept.json
   [[ -r $kept ]] || die "$kept is missing; it comes with config 5.1.0 and later"
-  work=$(mktemp -d)
   cp "$kept" "$work/kept.json"
   findmnt -J --list -o TARGET,SOURCE,FSROOT,FSTYPE | jq '.filesystems' >"$work/mounts.json" ||
     die "findmnt couldn't list the mounts"
@@ -609,10 +608,7 @@ persist_open() {
   echo '[]' >"$work/extra.json"
   echo '{}' >"$work/unresolved.json"
   echo '{"audit": false, "truncated": false}' >"$work/meta.json"
-  echo "$work"
 }
-# shellcheck disable=SC2329 # only ephemeral-doctor calls it
-persist_close() { rm -rf -- "$1"; }
 
 # classifies the paths given NUL-separated on stdin into $work/paths.json, backups included
 # shellcheck disable=SC2329 # only ephemeral-doctor calls it

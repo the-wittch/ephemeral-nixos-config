@@ -59,7 +59,7 @@ On the full system, GNOME and Plasma have an app for what the [panel](#niri-and-
 
 `Ctrl+1` to `Ctrl+4` switch pages, `Ctrl+F` searches the page, `Ctrl+K` finds an app and `Ctrl+R` reads the page again. The menu has the rest. Right-click the app's icon for `ephemeral tui` in a terminal, which it takes the place of in the app menu.
 
-The app never asks for your password. What needs it opens in a terminal, in the one `$TERMINAL` names or else one it finds, and the command asks there. The app doesn't know when that command is done, so it reads the picks, files and backups again each time you come back to its window; **Refresh** does the rest. It does nothing while it's closed, except finish saving a pick.
+The app never asks for your password. What needs it opens in a terminal, in the one `$TERMINAL` names or else one it finds, and the command asks there. The app doesn't know when that command is done, so it reads the picks, files, backups and the path you checked again each time you come back to its window; **Refresh** does the rest. It does nothing while it's closed, except finish saving a pick.
 
 To leave it out and have `ephemeral tui` in the app menu again:
 

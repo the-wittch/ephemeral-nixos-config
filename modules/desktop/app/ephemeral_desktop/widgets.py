@@ -99,6 +99,15 @@ def copy(widget, text):
     widget.get_clipboard().set(text)
 
 
+def search(words, changed, **more):
+    """A search box; its words only show until something is typed, so a screen reader gets them as its name."""
+    made = Gtk.SearchEntry(placeholder_text=words, **more)
+    for part in (made, made.get_delegate()):
+        part.update_property([Gtk.AccessibleProperty.LABEL], [words])
+    made.connect("search-changed", lambda _entry: changed())
+    return made
+
+
 def confirm(parent, heading, body, words, go, style=Adw.ResponseAppearance.SUGGESTED):
     """Asks before go(); Escape, and Enter on what has the focus first, change nothing."""
     dialog = Adw.AlertDialog(heading=heading, body=body, body_use_markup=False, close_response="cancel", default_response="cancel")

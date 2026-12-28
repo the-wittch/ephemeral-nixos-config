@@ -106,8 +106,8 @@ stdenvNoCC.mkDerivation {
     export HOME=$TMPDIR XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH:$XDG_DATA_DIRS"
     flake8 --max-line-length 160 ephemeral_desktop tests
     on_a_screen() {
-      EPHEMERAL_DESKTOP_SHARE=$PWD GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none PYTHONPATH=$PWD:$PWD/tests \
-        xvfb-run -s "-screen 0 1280x1024x24" dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf "$@"
+      EPHEMERAL_DESKTOP_SHARE=$PWD GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=test PYTHONPATH=$PWD:$PWD/tests \
+        xvfb-run -d -s "-screen 0 1280x1024x24" dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf "$@"
     }
     on_a_screen ${python}/bin/python -W ignore::DeprecationWarning -m unittest discover -v -s tests
     runHook postCheck

@@ -3,7 +3,7 @@
 from . import model
 from .answers import answer_rows
 from .store import PathCheck
-from .widgets import Adw, Group, Gtk, announce, button, choose, copy, expander, opens_terminal, row
+from .widgets import Adw, Group, Gtk, announce, button, choose, copy, expander, opens_terminal, row, search
 
 
 class KeptPage(Adw.PreferencesPage):
@@ -31,8 +31,7 @@ class KeptPage(Adw.PreferencesPage):
         self.answer = Group()
         self.answer.set_visible(False)
         self.about = Group(tr("app.kept.title"))
-        self.search = Gtk.SearchEntry(placeholder_text=tr("kept.search"))
-        self.search.connect("search-changed", lambda _entry: self._show())
+        self.search = search(tr("kept.search"), self._show)
         # apart from what is filled in anew, so typing in it goes on
         self.finder = Group(description=tr("kept.explain"))
         self.finder.fill([Gtk.ListBoxRow(child=self.search, activatable=False, focusable=False)])
@@ -40,8 +39,9 @@ class KeptPage(Adw.PreferencesPage):
         self.more.fill([opens_terminal(tr("kept.explore"), tr("app.terminal.explore"), lambda: store.open("explore"))])
         for group in (self.asking, self.answer, self.about, self.finder, self.more):
             self.add(group)
-        self._groups, self._closed = [], set()
-        store.on("files", self._show)
+        self._groups, self._closed, self._drawn = [], set(), None
+        store.on("files", self._read)
+        store.on("kept", self.check.again)
         self._show()
 
     def find(self):
@@ -49,8 +49,12 @@ class KeptPage(Adw.PreferencesPage):
 
     def look(self, path):
         """Checks a path from elsewhere in the app."""
-        self.path.set_text(path)
-        self._ask()
+        good = model.is_text(path)
+        self.path.set_text(path if good else "")
+        if good:
+            self._ask()
+        else:
+            self._refuse("path.encoding")
 
     def _typed(self, _entry):
         # an answer to what was typed before would look like one to this
@@ -59,11 +63,14 @@ class KeptPage(Adw.PreferencesPage):
     def _ask(self):
         path, why = model.typed_path(self.path.get_text(), self.store.home)
         if why:
-            self.check.clear()
-            self.answer.fill([row(self.tr(why), kind="bad")])
-            self.path.grab_focus()
+            self._refuse(why)
             return
         self.check.ask(path)
+
+    def _refuse(self, why):
+        self.check.clear()
+        self.answer.fill([row(self.tr(why), kind="bad")])
+        self.path.grab_focus()
 
     def _answered(self):
         rows = answer_rows(self.tr, self.check)
@@ -71,8 +78,14 @@ class KeptPage(Adw.PreferencesPage):
         if self.check.source.data:
             announce(self, rows[1].get_title())
 
+    def _read(self):
+        # the list is long to draw, and hardly ever another one
+        if self.store.kept != self._drawn:
+            self._show()
+
     def _show(self):
         tr, kept = self.tr, self.store.kept
+        self._drawn = kept
         for group in self._groups:
             self.remove(group)
         self._groups = []

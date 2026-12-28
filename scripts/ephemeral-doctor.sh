@@ -342,9 +342,11 @@ persistence() {
   fi
   [[ $EUID -eq 0 || $json -eq 1 || -n $children ]] || echo "Run it with sudo to see into folders only root can read." >&2
 
-  work=$(persist_open)
+  work=$(mktemp -d)
+  # before anything's read: a client that no longer wants the answer stops this at any moment
   # shellcheck disable=SC2064 # the folder is known now
-  trap "persist_close '$work'" EXIT
+  trap "rm -rf -- '$work'" EXIT
+  persist_open "$work"
   jq --arg now "$(date -Is)" --arg release "$(cat "$root/etc/ephemeral/release" 2>/dev/null || echo unknown)" \
     --argjson audit "$audit" '. + {now: $now, release: $release, audit: ($audit == 1)}' \
     "$work/meta.json" >"$work/meta.new" && mv "$work/meta.new" "$work/meta.json"

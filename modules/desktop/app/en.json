@@ -1,5 +1,6 @@
 {
   "error": {
+    "timeout": "it took too long, so it was stopped",
     "version": "this app doesn't know version {version} of the answer. Restart the app after an update, or use a terminal"
   },
   "path": {

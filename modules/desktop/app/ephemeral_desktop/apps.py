@@ -1,7 +1,7 @@
 """The Apps page: what's offered here, what's picked, and the rebuild that makes it so."""
 
 from . import model
-from .widgets import Adw, Group, Gtk, announce, button, confirm, label, opens_terminal, row
+from .widgets import Adw, Group, Gtk, announce, button, confirm, label, opens_terminal, row, search
 
 FILTERS = ("installed", "all", "pending")
 
@@ -80,8 +80,7 @@ class AppsPage(Gtk.Box):
         self.filter = "installed"
         self.rows = {}
         self.review = None
-        self.search = Gtk.SearchEntry(placeholder_text=tr("apps.search"), hexpand=True)
-        self.search.connect("search-changed", lambda _entry: self._narrow())
+        self.search = search(tr("apps.search"), self._narrow, hexpand=True)
         self.again = button("", self._again, "flat", icon_name="view-refresh-symbolic", tooltip=tr("apps.refresh"))
         first = Gtk.Box(spacing=6)
         first.append(self.search)
@@ -211,7 +210,8 @@ class ReviewDialog(Adw.Dialog):
         self.plan = None
         self.asking = False
         self.page = Adw.PreferencesPage()
-        self.changed = Adw.Banner(title=self.tr("app.review.changed"), use_markup=False)
+        self.changed = Adw.Banner(use_markup=False)
+        self.changed.connect("button-clicked", lambda _banner: self.store.load_apps())
         self.groups = []
         self.apply = button(self.tr("apps.apply"), self._apply, "suggested-action", "pill", margin_top=6)
         about = label(self.tr("app.review.about"), "dim-label", "caption", justify=Gtk.Justification.CENTER, xalign=0.5)
@@ -223,19 +223,29 @@ class ReviewDialog(Adw.Dialog):
         view.add_top_bar(self.changed)
         view.add_bottom_bar(bottom)
         self.set_child(view)
+        self.connect("closed", lambda _dialog: self.store.forget_apply())
         self.show_plan()
+
+    def _say(self, text, again=None):
+        self.changed.set_title(text)
+        self.changed.set_button_label(again)
+        self.changed.set_revealed(True)
+        announce(self, text)
 
     def show_plan(self):
         tr, picks = self.tr, self.store.picks
         self.apply.set_sensitive(picks.current and not self.asking and self.plan is not None)
+        if picks.error and not picks.loading:
+            self._say(tr("error.prefix", error=picks.error), tr("error.again"))
         if not picks.current:
             return
         plan = picks.data.plan
         if plan == self.plan:
+            if self.changed.get_button_label():
+                self.changed.set_revealed(False)
             return
         if self.plan is not None:
-            self.changed.set_revealed(True)
-            announce(self, tr("app.review.changed"))
+            self._say(tr("app.review.changed"))
         self.plan = plan
         for group in self.groups:
             self.page.remove(group)

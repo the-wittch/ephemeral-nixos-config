@@ -897,6 +897,14 @@ if audit_says "declared       7 (5 folders, 2 files)" && audit_says "set up now 
   audit_says "◐ MIXED       var/" && audit_says "  ● PERSISTENT  home/"; then
   pass "persistence: the summary counts what's declared and set up, and draws the tree"
 else fail "persistence --summary: $(cat "$work/out")"; fi
+# as the app stops one nobody waits for any more, while it reads the mounts
+fake findmnt '[[ $1 == -J ]] || exit 1; kill -TERM 0; sleep 5'
+mkdir "$work/stopped"
+TMPDIR=$work/stopped EPHEMERAL_ROOT=$pf setsid -w bash "$doctor" persistence --json --path /tmp >/dev/null 2>&1 || true
+if [[ -z $(ls -A "$work/stopped") ]]; then
+  pass "persistence: a reading that's stopped leaves no folder behind"
+else fail "persistence: a stopped reading left $(ls -A "$work/stopped")"; fi
+fake findmnt '[[ $1 == -J ]] || exit 1; cat "$FAKE_MOUNTS"'
 if [[ $({ find "$pf" -printf "%p %m %s %T@\n" 2>/dev/null || true; } | sort) == "$before" ]]; then
   pass "persistence: nothing was changed by any of it"
 else fail "persistence changed the files it read"; fi
