@@ -31,11 +31,6 @@ Breaking changes are listed first in each release, with what to do about them. R
 - A new machine's "/ hasn't been reset" is shown as something that only needs a restart, not as a warning to fix, in the panel.
 - Warnings in the panel are amber, as everywhere else. They were blue.
 - On Plasma, the colours follow the wallpaper Plasma starts with, and the others that come with it. Only a picture file worked. The service that does it no longer fails at the first login.
-
-## 7.2.1
-
-### Fixed
-
 - `ephemeral doctor` no longer warns after every restart that there's no snapshot of `/persist` yet. It shows how old the last one is, also when that's from before the restart.
 
 ## 7.2.0
