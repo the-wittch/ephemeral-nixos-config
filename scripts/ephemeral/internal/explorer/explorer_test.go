@@ -32,12 +32,27 @@ var tree = map[string][]entry{
 	"/tmp":     {dir("/tmp", "ephemeral")},
 }
 
+// where the engine finds what's typed: /tmp/jump is a link to /var/lib/bluetooth
+var links = map[string]string{"/tmp/jump/..": "/var/lib"}
+
 func fakeLoader(t *testing.T, asked *[]string) loader {
 	return func(d string) (report, error) {
 		*asked = append(*asked, d)
+		typed := strings.HasPrefix(d, "//") // from g, which puts a / in front
+		d = strings.Replace(d, "//", "/", 1)
+		if to, ok := links[d]; ok {
+			d = to
+		}
 		es, ok := tree[d]
-		if !ok {
+		if !ok && (!typed || d == "/broken") {
 			return report{}, errors.New("no such folder " + d)
+		} else if !ok {
+			// as the engine has a path that's missing, or whose way there it can't follow
+			e := entry{Path: d, Exists: "no", Classification: "ephemeral"}
+			if strings.Contains(d, "/..") {
+				e = entry{Path: d, Exists: "unknown", Classification: "unknown", Mechanism: "/lost doesn't exist"}
+			}
+			es = []entry{e}
 		}
 		return report{Version: 1, Paths: es}, nil
 	}
@@ -167,6 +182,26 @@ func TestGoToOpensEachFolderOnTheWay(t *testing.T) {
 	m = run(t, m, nil, "g", "backspace", "x", "enter")
 	if !strings.Contains(m.status, "isn't there") {
 		t.Fatalf("going to a path that isn't there says nothing: %q", m.status)
+	}
+}
+
+func TestGoToAsksTheEngineWhereAPathIs(t *testing.T) {
+	m, _ := start(t, 120, 30)
+	m = run(t, m, nil, "g", "backspace", "/tmp/jump/..", "enter")
+	if got := m.selected().entry.Path; got != "/var/lib" {
+		t.Fatalf("a .. after a link went to %s", got)
+	}
+	m = run(t, m, nil, "g")
+	m.typed = ""
+	m = run(t, m, nil, "/lost/../tmp", "enter")
+	if got := m.selected().entry.Path; got != "/var/lib" || !strings.Contains(m.status, "can't tell where /lost/../tmp is: /lost doesn't exist") {
+		t.Fatalf("a way that can't be followed went to %s, saying %q", got, m.status)
+	}
+	m = run(t, m, nil, "g")
+	m.typed = ""
+	m = run(t, m, nil, "/broken", "enter")
+	if !strings.Contains(m.status, "no such folder") {
+		t.Fatalf("a failed look says %q", m.status)
 	}
 }
 

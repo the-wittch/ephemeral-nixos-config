@@ -184,6 +184,55 @@ let
                 "journalctl -b _SYSTEMD_USER_UNIT=noctalia.service -o cat | grep 'plugin ephemeral/ephemeral' || true"
             ).strip()
             assert errors == "", f"the panel's errors:\n{errors}"
+
+        with subtest("an app is added and taken back through the panel, and nothing rebuilds"):
+            flake = "/persist/etc/nixos"
+            machine.succeed(
+                f"mkdir -p {flake} && cd {flake} && echo '{{}}' >flake.nix"
+                " && echo '{\"username\": \"alice\", \"desktop\": \"umbriel\"}' >settings.json"
+                " && echo '[]' >apps.json && chown -R alice: ."
+            )
+            before = machine.succeed("readlink /run/current-system /nix/var/nix/profiles/system || true")
+
+            def states():
+                apps = json.loads(machine.succeed(user("ephemeral apps list --json")))["apps"]
+                return {app["id"]: app["state"] for app in apps}
+
+            def press(key, times):
+                for _ in range(times):
+                    machine.send_key(key)
+                    machine.sleep(1)
+
+            toggle = user(f"env WAYLAND_DISPLAY={display} noctalia msg panel-toggle ephemeral/ephemeral:panel apps")
+            had = states()
+            count = len([state for state in had.values() if state in ("add", "remove", "download")])
+            machine.succeed(toggle)
+            machine.wait_for_text(f"Pending .{count}.", timeout=timedelta(seconds=60))
+            # past the tabs to the search, then past the filters, Refresh and Apply to the app's button
+            press("tab", 6)
+            machine.send_chars("keepassxc")
+            # what the list says in small letters can't be read off this screen
+            machine.sleep(3)
+            press("tab", 6)
+            machine.send_key("ret")
+            machine.wait_until_succeeds(f"grep -q keepassxc {flake}/apps.json", timeout=timedelta(seconds=60))
+            assert states() == {**had, "keepassxc": "add"}, f"added: {states()}"
+            machine.wait_for_text(f"Pending .{count + 1}.", timeout=timedelta(seconds=60))
+            machine.screenshot("panel-added")
+            # opened again, it still has the search, and starts from the top
+            machine.succeed(toggle)
+            machine.sleep(1)
+            machine.succeed(toggle)
+            machine.sleep(5)
+            press("tab", 12)
+            machine.send_key("ret")
+            machine.wait_until_fails(f"grep -q keepassxc {flake}/apps.json", timeout=timedelta(seconds=60))
+            assert states() == had, f"taken back: {states()}"
+            machine.wait_for_text(f"Pending .{count}.", timeout=timedelta(seconds=60))
+            machine.succeed(toggle)
+            machine.fail("pgrep -x nh")
+            assert before == machine.succeed("readlink /run/current-system /nix/var/nix/profiles/system || true"), "something rebuilt"
+            machine.succeed(f"rm -r {flake}")
       ''
       + ''
 

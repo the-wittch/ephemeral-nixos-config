@@ -43,6 +43,8 @@ local appFilter = "installed"
 local busy = {} -- app ids being added or removed; these run to the end, even with the panel closed
 local confirming = nil -- the app whose warning is showing, before it's added
 local appsError = nil -- the last change that failed: { id, add, why }
+local changes = 0 -- how many changes to the picks were started here
+local listed = 0 -- how many of them the app list has: ones it was asked for after they ended
 local terminalError = false
 
 -- more rows than this slow the shell for nothing; a search or the terminal shows the rest
@@ -104,7 +106,20 @@ local function loadLost()
 end
 
 local function loadApps()
-  load("apps", { "ephemeral", "apps", "list", "--json" }, lib.valid.apps)
+  -- a list that's read while a change is being saved can be from before it
+  local has = next(busy) == nil and changes or nil
+  load("apps", { "ephemeral", "apps", "list", "--json" }, lib.valid.apps, function(data)
+    if data and has then
+      listed = has
+    end
+  end)
+end
+
+-- whether data, the app list a button was drawn from, is still what's saved, as far as this panel
+-- knows. What's changed elsewhere it can't see; Refresh reads that.
+local function isCurrent(data)
+  local answer = got.apps
+  return answer ~= nil and answer.data == data and not answer.loading and next(busy) == nil and listed == changes
 end
 
 local function loadBackup()
@@ -152,7 +167,8 @@ end
 -- Edits apps.json and nothing else; Apply does the rebuild. Where apps.json belongs to root the
 -- change needs a password, and with no terminal here to type it in, it opens in one.
 local function change(app, add, yes)
-  if busy[app.id] or not lib.plainId(app.id) then
+  local data = got.apps and got.apps.data
+  if not data or busy[app.id] or not lib.plainId(app.id) then
     return
   end
   confirming = nil
@@ -162,11 +178,12 @@ local function change(app, add, yes)
     table.insert(argv, "--yes")
   end
   table.insert(argv, app.id)
-  if got.apps.data.needs_sudo then
+  if data.needs_sudo then
     inTerminal(argv)
     return
   end
   busy[app.id] = true
+  changes += 1
   lib.run(argv, function(why)
     busy[app.id] = nil
     if why then
@@ -791,10 +808,9 @@ local function keepBody(target)
   if refusal then
     return note("circle-x", "tertiary", tr(refusal))
   end
-  local entry = lib.keepEntry(facts)
-  local folder = facts.type == "directory"
-  local parts = { muted(tr("keep.where", { list = folder and "directories" or "files" })) }
-  if folder then
+  local entry = facts.keep.entry
+  local parts = { muted(tr("keep.where", { list = facts.keep.list })) }
+  if facts.keep.list == "directories" then
     table.insert(parts, note("alert-triangle", "warning", tr("keep.whole_folder", { folder = target })))
   end
   table.insert(parts, ui.column({ fill = "surface_variant", radius = 6, padding = 8 }, {
@@ -832,13 +848,16 @@ local function lostRow(path)
     return ui.column({ key = "l:" .. path, paddingH = 16 }, { row })
   end
 
-  local parent = lib.parentOf(path)
+  -- not known until the path is read, and not there when it belongs to many programs
+  local answer = got["path:" .. path]
+  local facts = answer and answer.data and answer.data.paths[1]
+  local parent = facts and facts.keep and facts.keep.folder
   local choices = {
     button(tr("kept.check"), "search", function()
       checkPath(path)
     end),
   }
-  if not lib.tooBroad(parent) then
+  if parent then
     table.insert(choices, button(tr(keepFolder and "keep.this" or "keep.folder"), keepFolder and "file" or "folder", function()
       keepFolder = not keepFolder
       if keepFolder then
@@ -1038,6 +1057,15 @@ local function appRow(app)
   })
 end
 
+-- the first few names, and how many more there are, which Pending lists
+local function someOf(names)
+  local shown = 6
+  if #names <= shown + 1 then
+    return table.concat(names, ", ")
+  end
+  return tr("apps.review_more", { apps = table.concat(names, ", ", 1, shown), count = #names - shown })
+end
+
 -- what the next rebuild does with the picks, by name, above the list with Apply
 local function review(data)
   local names = { add = {}, remove = {}, download = {} }
@@ -1049,7 +1077,7 @@ local function review(data)
   local lines = {}
   for _, state in ipairs({ "add", "remove", "download" }) do
     if #names[state] > 0 then
-      table.insert(lines, label(tr("apps.review_" .. state, { apps = table.concat(names[state], ", ") }), { maxLines = 3 }))
+      table.insert(lines, label(tr("apps.review_" .. state, { apps = someOf(names[state]) }), { maxLines = 5 }))
     end
   end
   local moves = type(data.desktop) == "string" and type(data.running_desktop) == "string" and data.desktop ~= data.running_desktop
@@ -1059,10 +1087,18 @@ local function review(data)
   if #lines == 0 then
     return nil
   end
-  table.insert(lines, muted(tr("apps.review_saved"), { fontSize = 12 }))
+  local current = isCurrent(data)
+  table.insert(lines, muted(tr(current and "apps.review_saved" or "apps.review_wait"), { fontSize = 12 }))
   return ui.row({ key = "review", gap = 10, align = "center" }, {
     ui.column({ gap = 2, flexGrow = 1 }, lines),
-    action(tr("apps.apply"), "player-play", { "ephemeral", "apps", "apply" }, "primary"),
+    button(tr("apps.apply"), "player-play", function()
+      -- a click can come from before the last change was drawn
+      if isCurrent(data) then
+        inTerminal({ "ephemeral", "apps", "apply" })
+      else
+        render()
+      end
+    end, { variant = "primary", enabled = current }),
   })
 end
 
@@ -1091,6 +1127,14 @@ local function appsTop()
       end,
     }))
   end
+  -- for what was changed in a terminal or the launcher meanwhile
+  local reading = got.apps.loading == true
+  table.insert(filters, button(tr(reading and "apps.refreshing" or "apps.refresh"), "refresh", function()
+    if not got.apps.loading then
+      loadApps()
+      render()
+    end
+  end, { key = "refresh", variant = "ghost", enabled = not reading }))
   table.insert(parts, ui.row({ gap = 6 }, filters))
   local summary = review(data)
   if summary then
@@ -1148,9 +1192,11 @@ local function appsTab()
   local groups = lib.groupBy(matching, function(app)
     return app.category
   end)
+  -- what Apply would do is listed whole
+  local all = words == "" and appFilter == "pending"
   local list, hidden = lib.window(groups, function()
     return true
-  end, maxRows)
+  end, all and #matching + #groups or maxRows)
   for _, row in ipairs(list) do
     table.insert(children, row.item and appRow(row.item) or ui.row({ key = "c:" .. row.group.name }, { heading(row.group.name) }))
   end

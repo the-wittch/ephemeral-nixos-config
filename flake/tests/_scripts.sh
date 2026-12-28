@@ -674,6 +674,20 @@ mounts /root
 fake findmnt '[[ $1 == -J ]] || exit 1; cat "$FAKE_MOUNTS"'
 fake systemctl '[[ $* == "show -p Result --value borgmatic.service" ]] && echo success; exit 0'
 fake journalctl 'echo "2026-11-23T10:00:00+0000 host systemd[1]: Finished borgmatic."'
+# through .. after a link, the way the kernel goes: jump leads to /tmp/lab, so jump/../note is
+# /tmp/note, and not the note next to jump. back goes the other way, into the kept home folder.
+mkdir -p "$pf/tmp/lab" "$pf/tmp/sp ace" "$pf/home/alice/deep/er"
+ln -s ../../tmp/lab "$pf/home/alice/jump"
+ln -s /tmp/lab "$pf/home/alice/jump-abs"
+ln -s ../home/alice/deep/er "$pf/tmp/back"
+ln -s loop-b "$pf/home/alice/loop-a"
+ln -s loop-a "$pf/home/alice/loop-b"
+ln -s /tmp/gone "$pf/home/alice/dangling"
+ln -s "../../tmp/sp ace" "$pf/home/alice/li
+nk"
+: >"$pf/tmp/sp ace/x
+"
+touch "$pf/home/alice/note" "$pf/tmp/note"
 chmod 000 "$pf/var/lib/locked"
 before=$({ find "$pf" -printf "%p %m %s %T@\n" 2>/dev/null || true; } | sort)
 persist() { EPHEMERAL_ROOT=$pf bash "$doctor" persistence "$@"; }
@@ -710,6 +724,10 @@ if is /mnt/nas .classification unknown && is /sys/firmware/efi/efivars .classifi
   is /var/lib/locked/inside/deeper/file .exists unknown; then
   pass "persistence: a share, firmware storage and an unreadable path are unknown, not guessed"
 else fail "persistence: unknown $(at /mnt/nas) $(at /var/lib/locked/inside)"; fi
+persist --json --path /home/alice/note/x --path /home/alice/note/x/y >"$work/below.json" 2>/dev/null || true
+if jq -e '[.paths[] | [.classification, .exists]] == [["persistent", "no"], ["persistent", "no"]]' "$work/below.json" >/dev/null; then
+  pass "persistence: a path below a file doesn't exist, and that isn't put down to sudo"
+else fail "persistence: below a file $(jq -c '[.paths[] | [.classification, .exists, .notes]]' "$work/below.json")"; fi
 persist --json --path /home/alice/scratch/new --path /srv/alice/Documents/a --path /home/alice/scratch \
   --path /home/alice/nas/photo >"$work/links.json" 2>/dev/null || true
 if jq -e '[.paths[] | [.path, .classification]] == [["/tmp/scratch/new", "ephemeral"], ["/home/alice/Documents/a", "persistent"],
@@ -719,6 +737,102 @@ else fail "persistence: through a link $(jq -c '[.paths[] | [.path, .classificat
 if jq -e '.paths[3] | .inside_declared == null and .declared_in == [] and .survives_reboot == null' "$work/links.json" >/dev/null; then
   pass "persistence: a share mounted in the home folder isn't called kept, or lost"
 else fail "persistence: a share in /home $(jq -c '.paths[3]' "$work/links.json")"; fi
+way() { # <path as asked>...: where each really is, what's said of it, and whether it's backed up
+  local -a args=()
+  for p in "$@"; do args+=(--path "$p"); done
+  persist --json "${args[@]}" 2>/dev/null | jq -c '.paths[] | [.path, .classification, .survives_reboot, .backup_coverage, .exists]'
+}
+same_way() { # <name> <what's wanted, a line for each path> <path>...
+  local name=$1 want=$2 got
+  shift 2
+  got=$(way "$@") || true
+  if [[ $got == "$want" ]]; then pass "persistence: $name"; else fail "persistence: $name: $got"; fi
+}
+if [[ $(realpath -e "$pf/home/alice/jump/../note") == "$pf/tmp/note" ]]; then
+  same_way ".. after a link goes up from where the link leads" \
+    '["/tmp/note","ephemeral",false,"excluded","yes"]
+["/tmp/note","ephemeral",false,"excluded","yes"]
+["/tmp/note","ephemeral",false,"excluded","yes"]' \
+    /home/alice/jump/../note /tmp/note /home/alice/jump-abs/../note
+else fail "persistence: the fixture's links don't lead to /tmp/note"; fi
+same_way "and from a temporary place into a kept one" \
+  '["/home/alice/deep/note","persistent",true,"included","no"]
+["/home/alice/note","persistent",true,"included","yes"]' \
+  /tmp/back/../note /tmp/back/../../note
+same_way "a link at the end is judged itself, and with a / or /. after it where it leads" \
+  '["/home/alice/jump","persistent",true,"included","yes"]
+["/tmp/lab","ephemeral",false,"excluded","yes"]
+["/tmp/lab","ephemeral",false,"excluded","yes"]
+["/tmp","ephemeral",false,"excluded","yes"]
+["/tmp/gone","ephemeral",false,"excluded","no"]' \
+  /home/alice/jump /home/alice/jump/ /home/alice/jump/. /home/alice/jump/.. /home/alice/dangling/
+same_way "/, .. above it, doubled slashes, spaces and newlines" \
+  '["/","mixed",null,"partial","yes"]
+["/","mixed",null,"partial","yes"]
+["/tmp/note","ephemeral",false,"excluded","yes"]
+["/tmp/sp ace/x\n","ephemeral",false,"excluded","yes"]' \
+  / /../.. //tmp//./note $'/home/alice/li\nnk/x\n'
+same_way "a way that can't be followed gets no promise: a loop, .. after nothing or after a file, a folder that can't be read" \
+  '["/home/alice/loop-a/x","unknown",null,"unknown","unknown"]
+["/home/alice/loop-a/","unknown",null,"unknown","unknown"]
+["/home/alice/nothing/../note","unknown",null,"unknown","unknown"]
+["/home/alice/note/../note","unknown",null,"unknown","unknown"]
+["/var/lib/locked/inside/../x","unknown",null,"unknown","unknown"]
+["/var/lib/locked/inside/deeper","unknown",null,"unknown","unknown"]' \
+  /home/alice/loop-a/x /home/alice/loop-a/ /home/alice/nothing/../note /home/alice/note/../note \
+  /var/lib/locked/inside/../x /var/lib/locked/inside/deeper
+same_way "a missing name without a .. is judged by its place, and so is a link to itself" \
+  '["/home/alice/nothing/at/all","persistent",true,"included","no"]
+["/home/alice/loop-a","persistent",true,"included","yes"]
+["/var/lib/locked/inside","ephemeral",false,"excluded","unknown"]' \
+  /home/alice/nothing/at/all /home/alice/loop-a /var/lib/locked/inside
+# a kept folder in one that can't be read: findmnt has it, so it's no link, but what's in it could be
+jq '.filesystems += [{target: "/var/lib/locked/kept", source: "/dev/mapper/cryptroot[/persist/var/lib/locked/kept]", fsroot: "/persist/var/lib/locked/kept", fstype: "btrfs"}]' \
+  "$FAKE_MOUNTS" >"$work/mounts.locked" && mv "$work/mounts.locked" "$FAKE_MOUNTS"
+same_way "a kept folder inside one that can't be read is known from its mount, and not what a name in it leads to" \
+  '["/var/lib/locked/kept/x","persistent",true,"excluded","unknown"]
+["/var/lib/locked/kept/x/y","unknown",null,"unknown","unknown"]' \
+  /var/lib/locked/kept/x /var/lib/locked/kept/x/y
+mounts /root
+if persist --path /home/alice/nothing/../note >"$work/out" 2>/dev/null && audit_says "doesn't exist, so the .. after it leads nowhere" &&
+  audit_says "after a reboot can't tell"; then
+  pass "persistence: and says why it can't tell"
+else fail "persistence: the reason it can't tell: $(cat "$work/out")"; fi
+if persist --children /home/alice/jump/.. 2>/dev/null | jq -e '.paths | .[0].path == "/tmp" and any(.[]; .path == "/tmp/note")' >/dev/null &&
+  persist --children /home/alice/nothing/.. 2>/dev/null | jq -e '.paths | length == 1 and .[0].classification == "unknown"' >/dev/null; then
+  pass "persistence --children: the folder a .. after a link leads to, and nothing when that can't be told"
+else fail "persistence --children through a link: $(persist --children /home/alice/jump/.. 2>&1 | jq -c '[.paths[].path]')"; fi
+# the keep.nix entry a client can offer, or why there's none
+{
+  bash -c "$(cat "$PRELUDE"); keep_jq"
+  # each is what differs from a plain wiped file, and what's wanted
+  cat <<'JQ'
+  {path: "/etc/a", exists: "yes", type: "file", owner: "root", group: "root", mode: "644", class: "ephemeral"} as $plain
+  | [ [{}, null, "\"/etc/a\""],
+      [{type: "directory", mode: "755"}, null, "\"/etc/a\""],
+      [{path: "/etc/\"${x}"}, null, "\"/etc/\\\"\\${x}\""],
+      [{path: "/var/lib/db/data", owner: "db", group: "db", mode: "640"}, null,
+        "{\n  file = \"/var/lib/db/data\";\n  user = \"db\";\n  group = \"db\";\n  mode = \"0640\";\n}"],
+      [{path: "/var/lib/db", type: "directory", owner: "db", group: "db", mode: "2750"}, null,
+        "{\n  directory = \"/var/lib/db\";\n  user = \"db\";\n  group = \"db\";\n  mode = \"2750\";\n}"],
+      [{exists: "no"}, "gone"], [{exists: "unknown"}, "unreadable"], [{exists: null}, "unreadable"],
+      [{type: "link"}, "link"], [{type: "other"}, "special"], [{type: null}, "special"],
+      [{class: "persistent"}, "already"], [{class: "unverified"}, "already"], [{class: "unknown"}, "unknown"], [{class: "sideways"}, "unknown"],
+      [{path: "/etc/it's"}, "name"], [{path: "/etc/50%"}, "name"], [{path: "/etc/a\\b"}, "name"], [{path: "/etc/a\nb"}, "name"], [{path: "/etc/a\ufffdb"}, "name"],
+      [{path: "/var/lib/private/x"}, "private"],
+      [{path: "/var/lib", type: "directory", class: "mixed"}, "broad"], [{path: "/srv", type: "directory"}, "broad"], [{path: "/"}, "broad"],
+      [{path: "/etc/NetworkManager", type: "directory", class: "mixed"}, "mixed"],
+      [{owner: "1234"}, "owner"], [{group: "1234"}, "owner"], [{owner: null}, "unreadable"], [{group: ""}, "unreadable"],
+      [{mode: null}, "unreadable"], [{mode: "rw-r--r--"}, "unreadable"], [{mode: "100644"}, "unreadable"] ]
+  | map(. as [$differs, $refusal, $entry] | ($plain + $differs | keep) as $got
+      | select([$got.refusal, $got.entry] != [$refusal, $entry] or ($got.list == null) != ($refusal != null)) | [$differs, $got]),
+    ([["/var/lib/db/a", "/var/lib/db"], ["/etc/a/b", "/etc/a"], ["/etc/a", null], ["/var/lib/x", null], ["/srv", null], ["/", null]]
+      | map(select(. as [$path, $folder] | ($plain + {$path} | keep.folder) != $folder)))
+JQ
+} >"$work/keep.jq"
+if [[ $(jq -nc -f "$work/keep.jq" 2>&1) == $'[]\n[]' ]]; then
+  pass "persistence: a keep.nix entry only for what's wiped and can be kept as it is, with its owner and mode"
+else fail "persistence: keep.nix entries: $(jq -nc -f "$work/keep.jq" 2>&1)"; fi
 if is /etc/machine-id .classification persistent && is /etc/machine-id .verified true &&
   is /var/lib/systemd/random-seed .classification persistent && is /var/lib/systemd/random-seed .type link; then
   pass "persistence: a kept link is persistent, a broken one too, without following it"
@@ -739,7 +853,7 @@ if jq -e '.paths[0] | .classification == "unverified" and .backup_coverage == "p
 else fail "persistence: backup of an unmounted kept folder $(jq -c '.paths[0]' "$work/unset.json")"; fi
 # the fields other tools can count on; a change here is a new version
 if [[ $(jq -c 'keys' "$work/p.json") == '["as_root","backup","generated_at","paths","summary","system","truncated","version"]' ]] &&
-  [[ $(jq -c '.paths[0] | keys' "$work/p.json") == '["backing","backup_coverage","backup_reason","backup_via","classification","declaration","declared","declared_in","exists","group","inside_declared","kept_inside","link","mechanism","mode","notes","own_classification","owner","path","survives_reboot","type","unknown_inside","verified"]' ]] &&
+  [[ $(jq -c '.paths[0] | keys' "$work/p.json") == '["backing","backup_coverage","backup_reason","backup_via","classification","declaration","declared","declared_in","exists","group","inside_declared","keep","kept_inside","link","mechanism","mode","notes","own_classification","owner","path","survives_reboot","type","unknown_inside","verified"]' ]] &&
   jq -e '.summary | .persistent + .ephemeral + .mixed + .unknown + .unverified == .paths' "$work/p.json" >/dev/null; then
   pass "persistence --json: the documented fields, and a summary that adds up"
 else fail "persistence --json fields: $(jq -c 'keys, (.paths[0] | keys)' "$work/p.json")"; fi
@@ -1647,6 +1761,72 @@ mv "$work/af-settings" "$work/af/settings.json"
 if ((code == 1)) && [[ $(<"$work/af/apps.json") == "$saved" ]] && grep -q "isn't in the app list here" "$work/out"; then
   pass "apps: an app the desktop doesn't have any more, once the picker is done, isn't saved"
 else fail "apps: a desktop changed meanwhile exited $code: $(jq -c . "$work/af/apps.json") $(tail -c 300 "$work/out")"; fi
+# A jq that fails on the Nth read of the picks, after half of them when HALF is set. Whichever read
+# it is, the command has to fail and leave apps.json as it was, byte for byte.
+real_jq=$(command -v jq)
+export REAL_JQ=$real_jq READS=$work/reads
+fake jq '
+case "$1 $2 $3" in
+  "-rn --argjson e") kind=read ;;
+  "-Rn --slurpfile c") kind=write ;;
+  *) kind= ;;
+esac
+if [[ -n $kind && $kind == "${FAIL_KIND:-}" ]]; then
+  echo x >>"$READS"
+  if (($(wc -l <"$READS") == FAIL_ON)); then
+    [[ -z ${HALF:-} ]] || "$REAL_JQ" "$@" | head -n 1
+    exit 5
+  fi
+fi
+exec "$REAL_JQ" "$@"'
+broken() { # <which read fails> <a command>...: whether it failed, said so, and changed nothing
+  local code=0
+  export FAIL_ON=$1
+  shift
+  printf '%s' "$odd" >"$work/af/apps.json"
+  : >"$READS"
+  : >"$calls"
+  "$@" || code=$?
+  ((code != 0)) && [[ $(<"$work/af/apps.json") == "$odd" ]] && ! grep -q 'Saved' "$work/out" && [[ ! -s $calls ]] &&
+    grep -q "nothing was changed\|is as it was" "$work/out" && ! compgen -G "$work/af/apps.json.*" >/dev/null
+}
+# as someone would write it by hand, which saving would tidy: another desktop's app and a default left out
+odd='["steam",  "discover", "-firefox"]'
+bad=
+export FAIL_KIND=read
+for HALF in "" 1; do
+  export HALF
+  for n in 1 2; do
+    broken "$n" apps_cli add keepassxc --yes || bad+=" add/$n/$HALF"
+    broken "$n" apps_cli remove steam || bad+=" remove/$n/$HALF"
+    broken "$n" apps_cli add steam || bad+=" nothing-to-add/$n/$HALF"
+  done
+  # the picker reads once itself, once for its list, and again with the lock
+  broken 3 picker '{"add": ["keepassxc"], "remove": ["steam"], "action": "rebuild"}' || bad+=" picker/3/$HALF"
+  # and that one may be another command's file by then
+  broken 1 picker '{"add": ["keepassxc"], "remove": [], "action": "rebuild"}' || bad+=" picker/1/$HALF"
+done
+export FAIL_KIND=write HALF=
+broken 1 apps_cli add keepassxc --yes || bad+=" save"
+if [[ -z $bad ]]; then
+  pass "apps: a read of the picks that fails, at once or half way, saves nothing, says so and rebuilds nothing"
+else fail "apps: a failed read went wrong for:$bad: $(tail -c 300 "$work/out")"; fi
+broken 99 picker '{"add": "keepassxc", "remove": [], "action": "rebuild"}' || true
+if [[ $(<"$work/af/apps.json") == "$odd" && ! -s $calls ]] && grep -q "couldn't read what was picked" "$work/out"; then
+  pass "apps: an answer from the picker that isn't one is refused"
+else fail "apps: a broken answer: $(tail -c 300 "$work/out")"; fi
+rm "$fakes/jq"
+unset FAIL_KIND FAIL_ON HALF REAL_JQ READS
+# no picks at all is an answer, not a failed read, and other desktops' apps stay
+printf '["-firefox", "-tweaks", "-htop", "discover"]' >"$work/af/apps.json"
+if apps_cli add steam && apps_cli remove steam && [[ $(jq -c . "$work/af/apps.json") == '["-firefox","-htop","-tweaks","discover"]' ]] &&
+  printf '["-firefox", "-tweaks", "-htop"]' >"$work/af/apps.json" && apps_cli add steam &&
+  [[ $(jq -c . "$work/af/apps.json") == '["-firefox","-htop","-tweaks","steam"]' ]] &&
+  apps_cli remove steam && [[ $(jq -c . "$work/af/apps.json") == '["-firefox","-htop","-tweaks"]' ]]; then
+  pass "apps: nothing picked, defaults left out and another desktop's app are read and saved as they are"
+else fail "apps: an empty selection became $(jq -c . "$work/af/apps.json"): $(tail -c 200 "$work/out")"; fi
+printf '%s\n' "$saved" >"$work/af/apps.json"
+: >"$calls"
 picker '{"add": ["firefox"], "remove": ["steam", "htop"], "action": "rebuild"}' || true
 if [[ $(jq -c . "$work/af/apps.json") == '["-htop","firefox","keepassxc","tweaks"]' && $(<"$calls") == "ephemeral-update " ]]; then
   pass "apps: what was ticked and unticked is saved at once, then it rebuilds"

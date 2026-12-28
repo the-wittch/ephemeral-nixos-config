@@ -4,14 +4,60 @@
 # from preservation.preserveAt."/persist") and the mounts as they are now. It only reads.
 # EPHEMERAL_ROOT is for the tests.
 
+# What keep.nix would need to keep a path, or why there's no entry to suggest, for the clients that
+# offer one to copy. Takes a path's facts with its .class; the docs have the fields. Only what's
+# known to be wiped gets an entry, and one that would go wrong when it's built or booted doesn't.
+# shellcheck disable=SC2329 # persist_jq and the tests call it
+keep_jq() {
+  cat <<'JQ'
+# folders of many programs, which no entry should take in one go
+def toobroad: IN("/var/lib", "/var/lib/private", "/var/lib/systemd", "/var/cache", "/etc/systemd") or test("^/[^/]*$");
+def replaced($a; $b): split($a) | join($b);
+def nixstring: "\"" + (replaced("\\"; "\\\\") | replaced("\""; "\\\"") | replaced("${"; "\\${")) + "\"";
+def keep:
+  def refusal:
+    if .exists == "no" then "gone"
+    elif .exists != "yes" then "unreadable"
+    elif .type == "link" then "link"
+    elif .type != "directory" and .type != "file" then "special"
+    elif .class == "persistent" or .class == "unverified" then "already"
+    elif .class != "ephemeral" and .class != "mixed" then "unknown"
+    # NixOS writes the path into a tmpfiles rule as it is, between single quotes. A byte that isn't
+    # UTF-8 is U+FFFD by now, so the real name is another one.
+    elif .path | test("[\\x00-\\x1f\\x7f'\\\\%\\x{FFFD}]") then "name"
+    elif .path | startswith("/var/lib/private/") then "private"
+    elif .path | toobroad then "broad"
+    # the reset copies what's there only to a place /persist has nothing in yet
+    elif .class == "mixed" then "mixed"
+    elif any(.owner, .group; type != "string" or . == "" or test("[\\x00-\\x1f]")) then "unreadable"
+    # a user or group that's gone shows as its number, which the module doesn't take
+    elif any(.owner, .group; test("^[0-9]+$")) then "owner"
+    elif .mode | type != "string" or (test("^[0-7]{1,4}$") | not) then "unreadable"
+    else null end;
+  refusal as $why
+  | (.path | sub("/[^/]*$"; "") | if . == "" then "/" else . end) as $parent
+  | (.type == "directory") as $folder
+  | {refusal: $why,
+     list: (if $why != null then null elif $folder then "directories" else "files" end),
+     # with the owner and mode it has now: preservation sets them at every boot, and root and 0755
+     # would break a folder a service owns
+     entry: (if $why != null then null
+       elif .owner == "root" and .group == "root" and .mode == (if $folder then "755" else "644" end) then .path | nixstring
+       else "{\n  \(if $folder then "directory" else "file" end) = \(.path | nixstring);\n  user = \(.owner | nixstring);\n  group = \(.group | nixstring);\n  mode = \"\("0000" + .mode | .[-4:])\";\n}"
+       end),
+     folder: (if .exists == "yes" and ($parent | toobroad | not) then $parent else null end)};
+JQ
+}
+
 # the classification and the output, as one jq program; $mode picks what it prints
 # shellcheck disable=SC2329 # only ephemeral-doctor calls it
 persist_jq() {
+  keep_jq
   cat <<'JQ'
 # every input comes in with --slurpfile, so each is the one value in its file
 $kept[0] as $kept | $mounts[0] as $mounts | $facts[0] as $facts | $patterns[0] as $patterns
 | $markers[0] as $markers | $paths[0] as $paths | $backup[0] as $backup | $extra[0] as $extra
-| $meta[0] as $meta |
+| $meta[0] as $meta | $unresolved[0] as $unresolved |
 def under($p; $d): $p != $d and ($d == "/" or ($p | startswith($d + "/")));
 def within($p; $d): $p == $d or under($p; $d);
 def dev: (.source // "") | sub("\\[.*\\]$"; "");
@@ -91,7 +137,14 @@ def verified($e; $f):
   else ($binds | any(.target == $e.path and .loc == $kept.persistRoot + $e.path))
   end;
 
-def classify:
+# a path whose way can't be followed: nothing about it is known, so nothing is promised
+def lostway($why):
+  . + {exists: "unknown", type: null, owner: null, group: null, mode: null, link: null,
+       class: "unknown", own: "unknown", survivesReboot: null, mechanism: $why, backing: {},
+       declared: null, declaredIn: [], insideDeclared: null, verified: null, keptInside: [], unknownInside: false,
+       aliases: [], notes: ["where this path leads can't be told"]};
+
+def classify: if $unresolved[.path] then lostway($unresolved[.path]) else
   . as $f | $f.path as $p | mountfor($p) as $m | mountclass($m) as $mc
   | declared($p) as $d
   # a share or a disk mounted inside a kept folder has files of its own, which nothing here keeps
@@ -128,7 +181,8 @@ def classify:
           (if $d.how == "symlink" then "it should be a link to \($kept.persistRoot)\($p), and isn't"
            else "it should be mounted from \($kept.persistRoot)\($p), and isn't" end)
         else empty end)
-     ])};
+     ])}
+  end;
 
 # borg patterns, read the way borg reads them: R lines are the areas, and inside them the
 # first !, + or - line that matches decides; ! also skips everything below
@@ -201,6 +255,7 @@ def coverage1($R; $a; $isdir):
   | . + {via: $a};
 def coverage:
   if $patterns == null then {status: "not-configured", reason: "scheduled backups aren't set up (ephemeral backup setup); other backup tools aren't seen here"}
+  elif $unresolved[.path] then {status: "unknown", reason: $unresolved[.path], via: null}
   else rules as $R | (.type == "directory") as $isdir
     | [.aliases[] | coverage1($R; .; $isdir)] as $all
     | ({included: 0, partial: 1, unknown: 2, excluded: 3}) as $rank
@@ -221,7 +276,7 @@ def details:
   "\(.class | icon) \(.path | shown)",
   "  class          \(.class | classname)\(if .class == "mixed" or .class == "unverified" then " (what holds it now is \(.own | classname | ascii_downcase))" else "" end)",
   "  after a reboot \(if .survivesReboot == true then "still there" elif .survivesReboot == false then "gone" elif .class == "mixed" then "some of it is still there" else "can't tell" end)",
-  "  how            \(.mechanism)",
+  "  how            \(.mechanism | shown)",
   "  on             \(.backing.mount // "?" | shown) (\(.backing.fsType // "?")\(if .backing.subvolume then ", subvolume \(.backing.subvolume)" else "" end))",
   "  exists         \(.exists)\(if .exists == "yes" then ", \(.type)" else "" end)",
   (if .exists == "yes" then "  owner, mode    \(.owner):\(.group) \(.mode)" else empty end),
@@ -331,7 +386,7 @@ def public:
    declaration: (.declared | if . == null then null else {kind, how, in_initrd: .inInitrd, user, group, mode} end),
    declared_in: .declaredIn, inside_declared: .insideDeclared, verified,
    kept_inside: .keptInside, unknown_inside: .unknownInside,
-   backup_coverage: .backup.status, backup_reason: .backup.reason, backup_via: .backup.via, notes};
+   backup_coverage: .backup.status, backup_reason: .backup.reason, backup_via: .backup.via, keep: keep, notes};
 def report:
   {version: 1, generated_at: $meta.now, as_root: $backup.asRoot,
    system: {config_release: $meta.release, persist_root: $kept.persistRoot, reset_subvolume: $kept.resetSubvolume},
@@ -392,15 +447,66 @@ etc_copied() {
   { [[ ! -d $static ]] || find "$static/" -name "*.mode" -printf "/etc/%P\n"; } | jq -Rn '[inputs | sub("\\.mode$"; "")]'
 }
 
-# PATH, absolute, with the links on the way to it followed: a file is kept or not where it really
-# is. A link at the end stays, as it's classified itself.
-# shellcheck disable=SC2329 # only ephemeral-doctor calls it
+# Finds where PATH really is, one part at a time as the kernel does: a link on the way is followed
+# before any .. after it. A link at the end stays, as it's classified itself, unless a / or /. after
+# it asks for what it leads to. Sets real_path to it, and real_path_why when the way there can't be
+# followed: then real_path is PATH as it was given, and nothing about it is known. $2 is persist_open's
+# folder; what's mounted there is no link, even inside a folder that can't be read.
+# shellcheck disable=SC2034,SC2329 # only ephemeral-doctor calls it
 real_path() {
-  local root=${EPHEMERAL_ROOT:-} path parent
-  path=$(realpath -ms -- "$1")
-  parent=$(realpath -m -- "$root${path%/*}/" 2>/dev/null) || parent=$root${path%/*}
-  parent=${parent#"$root"}
-  printf '%s\n' "${parent%/}/${path##*/}"
+  local root=${EPHEMERAL_ROOT:-} rest=$1 at="" here part next target hops=0 seen=yes
+  real_path_why=
+  [[ $rest == /* ]] || rest=$PWD/$rest
+  real_path=$rest
+  [[ $rest != */ ]] || rest+=.
+  while [[ -n $rest ]]; do
+    part=${rest%%/*}
+    if [[ $rest == */* ]]; then rest=${rest#*/}; else rest=; fi
+    case $part in
+      "") continue ;;
+      . | ..)
+        if [[ $seen == hidden ]]; then
+          real_path_why="$at can't be read without sudo, and could be a link"
+        elif [[ $part == .. && $seen == no ]]; then
+          real_path_why="$at doesn't exist, so the .. after it leads nowhere"
+        elif [[ $part == .. && -e $root$at && ! -d $root$at/ ]]; then
+          real_path_why="$at isn't a folder, so the .. after it leads nowhere"
+        elif [[ $part == .. ]]; then
+          at=${at%/*}
+        fi
+        [[ -z $real_path_why ]] || return 0
+        continue
+        ;;
+    esac
+    next=$at/$part
+    if [[ $seen == yes && -L $root$next && -n $rest ]]; then
+      if ((++hops > 40)); then
+        real_path_why="$next is a link that leads back to itself"
+        return 0
+      fi
+      if ! IFS= read -r -d '' target < <(readlink -z -- "$root$next"); then
+        real_path_why="$next is a link that can't be read"
+        return 0
+      fi
+      [[ $target != /* ]] || at=
+      rest=$target/$rest
+      continue
+    elif [[ $seen == hidden ]]; then
+      real_path_why="$at can't be read without sudo, and could be a link"
+      return 0
+    elif [[ $seen == yes && ! -e $root$next && ! -L $root$next ]]; then
+      seen=no here=$root$at
+      [[ -n $here ]] || here=/
+      # nothing is below a file, whoever looks
+      if [[ ! -e $here ]] || [[ -d $here && ! -x $here ]]; then seen=hidden; fi
+    fi
+    at=$next
+    if [[ $seen == hidden ]] && jq -e --arg p "$at" 'any(.[]; .target == $p or (.target | startswith($p + "/")))' "$2/mounts.json" >/dev/null; then
+      seen=yes
+      # only as far as the mount: whether what's in it can be seen is up to its own folder
+    fi
+  done
+  real_path=${at:-/}
 }
 
 # facts about each path given NUL-separated on stdin, as JSON. One find reads them all, without
@@ -476,7 +582,7 @@ persist_backup_status() {
 persist_run() {
   local mode=$1 work=$2 v
   local -a args=()
-  for v in kept mounts facts patterns markers paths backup extra meta; do args+=(--slurpfile "$v" "$work/$v.json"); done
+  for v in kept mounts facts patterns markers paths backup extra meta unresolved; do args+=(--slurpfile "$v" "$work/$v.json"); done
   local out=-r
   [[ $mode != aliases ]] || out=-j
   jq -n "$out" --arg mode "$mode" "${args[@]}" -f "$work/program.jq"
@@ -501,6 +607,7 @@ persist_open() {
   echo '[]' >"$work/paths.json"
   echo '{}' >"$work/markers.json"
   echo '[]' >"$work/extra.json"
+  echo '{}' >"$work/unresolved.json"
   echo '{"audit": false, "truncated": false}' >"$work/meta.json"
   echo "$work"
 }

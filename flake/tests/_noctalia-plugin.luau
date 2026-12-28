@@ -1,6 +1,7 @@
 -- What the Ephemeral panel and launcher do, against a Noctalia made of tables. noctalia-plugin.nix
 -- puts the plugin's own files in front of this, as sources.lib, sources.panel and
--- sources.launcher, with its English in `english`. Nothing here runs a command.
+-- sources.launcher, with its English in `english`, and what the commands print on a small machine in
+-- `real`, from _small-machine.sh. Nothing here runs a command.
 
 local failures = 0
 local function test(name, body)
@@ -168,8 +169,8 @@ local function start(which, files)
       error("shows \"" .. text .. "\"", 2)
     end
   end
-  -- clicks the button or row that says exactly this, the nth of them
-  function host.click(text, nth)
+  -- the button or row that says exactly this, the nth of them, or nil
+  function host.find(text, nth)
     local found = {}
     walk(host.tree, function(node)
       if node.props.onClick then
@@ -184,7 +185,10 @@ local function start(which, files)
         end
       end
     end)
-    local node = found[nth or 1]
+    return found[nth or 1]
+  end
+  function host.click(text, nth)
+    local node = host.find(text, nth)
     if not node then
       error("nothing to click says " .. text .. " in: " .. table.concat(host.texts(), " | "), 2)
     end
@@ -234,6 +238,7 @@ local function facts(path, props)
     backup_coverage = "excluded",
     backup_reason = "it isn't in an area the backups read",
   }
+  made.keep = { list = props and props.type == "directory" and "directories" or "files", entry = '"' .. path .. '"' }
   for key, value in pairs(props or {}) do
     made[key] = value
   end
@@ -512,6 +517,152 @@ test("adds to two apps at once: each row waits for its own, and the list is read
   host.call("ephemeral apps remove one")
 end)
 
+-- what a click on Apply would open, and what's drawn: "on", "off" or "none"
+local function applies(host)
+  local node = host.find("Apply")
+  return node and (node.props.enabled == false and "off" or "on") or "none"
+end
+
+local two = { app("one", { state = "available" }), app("two", { picked = true, state = "add" }) }
+local both = { app("one", { picked = true, state = "add" }), app("two", { picked = true, state = "add" }) }
+
+test("Apply waits for the change, and for the list that has it", function()
+  local host = opened("apps")
+  host.answer(list, appList(two))
+  host.click("All")
+  local old = host.find("Apply")
+  same(applies(host), "on")
+  host.must("Saved as picks")
+  host.click("Add")
+  same(applies(host), "off", "while it's saved")
+  host.must("once this list has what's saved")
+  host.mustNot("Saved as picks")
+  host.click("Apply")
+  old.props.onClick()
+  same(#host.terminal, 0, "terminals while it's saved")
+  host.answer("ephemeral apps add one", "")
+  same(applies(host), "off", "before the new list")
+  host.click("Apply")
+  old.props.onClick()
+  same(#host.terminal, 0, "terminals before the new list")
+  host.answer(list, appList(both))
+  host.must("Add: ONE, TWO")
+  -- the button of the old review doesn't apply the new one
+  old.props.onClick()
+  same(#host.terminal, 0, "terminals from the old button")
+  same(applies(host), "on", "with the new list")
+  host.click("Apply")
+  same(#host.terminal, 1, "terminals")
+  assert(string.find(host.terminal[1], "'ephemeral' 'apps' 'apply';", 1, true), host.terminal[1])
+end)
+
+test("Apply: two changes at once run side by side, and it waits for both", function()
+  local host = opened("apps")
+  host.answer(list, appList({ app("one", { state = "available" }), app("two", { state = "available" }), app("three", { picked = true, state = "add" }) }))
+  host.click("All")
+  host.click("Add", 1)
+  host.click("Add", 1)
+  local one, second = host.call("ephemeral apps add one"), host.call("ephemeral apps add two")
+  host.answer(second, "")
+  same(applies(host), "off", "with one still running")
+  host.answer(one, "")
+  same(applies(host), "off", "before the list")
+  -- another change while the list is read: that list may not have it
+  local early = host.call(list)
+  host.click("Undo")
+  host.answer(early, appList(both))
+  same(applies(host), "off", "with a list from before the last change")
+  host.answer("ephemeral apps remove three", "")
+  same(applies(host), "off")
+  host.answer(list, appList(both))
+  same(applies(host), "on")
+end)
+
+test("Apply: a list that can't be read after a change offers none, until one can", function()
+  local host = opened("apps")
+  host.answer(list, appList(two))
+  local old = host.find("Apply")
+  host.click("All")
+  host.click("Add")
+  local add = host.find("Undo")
+  host.answer("ephemeral apps add one", "")
+  host.answer(list, nil, 1, "broken")
+  host.must("broken")
+  same(applies(host), "none")
+  old.props.onClick()
+  add.props.onClick()
+  same(#host.terminal, 0, "terminals")
+  same(host.count("ephemeral apps remove"), 0, "changes from a list that's gone")
+  host.click("Try again")
+  host.answer(list, appList(both))
+  same(applies(host), "on")
+  -- a change that failed says nothing about what's saved, so it's read again too
+  host.click("Undo", 1)
+  host.answer("ephemeral apps remove one", "", 1, "no")
+  same(applies(host), "off")
+  host.answer(list, appList(both))
+  host.must("ONE wasn't changed: no")
+  same(applies(host), "on")
+end)
+
+test("Apply: closing and opening the panel doesn't bring it back early", function()
+  local host = opened("apps")
+  host.answer(list, appList(two))
+  local old = host.find("Apply")
+  host.click("All")
+  host.click("Add")
+  local add = host.call("ephemeral apps add one")
+  host.onClose()
+  host.onOpen("apps")
+  same(applies(host), "none")
+  -- read while the change runs, so it can be from before it
+  host.answer(list, appList(two))
+  same(applies(host), "off")
+  local reads = host.count(list)
+  host.answer(add, "")
+  same(host.count(list), reads + 1, "reads once it's saved")
+  same(applies(host), "off")
+  old.props.onClick()
+  same(#host.terminal, 0, "terminals")
+  host.answer(list, appList(both))
+  same(applies(host), "on")
+  -- one that ends while the panel's closed is in the list read at the next opening
+  host.click("Undo", 1)
+  host.onClose()
+  host.answer("ephemeral apps remove one", "")
+  host.onOpen("apps")
+  host.answer(list, appList(two))
+  same(applies(host), "on")
+end)
+
+test("Refresh reads what was changed elsewhere, and Apply waits for it", function()
+  local host = opened("apps")
+  host.answer(list, appList(two))
+  host.click("Refresh")
+  same(host.count(list), 2, "reads")
+  same(applies(host), "off")
+  host.click("Reading…")
+  same(host.count(list), 2, "reads after a second click")
+  host.answer(list, appList(both))
+  host.must("Add: ONE, TWO")
+  same(applies(host), "on")
+end)
+
+test("a long list of changes is cut in the review, says so, and is whole under Pending", function()
+  local host = opened("apps")
+  local many = {}
+  for i = 1, 400 do
+    many[i] = app(string.format("app%03d", i), { picked = true, state = "add" })
+  end
+  host.answer(list, appList(many))
+  host.must("Add: APP001, APP002, APP003, APP004, APP005, APP006 and 394 more. Pending lists them all.")
+  host.click("Pending (400)")
+  for _, one in ipairs(many) do
+    host.must(one.label)
+  end
+  host.mustNot("more row")
+end)
+
 test("a change that fails says why, runs nothing again by itself, and offers a terminal", function()
   local host = opened("apps")
   host.answer(list, appList({ app("one", { state = "available", warn = "careful" }) }))
@@ -661,20 +812,20 @@ end)
 
 ---- keep.nix entries
 
-test("keep: the entry has the path's own kind, owner and mode, and is copied as shown", function()
+test("keep: the entry is the command's, for the path or its folder, and is copied as shown", function()
   local host = opened("lost")
   host.answer(walkRoot, lost({ "/var/lib/db/data" }))
   host.click("Keep…")
-  host.answer(export .. "/var/lib/db/data", facts("/var/lib/db/data", { owner = "db", group = "db", mode = "640" }))
+  host.answer(export .. "/var/lib/db/data", facts("/var/lib/db/data", { keep = { list = "files", entry = '{\n  file = "x";\n}', folder = "/var/lib/db" } }))
   host.must("Add this to files in")
   host.click("Copy")
-  same(host.copied[1], '{\n  file = "/var/lib/db/data";\n  user = "db";\n  group = "db";\n  mode = "0640";\n}')
+  same(host.copied[1], '{\n  file = "x";\n}')
   host.click("Its whole folder")
-  host.answer(export .. "/var/lib/db", facts("/var/lib/db", { type = "directory", owner = "db", group = "db", mode = "2750" }))
+  host.answer(export .. "/var/lib/db", facts("/var/lib/db", { type = "directory", keep = { list = "directories", entry = '"d"' } }))
   host.must("Add this to directories in")
   host.must("keeps everything in /var/lib/db")
   host.click("Copy")
-  same(host.copied[2], '{\n  directory = "/var/lib/db";\n  user = "db";\n  group = "db";\n  mode = "2750";\n}')
+  same(host.copied[2], '"d"')
 end)
 
 test("keep: owner and mode are read again each time, and an answer for another path changes nothing", function()
@@ -686,9 +837,10 @@ test("keep: owner and mode are read again each time, and an answer for another p
   host.click("Keep…", 1)
   local second = host.call(export .. "/etc/a")
   assert(first ~= second, "read once")
-  host.answer(second, facts("/etc/a", { mode = "600" }))
-  host.answer(first, facts("/etc/a", { mode = "777" }))
-  host.must('mode = "0600"')
+  host.answer(second, facts("/etc/a", { keep = { list = "files", entry = "new" } }))
+  host.answer(first, facts("/etc/a", { keep = { list = "files", entry = "old" } }))
+  host.must("new")
+  host.mustNot("old")
   host.click("Keep…", 1)
   host.answer(export .. "/etc/b", nil, 1, "busy")
   host.must("busy")
@@ -697,37 +849,37 @@ test("keep: owner and mode are read again each time, and an answer for another p
   host.must('"/etc/b"')
 end)
 
-test("keep: no entry for what one would get wrong", function()
+test("keep: the command's reasons are said, and anything short of an entry for a wiped path is none", function()
   local lib = start("panel").lib
-  local function refusal(path, props)
-    return lib.keepRefusal(facts(path, props).paths[1])
+  local function refusal(props)
+    return lib.keepRefusal(facts("/etc/a", props).paths[1])
   end
-  same(refusal("/etc/a"), nil)
-  same(refusal("/etc/with space \"and\" ${x}"), nil)
-  same(refusal("/etc/a", { exists = "no" }), "keep.gone")
-  same(refusal("/etc/a", { exists = "unknown" }), "keep.unreadable")
-  same(refusal("/etc/a", { type = "link" }), "keep.link")
-  same(refusal("/etc/a", { type = "other" }), "keep.special")
-  same(refusal("/etc/a", { owner = "1234" }), "keep.owner")
-  same(refusal("/etc/a", { group = "1234" }), "keep.owner")
-  same(refusal("/etc/a", { classification = "persistent" }), "keep.already")
-  same(refusal("/etc/it's"), "keep.name")
-  same(refusal("/etc/50%"), "keep.name")
-  same(refusal("/etc/a\\b"), "keep.name")
-  same(refusal("/etc/a\nb"), "keep.name")
-  same(refusal("/var/lib", { type = "directory", classification = "mixed" }), "keep.broad")
-  same(refusal("/srv", { type = "directory" }), "keep.broad")
-  -- the reset copies nothing to a place /persist has something in already
-  same(refusal("/etc/NetworkManager", { type = "directory", classification = "mixed" }), "keep.mixed")
-  same(refusal("/var/lib/private/x", { type = "directory" }), "keep.private")
-  same(lib.keepEntry(facts("/etc/a").paths[1]), '"/etc/a"')
-  same(lib.keepEntry(facts('/etc/"${x}').paths[1]), '"/etc/\\"\\${x}"')
+  same(refusal({}), nil)
+  for _, why in ipairs({ "gone", "unreadable", "link", "special", "already", "unknown", "name", "private", "broad", "mixed", "owner" }) do
+    same(refusal({ keep = { refusal = why } }), "keep." .. why)
+    assert(english["keep." .. why], why)
+  end
+  local entry = { list = "files", entry = "x" }
+  local older = facts("/etc/a").paths[1]
+  older.keep = nil
+  same(lib.keepRefusal(older), "keep.unclear")
+  same(refusal({ keep = {} }), "keep.unclear")
+  same(refusal({ keep = { refusal = "sideways" } }), "keep.unclear")
+  same(refusal({ keep = { refusal = "name", list = "files", entry = "x" } }), "keep.name")
+  same(refusal({ keep = { list = "files" } }), "keep.unclear")
+  same(refusal({ keep = { list = "sideways", entry = "x" } }), "keep.unclear")
+  for _, class in ipairs({ "persistent", "mixed", "unverified", "unknown", "sideways" }) do
+    same(refusal({ classification = class, keep = entry }), "keep.unclear", class)
+  end
+  same(refusal({ exists = "unknown", keep = entry }), "keep.unclear")
 end)
 
-test("keep: a folder of many programs isn't offered", function()
+test("keep: a folder is offered once the command says it can be", function()
   local host = opened("lost")
   host.answer(walkRoot, lost({ "/etc/a", "/var/lib/b" }))
   host.click("Keep…", 1)
+  host.mustNot("Its whole folder")
+  host.answer(export .. "/etc/a", facts("/etc/a"))
   host.mustNot("Its whole folder")
 end)
 
@@ -792,6 +944,55 @@ test("check: both answers, for every class the command has and one it doesn't", 
   host.must("Can't tell")
 end)
 
+test("a field of the wrong kind is an error with a retry, and one that's missing isn't", function()
+  local host = opened("kept")
+  host.type("path", "/etc/a")
+  host.click("Check")
+  local bad = {
+    { declared_in = 123 }, { declared_in = { "a", 5 } }, { declared_in = { [1] = "a", [3] = "c" } }, { kept_inside = "x" },
+    { kept_inside = { {} } }, { unknown_inside = "no" }, { link = {} }, { mechanism = 5 }, { inside_declared = true },
+    { owner = 0 }, { group = {} }, { mode = 644 }, { type = 1 }, { backup_coverage = {} }, { backup_reason = 5 },
+    { path = "etc/a" }, { path = "" }, { exists = true }, { classification = 5 },
+    { keep = "x" }, { keep = { entry = 5 } }, { keep = { refusal = true } }, { keep = { folder = {} } },
+  }
+  for i, props in ipairs(bad) do
+    host.answer(export .. "/etc/a", facts("/etc/a", props))
+    local good, why = pcall(host.must, "expected form")
+    assert(good, i .. ": " .. tostring(why))
+    host.click("Try again")
+  end
+  for _, props in ipairs({ { configured = "yes" }, { last_result = {} }, { last_success = 5 }, { last_check = false } }) do
+    local data = facts("/etc/a")
+    for key, value in pairs(props) do
+      data.backup[key] = value
+    end
+    host.answer(export .. "/etc/a", data)
+    host.must("expected form")
+    host.click("Try again")
+  end
+  -- nulls, and what an older version didn't have
+  host.answer(export .. "/etc/a", { version = 1, backup = { configured = false }, paths = { { path = "/etc/a", exists = "yes", classification = "ephemeral" } } })
+  host.must("The next boot removes it.")
+  host.must("Can't tell")
+  same(#host.terminal, 0, "terminals")
+end)
+
+test("the other commands' fields are checked the same way", function()
+  local valid = start("panel").lib.valid
+  assert(valid.apps(appList({ app("one"), app("two", { state = "later", warn = "x", flatpak = true }) })))
+  assert(valid.apps({ apps = {} }))
+  for _, props in ipairs({ { state = 5 }, { warn = true }, { flatpak = "yes" }, { flatpak_installed = 1 }, { picked = "yes" } }) do
+    assert(not valid.apps(appList({ app("one", props) })), next(props))
+  end
+  assert(not valid.apps(appList({}, { needs_sudo = "no" })))
+  assert(not valid.apps(appList({}, { desktop = {} })))
+  assert(not valid.lost(lost({}, { since = {} })))
+  assert(not valid.lost(lost({}, { complete = "yes" })))
+  assert(not valid.health({ checks = { { status = "ok", message = "a", hint = {} } } }))
+  assert(not valid.health({ checks = {}, previous_root_until = 5 }))
+  assert(valid.health({ checks = { { status = "ok", message = "a" } } }))
+end)
+
 test("check: a path that leads somewhere else shows where, and a slash at the end isn't that", function()
   local host = opened("kept")
   host.type("path", "~/scratch/a")
@@ -815,6 +1016,73 @@ test("check: from a wiped file, and forgotten when the panel closes", function()
   host.onClose()
   host.onOpen("kept")
   host.mustNot("/etc/a")
+end)
+
+---- what the commands really print
+
+test("real answers: a .. after a link is judged where it leads, both ways", function()
+  local host = opened("kept")
+  local function ask(typed, path)
+    host.type("path", typed)
+    host.click("Check")
+    host.answer(export .. path, real[path])
+  end
+  local function yes()
+    return select(2, string.gsub("|" .. table.concat(host.texts(), "||") .. "|", "|Yes|", ""))
+  end
+  -- from the kept home folder into /tmp
+  ask("~/jump/../note", "/home/alice/jump/../note")
+  host.must("/tmp/note")
+  host.must("/home/alice/jump/../note leads here")
+  host.must("The next boot removes it.")
+  same(yes(), 0, "answers of Yes")
+  -- and from /tmp into it
+  ask("/tmp/back/../note", "/tmp/back/../note")
+  host.must("/home/alice/note")
+  host.must("Part of /home, kept by modules/persist.nix")
+  same(yes(), 2, "answers of Yes")
+  -- a link is judged itself
+  ask("~/jump", "/home/alice/jump")
+  host.must("This is a link to /tmp/lab")
+  for path, why in pairs({ ["/home/alice/loop/note"] = "leads back to itself", ["/home/alice/none/../note"] = "leads nowhere" }) do
+    ask(path, path)
+    host.must(why)
+    host.must("Can't tell")
+    same(yes(), 0, "answers of Yes for " .. path)
+    host.mustNot("The next boot removes it.")
+  end
+end)
+
+test("real answers: keep.nix entries only for what's there and wiped", function()
+  local host = opened("lost")
+  host.answer(walkRoot, real.lost)
+  host.type("lost-search", "/var/lib/app/data")
+  host.click("Keep…")
+  host.answer(export .. "/var/lib/app/data", real["/var/lib/app/data"])
+  host.must("Add this to files in")
+  host.must('file = "/var/lib/app/data";')
+  host.click("Its whole folder")
+  host.answer(export .. "/var/lib/app", real["/var/lib/app"])
+  host.must("Add this to directories in")
+  local refusals = {
+    ["/tmp/back/../note"] = "keep.already",
+    ["/home/alice/jump"] = "keep.link",
+    ["/home/alice/loop/note"] = "keep.unreadable",
+    ["/home/alice/none/../note"] = "keep.unreadable",
+  }
+  for path, why in pairs(refusals) do
+    same(host.lib.keepRefusal(real[path].paths[1]), why, path)
+  end
+end)
+
+test("real answers: the app list", function()
+  local host = opened("apps")
+  host.answer(list, real.apps)
+  host.must("Add: TWO")
+  host.must("Remove: ONE")
+  host.must("Pending (2)")
+  host.click("All")
+  host.must("unfree · has a warning")
 end)
 
 ---- the terminal

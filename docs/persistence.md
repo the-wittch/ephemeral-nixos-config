@@ -106,12 +106,13 @@ None of these change anything. Adding a path to what's kept is up to you, as bel
 - `backup`: `configured`, `last_result`, `last_success`, `last_check`
 - `summary`: how many of the paths are each class, and `paths`, `declared`, `declared_verified`
 - `paths`, one per path:
-  - `path` (where it really is: links on the way to it are followed, one at its end isn't), `exists` (`yes`, `no`, `unknown`), `type` (`directory`, `file`, `link`, `other`), `owner`, `group`, `mode`, `link`
+  - `path` (where it really is, going through links and `..` as the kernel does; a link at its end isn't followed, unless there is a `/` after it), `exists` (`yes`, `no`, `unknown`), `type` (`directory`, `file`, `link`, `other`), `owner`, `group`, `mode`, `link`
   - `classification` (`persistent`, `ephemeral`, `mixed`, `unknown`, `unverified`), and `own_classification`, what holds the path itself
   - `survives_reboot` (true, false, or null when it can't tell or it's mixed), `mechanism`, `backing` (`mount`, `fs_type`, `source`, `subvolume`)
   - `declared`, `declaration` (`kind`, `how`, `in_initrd`, `user`, `group`, `mode`), `declared_in` (the modules), `inside_declared`, `verified` (null when it isn't declared)
   - `kept_inside`, `unknown_inside`
   - `backup_coverage` (`included`, `partial`, `excluded`, `unknown`, `not-configured`), `backup_reason`, `backup_via` (the path as the backups read it)
+  - `keep`: the `keep.nix` entry that would keep it. `list` (`files` or `directories`), the one it goes in, and `entry`, or a `refusal` in their place (`gone`, `unreadable`, `link`, `special`, `already`, `unknown`, `name`, `private`, `broad`, `mixed`, `owner`), and `folder`, the one it is in when that could be kept whole
   - `notes`
 - `findings`, from `audit --json`: `severity` (`critical`, `warning`, `informational`, `unknown`), `path`, `finding`, `explanation`, `evidence`, `remediation`
 

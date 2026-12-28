@@ -319,13 +319,13 @@ persistence() {
       --json) json=1 ;;
       --summary) summary=1 ;;
       --path)
-        (($# >= 2)) || usage_error
-        paths+=("$(real_path "$2")")
+        [[ -n ${2:-} ]] || usage_error
+        paths+=("$2")
         shift
         ;;
       --children)
-        (($# >= 2)) || usage_error
-        children=$(realpath -ms -- "$2")
+        [[ -n ${2:-} ]] || usage_error
+        children=$2
         shift
         ;;
       -h | --help)
@@ -349,6 +349,26 @@ persistence() {
     --argjson audit "$audit" '. + {now: $now, release: $release, audit: ($audit == 1)}' \
     "$work/meta.json" >"$work/meta.new" && mv "$work/meta.new" "$work/meta.json"
   ((! audit)) || service_findings >"$work/extra.json"
+
+  # to where they really are, and which can't be told
+  local real_path real_path_why i
+  local -a unresolved=()
+  for i in "${!paths[@]}"; do
+    real_path "${paths[i]}" "$work"
+    paths[i]=$real_path
+    [[ -z $real_path_why ]] || unresolved+=("$real_path" "$real_path_why")
+  done
+  if [[ -n $children ]]; then
+    real_path "$children" "$work"
+    children=$real_path
+    if [[ -n $real_path_why ]]; then
+      # nor can what is in it, so it goes alone
+      unresolved+=("$real_path" "$real_path_why")
+      paths=("$children") children="" json=1
+    fi
+  fi
+  ((${#unresolved[@]} == 0)) ||
+    printf '%s\0' "${unresolved[@]}" | jq -Rs 'split("\u0000") | [range(0; length - 1; 2) as $i | {(.[$i]): .[$i + 1]}] | add' >"$work/unresolved.json"
 
   if [[ -n $children ]]; then
     persist_children "$children" "$work"

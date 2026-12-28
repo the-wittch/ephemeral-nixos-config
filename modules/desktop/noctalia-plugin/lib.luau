@@ -59,16 +59,31 @@ local function isString(v)
   return type(v) == "string"
 end
 
--- Version 1 of each command's JSON, as far as it's used here.
+-- whether each of these fields is a kind of value, or isn't there; null counts as not there
+local function are(kind, t, names)
+  for _, name in ipairs(names) do
+    if t[name] ~= nil and type(t[name]) ~= kind then
+      return false
+    end
+  end
+  return true
+end
+
+-- Version 1 of each command's JSON, as far as it's used here. A field that may be missing has to be
+-- what it should when it's there: a wrong one breaks the drawing, or says something that isn't so.
+-- What a word such as a state or a class means is checked where it's used, so a new one is unknown
+-- rather than an error.
 M.valid = {
   apps = function(data)
-    return M.isList(data.apps, function(app)
+    return are("boolean", data, { "needs_sudo" }) and are("string", data, { "desktop", "running_desktop" }) and M.isList(data.apps, function(app)
       return type(app) == "table"
         and isString(app.id)
         and isString(app.label)
         and isString(app.category)
         and isString(app.description)
         and type(app.picked) == "boolean"
+        and are("string", app, { "state", "warn" })
+        and are("boolean", app, { "flatpak", "flatpak_installed", "unfree" })
     end)
   end,
   lost = function(data)
@@ -76,19 +91,35 @@ M.valid = {
       and M.isList(data.rebuilt, isString)
       and type(data.total) == "number"
       and type(data.rebuilt_total) == "number"
+      and are("string", data, { "since" })
+      and are("boolean", data, { "complete" })
   end,
   health = function(data)
-    return M.isList(data.checks, function(check)
+    return are("boolean", data, { "complete" }) and are("string", data, { "previous_root_until" }) and M.isList(data.checks, function(check)
       return type(check) == "table"
         and isString(check.status)
         and isString(check.message)
+        and are("string", check, { "hint" })
+        and are("boolean", check, { "waiting" })
         and (check.details == nil or M.isList(check.details, isString))
     end)
   end,
   paths = function(data)
     return type(data.backup) == "table"
+      and type(data.backup.configured) == "boolean"
+      and are("string", data.backup, { "last_result", "last_success", "last_check" })
       and M.isList(data.paths, function(path)
-        return type(path) == "table" and isString(path.path) and isString(path.exists) and isString(path.classification)
+        return type(path) == "table"
+          and isString(path.path)
+          and string.sub(path.path, 1, 1) == "/"
+          and isString(path.exists)
+          and isString(path.classification)
+          and are("string", path, { "type", "owner", "group", "mode", "link", "mechanism", "inside_declared", "backup_coverage", "backup_reason" })
+          and are("boolean", path, { "unknown_inside" })
+          and are("table", path, { "keep" })
+          and are("string", path.keep or {}, { "refusal", "list", "entry", "folder" })
+          and (path.declared_in == nil or M.isList(path.declared_in, isString))
+          and (path.kept_inside == nil or M.isList(path.kept_inside, isString))
       end)
       and #data.paths > 0
   end,
@@ -206,79 +237,24 @@ function M.groupOf(path)
   return string.match(path, "^(/[^/]+/[^/]+/[^/]+)/") or M.parentOf(path)
 end
 
--- folders of many programs, which no keep.nix entry should take in one go
-local shared = {
-  ["/var/lib"] = true,
-  ["/var/lib/private"] = true,
-  ["/var/lib/systemd"] = true,
-  ["/var/cache"] = true,
-  ["/etc/systemd"] = true,
+local refusals = {
+  gone = true, unreadable = true, link = true, special = true, already = true, unknown = true,
+  name = true, private = true, broad = true, mixed = true, owner = true,
 }
 
-function M.tooBroad(path)
-  return shared[path] == true or string.match(path, "^/[^/]*$") ~= nil
-end
-
-local function nixString(s)
-  s = string.gsub(s, "\\", "\\\\")
-  s = string.gsub(s, "\"", "\\\"")
-  s = string.gsub(s, "%${", "\\${")
-  return "\"" .. s .. "\""
-end
-
--- Why a path gets no keep.nix entry, or nil when it can have one. facts is the path's part of
--- `ephemeral persistence export`.
+-- Why a path gets no keep.nix entry, or nil when facts.keep.entry is one to copy. facts is the path's
+-- part of `ephemeral persistence export`, which has the rules. A word this doesn't know, or an entry
+-- for something that isn't plainly wiped, is no entry.
 function M.keepRefusal(facts)
-  if facts.exists == "no" then
-    return "keep.gone"
-  elseif facts.exists ~= "yes" then
-    return "keep.unreadable"
-  elseif facts.type == "link" then
-    return "keep.link"
-  elseif facts.type ~= "directory" and facts.type ~= "file" then
-    return "keep.special"
-  elseif facts.classification == "persistent" or facts.classification == "unverified" then
-    return "keep.already"
-  elseif facts.classification == "unknown" then
-    return "keep.unknown"
-  elseif string.find(facts.path, "[%c'\\%%]") then
-    -- NixOS writes the path into a tmpfiles rule as it is, between single quotes
-    return "keep.name"
-  elseif string.sub(facts.path, 1, 17) == "/var/lib/private/" then
-    return "keep.private"
-  elseif M.tooBroad(facts.path) then
-    return "keep.broad"
-  elseif facts.classification == "mixed" then
-    -- the reset copies what's there only to a place /persist has nothing in yet
-    return "keep.mixed"
-  end
-  -- a user or group that's gone shows as its number, which the module doesn't take
-  for _, name in ipairs({ facts.owner or "", facts.group or "" }) do
-    if name == "" or string.match(name, "^%d+$") then
-      return "keep.owner"
-    end
-  end
-  if not string.match(facts.mode or "", "^[0-7]+$") then
-    return "keep.unreadable"
+  local keep = facts.keep
+  if keep and keep.refusal then
+    return refusals[keep.refusal] and "keep." .. keep.refusal or "keep.unclear"
+  elseif not keep or not keep.entry or (keep.list ~= "files" and keep.list ~= "directories") then
+    return "keep.unclear"
+  elseif facts.exists ~= "yes" or facts.classification ~= "ephemeral" then
+    return "keep.unclear"
   end
   return nil
-end
-
--- The entry for keep.nix, with the owner and mode the path has now: preservation sets them at
--- every boot, and root and 0755 would break a folder a service owns.
-function M.keepEntry(facts)
-  local folder = facts.type == "directory"
-  if facts.owner == "root" and facts.group == "root" and facts.mode == (folder and "755" or "644") then
-    return nixString(facts.path)
-  end
-  return table.concat({
-    "{",
-    "  " .. (folder and "directory" or "file") .. " = " .. nixString(facts.path) .. ";",
-    "  user = " .. nixString(facts.owner) .. ";",
-    "  group = " .. nixString(facts.group) .. ";",
-    "  mode = \"" .. string.rep("0", 4 - #facts.mode) .. facts.mode .. "\";",
-    "}",
-  }, "\n")
 end
 
 -- An app's state as `ephemeral apps list` has it: installed, available, add, remove, download (in

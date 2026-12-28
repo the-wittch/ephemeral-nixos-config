@@ -97,7 +97,7 @@ On the full system, the wallpaper's snowflake in Noctalia's bar, with a couple o
 - **Wiped** lists what the next reboot removes, with the `keep.nix` entry for keeping any of it. It looks when you open the tab, and without your password it can't look everywhere; **Full scan** can. While the previous boot's files are still on the disk, **View previous boot** shows them ([After a reboot](persistence.md#after-a-reboot)).
 - **Apps** adds and removes your apps ([Apps](features.md#apps)).
 
-The buttons at the bottom open a terminal, where `ephemeral update` and the other commands ask for your password when they need it. The panel reads everything when it opens, so it does nothing in the background. If you've rearranged the bar's right-hand side in Noctalia's settings, your arrangement wins and the snowflake isn't in it; add it from the bar's widget list.
+The buttons at the bottom open a terminal, where `ephemeral update` and the other commands ask for your password when they need it. The panel reads what it shows when you open it, so it does nothing in the background. If you've rearranged the bar's right-hand side in Noctalia's settings, your arrangement wins and the snowflake isn't in it; add it from the bar's widget list.
 
 ## Boot splash
 

@@ -45,19 +45,22 @@ if [[ $running != "$desktop" ]]; then
   [[ $cmd == --form ]] || echo "$note" >&2
 fi
 declare -A picked=()
+# all of them or none: what is saved is made from these, so half a list would lose the rest
 read_picks() {
-  local id
+  local id list
   apps_check "$APPS"
+  list=$(apps_picked "$CATALOG" "$APPS" "$desktop") || die "couldn't read the picks in $APPS, so nothing was changed"
   picked=()
   while IFS= read -r id; do
     [[ -z $id ]] || picked[$id]=1
-  done < <(apps_picked "$CATALOG" "$APPS" "$desktop")
+  done <<<"$list"
 }
 read_picks
 
 save() {
   local content
-  content=$(printf '%s\n' "${!picked[@]}" | apps_file "$CATALOG" "$desktop")
+  content=$(printf '%s\n' "${!picked[@]}" | apps_file "$CATALOG" "$desktop") ||
+    die "couldn't put the picks together, so $APPS is as it was"
   printf '%s\n' "$content" | write_flake_file "$APPS" 644
 }
 
@@ -107,7 +110,7 @@ list_json() {
 
 offered_or_die() {
   local id offered
-  offered=$(apps_offered "$CATALOG" "$desktop")
+  offered=$(apps_offered "$CATALOG" "$desktop") || die "couldn't read the app catalog"
   for id in "$@"; do
     grep -qxF -- "$id" <<<"$offered" ||
       die "$id isn't in the app list here; ephemeral apps list shows what is"
@@ -118,7 +121,8 @@ case $cmd in
   --form)
     (($# == 0)) || usage_error
     # shellcheck disable=SC2016 # jq's variables
-    list_json | jq --arg note "$note" --argjson categories "$(apps_categories "$CATALOG" "$desktop" | jq -Rn '[inputs]')" \
+    categories=$(apps_categories "$CATALOG" "$desktop" | jq -Rn '[inputs]') || die "couldn't read the app catalog"
+    list_json | jq --arg note "$note" --argjson categories "$categories" \
       --argjson actions "$(form_options rebuild "Save and rebuild" "" save "Save" "rebuild later with: ephemeral update")" \
       '. + {$categories, $actions, notes: [$note | select(. != "")]}'
     exit 0
@@ -207,8 +211,13 @@ answer=$(ask_screen apps)
 [[ -n $answer ]] || exit 0
 # what's offered and what's ticked by default depend on it, and it can have changed meanwhile
 desktop=$(setting desktop)
-mapfile -t added < <(jq -r '.add[]' <<<"$answer")
-mapfile -t removed < <(jq -r '.remove[]' <<<"$answer")
+# an answer that can't be read isn't one that changes nothing
+added=() removed=()
+if ! add=$(jq -r '.add[]' <<<"$answer") || ! remove=$(jq -r '.remove[]' <<<"$answer") || ! action=$(jq -r .action <<<"$answer"); then
+  die "couldn't read what was picked, so nothing was changed"
+fi
+[[ -z $add ]] || mapfile -t added <<<"$add"
+[[ -z $remove ]] || mapfile -t removed <<<"$remove"
 if ((${#added[@]} + ${#removed[@]} == 0)); then
   echo "Nothing changed."
   exit 0
@@ -224,7 +233,7 @@ save
 unlock_flake
 echo "Saved $APPS"
 
-if [[ $(jq -r .action <<<"$answer") == rebuild ]]; then
+if [[ $action == rebuild ]]; then
   rebuild
 else
   echo "Rebuild later with: ephemeral update"

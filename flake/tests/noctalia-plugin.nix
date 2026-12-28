@@ -1,6 +1,6 @@
 {
   perSystem =
-    { pkgs, ... }:
+    { lib, pkgs, ... }:
     {
       # Noctalia skips a plugin whose plugin_api it no longer supports, with a line in its log
       # and nothing in the bar, and the lint doesn't look at that. So this reads the range from
@@ -10,12 +10,17 @@
         pkgs.runCommand "noctalia-plugin"
           {
             nativeBuildInputs = [
+              # what the commands run with, for what they print
+              pkgs.bashNonInteractive
+              pkgs.gawk
               pkgs.jq
               pkgs.noctalia
               pkgs.luau
             ];
             plugin = ../../modules/desktop/noctalia-plugin;
             tokens = ../../modules/branding/tokens.json;
+            SCRIPTS = ../../scripts;
+            PRELUDE = pkgs.writeText "prelude.sh" (import ../../modules/packages/_prelude.nix { inherit lib; });
             api = "${pkgs.noctalia.src}/src/scripting/plugin_api.h";
           }
           ''
@@ -56,6 +61,8 @@
             fi
             cd "$TMPDIR"
 
+            bash ${./_small-machine.sh} >real.luau
+
             # one file, since the luau command gives a script no way to read another
             {
               echo "local english = {"
@@ -71,7 +78,7 @@
               echo "function sources.launcher(noctalia, ui, panel, launcher, require)"
               cat "$plugin/launcher.luau"
               echo "return { onQuery = onQuery, onActivate = onActivate } end"
-              cat ${./_noctalia-plugin.luau}
+              cat real.luau ${./_noctalia-plugin.luau}
             } >tests.luau
             luau tests.luau | tee tests.txt
 
