@@ -12,6 +12,11 @@ let
     pkgs: desktop:
     let
       hasNoctalia = lib.elem desktop noctalia;
+      picture =
+        name: color:
+        pkgs.runCommand "${name}.png" { nativeBuildInputs = [ pkgs.imagemagick ]; } ''
+          magick -size 640x360 "xc:${color}" "png:$out"
+        '';
     in
     pkgs.testers.runNixOSTest {
       name = "desktop-boot-${desktop}";
@@ -98,13 +103,31 @@ let
             for _ in range(12):
                 machine.succeed(f"runuser -u alice -- touch {rc}")
                 time.sleep(0.3)
-            picture = machine.succeed(
-                "find -L /run/current-system/sw/share/wallpapers -path '*/contents/images/*' -type f"
-                f" | grep -vxF \"$(cat {state})\" | sort | sed -n 1p"
-            ).strip()
-            assert picture != "", "no second wallpaper to pick"
-            machine.succeed(f"runuser -u alice -- sed -i '1i [Test]\\nImage=file://{picture}\\n' {rc}")
-            machine.wait_until_succeeds(f"grep -qxF '{picture}' {state}", timeout=timedelta(seconds=60))
+            machine.wait_until_succeeds(user("systemctl --user is-active --quiet plasma-plasmashell.service"), timeout=timedelta(seconds=120))
+
+            def accent():
+                """the red, green and blue of the colour scheme Plasma uses now"""
+                scheme = machine.succeed(user("kreadconfig6 --file kdeglobals --group General --key ColorScheme")).strip()
+                assert scheme in ("Wallpaper", "Wallpaper2"), f"the colour scheme is {scheme}"
+                file = f"/home/alice/.local/share/color-schemes/{scheme}.colors"
+                value = machine.succeed(f"kreadconfig6 --file {file} --group Colors:Selection --key BackgroundNormal")
+                used = machine.succeed(user("kreadconfig6 --file kdeglobals --group Colors:Selection --key BackgroundNormal"))
+                assert used == value, f"Plasma uses {used}, and {scheme} has {value}"
+                return [int(part) for part in value.split(",")]
+
+            # picked the way the wallpaper settings do it, through Plasma itself; one has a space
+            seen = []
+            for source, name in [("${picture "red" "#d01010"}", "red.png"), ("${picture "blue" "#1030d0"}", "deep blue.png")]:
+                machine.succeed(f"runuser -u alice -- install -D -m 644 {source} '/home/alice/Pictures/{name}'")
+                machine.wait_until_succeeds(
+                    user(f"systemd-run --user --wait --quiet plasma-apply-wallpaperimage '/home/alice/Pictures/{name}'"),
+                    timeout=timedelta(seconds=60),
+                )
+                machine.wait_until_succeeds(f"grep -qxF '/home/alice/Pictures/{name}' {state}", timeout=timedelta(seconds=60))
+                seen.append(accent())
+            red, blue = seen
+            print(f"the accent for a red picture is {red}, for a blue one {blue}")
+            assert red[0] > red[2] and blue[2] > blue[0], "the colours aren't the pictures'"
             no_user_unit_failed()
             machine.screenshot("session")
       ''

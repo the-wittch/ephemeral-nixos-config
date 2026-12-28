@@ -2421,6 +2421,90 @@ for answer in 'exit 1' 'echo "a;b"'; do
 done
 rm "$fakes/systemctl" "$fakes/gum" "$fakes/pass-cli"
 
+# Plasma's colours from the wallpaper, on a home folder of its own with a fake matugen
+ph=$work/plasma
+mkdir -p "$ph/config" "$ph/pics/Next/contents/images" "$ph/pics/Other/contents/images"
+appletsrc=$ph/config/plasma-org.kde.plasma.desktop-appletsrc
+: >"$ph/pics/a.png" && : >"$ph/pics/b.png" && : >"$ph/pics/two words ü 100%.png"
+for size in 1440x2960 5120x2880 7680x2160 640x480; do : >"$ph/pics/Next/contents/images/$size.png"; done
+# 5120x2880 has more pixels than 5200x1000, though it comes first by name
+for size in 5120x2880 5200x1000 10x10; do : >"$ph/pics/Other/contents/images/$size.jpg"; done
+ln -s "$ph/pics/Next" "$ph/pics/Default"
+fake matugen 'echo "matugen ${!#}" >>"$CALLS"; mkdir -p "$SCHEMES"; echo "${!#}" >"$SCHEMES/Wallpaper.colors"
+[[ -z ${PICK_MEANWHILE:-} || -e $PICK_MEANWHILE.done ]] || { : >"$PICK_MEANWHILE.done"; cp "$PICK_MEANWHILE" "$XDG_CONFIG_HOME/plasma-org.kde.plasma.desktop-appletsrc"; }'
+plasma_colors() {
+  SCHEMES=$ph/schemes MATUGEN_CONFIG=none DEFAULT_WALLPAPER=$ph/pics/Default XDG_CONFIG_HOME=$ph/config XDG_STATE_HOME=$ph/state \
+    bash -euo pipefail "$PLASMA_WALLPAPER" >"$work/out" 2>&1
+}
+desk() { # <number> <screen> <activity> <image or -> [plugin]: a desktop as Plasma writes one
+  printf '[Containments][%s]\nactivityId=%s\nformfactor=0\nimmutability=1\nlastScreen=%s\nlocation=0\nplugin=org.kde.plasma.folder\nwallpaperplugin=%s\n\n' \
+    "$1" "$3" "$2" "${5:-org.kde.image}"
+  [[ $4 == - ]] || printf '[Containments][%s][Wallpaper][org.kde.image][General]\nImage=%s\nSlidePaths=/x\n\n' "$1" "$4"
+}
+colors_from() { # <name> <picture wanted, "same" for none made> <file of sections>
+  local want=$2 code=0
+  rm -rf "$ph/schemes" "$ph/state"
+  [[ $want != same ]] || { mkdir -p "$ph/schemes" && echo before >"$ph/schemes/Wallpaper.colors"; }
+  [[ $3 == - ]] || cp "$3" "$appletsrc"
+  : >"$calls"
+  plasma_colors || code=$?
+  if [[ $want == same ]]; then want=; else want="matugen $want"; fi
+  if ((code == 0)) && [[ $(<"$calls") == "$want" ]]; then
+    pass "plasma colours: $1"
+  else fail "plasma colours: $1 (exit $code): $(<"$calls") $(head -c 300 "$work/out")"; fi
+}
+printf '[main]\ncurrentActivity=act-1\n' >"$ph/config/kactivitymanagerdrc"
+{
+  printf '[Test]\nImage=file://%s/a.png\n\n' "$ph/pics"
+  printf '[Containments][2]\nactivityId=\nformfactor=2\nlastScreen=0\nlocation=4\nplugin=org.kde.panel\nwallpaperplugin=org.kde.image\n\n'
+  printf '[Containments][2][Wallpaper][org.kde.image][General]\nImage=file://%s/a.png\n\n' "$ph/pics"
+  printf '[Containments][5][Applets][6][Configuration][General]\nImage=file://%s/a.png\n\n' "$ph/pics"
+  desk 9 0 act-1 "file://$ph/pics/b.png"
+} >"$work/rc"
+colors_from "the desktop's picture, not an Image in a panel, a widget or another section" "$ph/pics/b.png" "$work/rc"
+{
+  desk 1 0 act-2 "$ph/pics/a.png"
+  desk 7 1 act-1 "$ph/pics/a.png"
+  desk 12 0 act-1 "$ph/pics/b.png"
+  desk 3 -1 act-1 "$ph/pics/a.png"
+} >"$work/rc"
+colors_from "the first screen of the current activity" "$ph/pics/b.png" "$work/rc"
+{ desk 10 0 act-1 "$ph/pics/a.png" && desk 9 0 act-1 "$ph/pics/b.png"; } >"$work/rc"
+colors_from "the lowest containment when two are on one screen" "$ph/pics/b.png" "$work/rc"
+{ desk 1 0 act-1 "$ph/pics/a.png" org.kde.color && desk 2 1 act-1 "$ph/pics/b.png"; } >"$work/rc"
+colors_from "a screen with a plain colour is passed over for one with a picture" "$ph/pics/b.png" "$work/rc"
+desk 1 0 act-1 "$ph/pics/a.png" org.kde.color >"$work/rc"
+colors_from "with only a plain colour they stay as they are" same "$work/rc"
+desk 1 0 act-1 "file://$ph/pics/two%20words%20%C3%BC%20100%25.png" >"$work/rc"
+colors_from "a file: address with a space, a ü and a %" "$ph/pics/two words ü 100%.png" "$work/rc"
+desk 1 0 act-1 "$ph/pics/two\\swords ü 100%.png" >"$work/rc"
+colors_from "a plain path, as KConfig escapes it, with its % left alone" "$ph/pics/two words ü 100%.png" "$work/rc"
+desk 1 0 act-1 "https://example.com/a.png" >"$work/rc"
+colors_from "an address that isn't a file here changes nothing" same "$work/rc"
+desk 1 0 act-1 "file://$ph/pics/gone.png" >"$work/rc"
+colors_from "a picture that's gone changes nothing" same "$work/rc"
+desk 1 0 act-1 "$ph/pics/Other/" >"$work/rc"
+colors_from "a wallpaper folder's picture with the most pixels" "$ph/pics/Other/contents/images/5120x2880.jpg" "$work/rc"
+desk 1 0 act-1 - >"$work/rc"
+colors_from "the default, through its link, until one's picked" "$ph/pics/Default/contents/images/7680x2160.png" "$work/rc"
+: >"$calls"
+if plasma_colors && [[ ! -s $calls ]]; then
+  pass "plasma colours: the same picture again makes nothing"
+else fail "plasma colours: made again: $(<"$calls")"; fi
+desk 1 0 act-1 "$ph/pics/b.png" >"$work/rc2"
+export PICK_MEANWHILE=$work/rc2
+desk 1 0 act-1 "$ph/pics/a.png" >"$work/rc"
+rm -rf "$ph/schemes" "$ph/state" && cp "$work/rc" "$appletsrc" && : >"$calls"
+if plasma_colors && [[ $(<"$calls") == "matugen $ph/pics/a.png"$'\n'"matugen $ph/pics/b.png" ]]; then
+  pass "plasma colours: one picked while they're made is taken next"
+else fail "plasma colours: picked meanwhile: $(<"$calls")"; fi
+unset PICK_MEANWHILE
+rm -f "$fakes/matugen" "$appletsrc"
+rm -rf "$ph/schemes"
+if ! plasma_colors && [[ ! -e $ph/state/ephemeral/plasma-wallpaper || $(<"$ph/state/ephemeral/plasma-wallpaper") != "$ph/pics/Default"* ]]; then
+  pass "plasma colours: a picture matugen can't read is tried again next time"
+else fail "plasma colours: a failure was written down as done"; fi
+
 if ((failures)); then
   echo "$failures failed" >&2
   exit 1

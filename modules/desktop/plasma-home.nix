@@ -98,30 +98,15 @@
         runtimeInputs = with pkgs; [
           coreutils
           findutils
-          gnused
+          gawk
           matugen
         ];
-        text = ''
-          rc=''${XDG_CONFIG_HOME:-$HOME/.config}/plasma-org.kde.plasma.desktop-appletsrc
-          state=''${XDG_STATE_HOME:-$HOME/.local/state}/ephemeral/plasma-wallpaper
-
-          image=""
-          [[ -f $rc ]] && image=$(sed -n 's|^Image=\(file://\)\{0,1\}||p' "$rc" | head -n 1)
-          # Plasma leaves Image unset until a wallpaper is picked
-          [[ -n $image ]] || image=/run/current-system/sw/share/wallpapers/Next
-          # a wallpaper package, which is a link in the system's profile: take its largest picture
-          if [[ -d $image ]]; then
-            image=$(find -L "$image" -path '*/contents/images/*' -type f | sort -V | tail -n 1)
-          fi
-          [[ -f $image ]] || exit 0
-
-          if [[ $image == "$(cat "$state" 2>/dev/null)" && -f ${schemes}/Wallpaper.colors ]]; then
-            exit 0
-          fi
-          mkdir -p ${schemes} "$(dirname "$state")"
-          matugen image --config ${matugenConfig} --mode dark --source-color-index 0 --quiet "$image"
-          printf '%s\n' "$image" >"$state"
-        '';
+        runtimeEnv = {
+          SCHEMES = schemes;
+          MATUGEN_CONFIG = matugenConfig;
+          DEFAULT_WALLPAPER = "/run/current-system/sw/share/wallpapers/Next";
+        };
+        text = builtins.readFile ./_plasma-wallpaper.sh;
       };
     in
     {
