@@ -1,0 +1,118 @@
+{
+  "error": {
+    "version": "this app doesn't know version {version} of the answer. Restart the app after an update, or use a terminal"
+  },
+  "path": {
+    "encoding": "That name isn't valid text, so it can't be used here. A terminal can."
+  },
+  "app": {
+    "about": "What this machine keeps across a reboot, what the next one wipes, its health and its apps.",
+    "menu": {
+      "title": "Menu",
+      "menu": "Open in Terminal",
+      "find-app": "Find an App",
+      "refresh": "Refresh",
+      "shortcuts": "Keyboard Shortcuts",
+      "about": "About Ephemeral"
+    },
+    "keys": {
+      "find": "Search this page",
+      "find-app": "Find an app",
+      "refresh": "Refresh this page",
+      "system": "System",
+      "kept": "Kept",
+      "lost": "Wiped",
+      "apps": "Apps",
+      "shortcuts": "Show these shortcuts",
+      "close": "Close the window"
+    },
+    "system": {
+      "machine": "This machine",
+      "release": "Config release",
+      "desktop": "Desktop",
+      "kept_about": "What the config lists, not whether each is set up now",
+      "lost_about": "Files outside those written since the last boot",
+      "apps_about": "Apps from the list that are installed"
+    },
+    "health": {
+      "title": "Health",
+      "failure": "Problem",
+      "warning": "Warning",
+      "unknown": "Unclear",
+      "passed": { "one": "{count} check passed", "other": "{count} checks passed" },
+      "skipped": "Some checks were left out"
+    },
+    "backup": {
+      "proof": "Only bringing a file back proves a backup has it."
+    },
+    "restore": {
+      "title": "Bring a file back",
+      "path": "File or folder, such as ~/Documents/notes.txt",
+      "heading": "Bring it back?",
+      "body": "A terminal opens for {path} and lists the snapshots that have it. What's there now is moved aside once you pick one."
+    },
+    "update": {
+      "heading": "Update this machine?",
+      "body": "A terminal opens and rebuilds the system from your config. It asks first about a new release, and asks for your password."
+    },
+    "terminal": {
+      "title": "In a terminal",
+      "update": "Rebuilds with your saved changes, and offers a new release",
+      "versions": "Lists the earlier versions of the system, and goes back to one",
+      "checks": "Runs the ones that need your password too",
+      "menu": "Open in Terminal",
+      "menu_about": "Every Ephemeral command, in a menu",
+      "explore": "Folder by folder, with what's kept in each",
+      "scan": "Looks in the folders only root can read as well, and lists every file",
+      "none": "Run this in a terminal of your own:\n\n{command}",
+      "copy": "Copy Command"
+    },
+    "path": {
+      "title": "Where it is",
+      "copy": "Copy the path",
+      "on": "On: {source}, mounted at {mount} ({type})",
+      "choose_file": "Choose a file",
+      "choose_folder": "Choose a folder"
+    },
+    "check": {
+      "title": "Check a path",
+      "about": "Will a file still be there after a reboot, and is it backed up?"
+    },
+    "keep": {
+      "title": "Entry for keep.nix"
+    },
+    "kept": {
+      "title": "What the config keeps",
+      "places": { "one": "{count} place", "other": "{count} places" },
+      "no_module": "Not known which file",
+      "file": "File",
+      "folder": "Folder"
+    },
+    "wiped": {
+      "about": "This looks through the whole system for files that aren't kept, which can take a minute. It doesn't read your home folder, /tmp or what's in the files.",
+      "look": "Look Now",
+      "rebuilt": {
+        "one": "Show {count} the system usually makes again",
+        "other": "Show {count} the system usually makes again"
+      },
+      "made_again": "made again",
+      "rebuilt_why": "The system usually makes this again, so it doesn't need keeping.",
+      "file": "Wiped file",
+      "in_kept": "Show in Kept"
+    },
+    "apps": {
+      "review": "Review…",
+      "waiting": { "one": "{count} change waits for a rebuild.", "other": "{count} changes wait for a rebuild." },
+      "warned": "Add {app}?"
+    },
+    "review": {
+      "title": "What a rebuild changes",
+      "about": "Apply opens a terminal and rebuilds the system, which asks for your password. It also takes any other change saved in your config.",
+      "changed": "This changed since you looked. Read it again before you apply.",
+      "desktop": "Desktop",
+      "add": { "one": "Add {count} app", "other": "Add {count} apps" },
+      "remove": { "one": "Remove {count} app", "other": "Remove {count} apps" },
+      "download": { "one": "Download {count} app again", "other": "Download {count} apps again" }
+    }
+  }
+}

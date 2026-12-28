@@ -146,6 +146,7 @@ in
     imports = [
       nixos.noctalia-base
       nixos.home-manager
+      nixos.snapshot-dates
     ];
 
     # set here, since syncing it from the shell runs a root helper

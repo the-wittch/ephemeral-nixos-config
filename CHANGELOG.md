@@ -6,7 +6,8 @@ Breaking changes are listed first in each release, with what to do about them. R
 
 ### Added
 
-- The Kept tab of the Ephemeral panel checks a path: whether it survives a reboot, whether the scheduled backup covers it, and why. The Wiped tab's files can be checked the same way. [Keeping things across reboots](docs/persistence.md#checking-a-path-in-the-panel) has more.
+- GNOME and Plasma have an Ephemeral app on the full system, for what the panel does on niri and Umbriel: the machine's health, snapshots and backups, what's kept, what the next reboot wipes, and adding and removing apps. It takes the place of the menu entry that opens `ephemeral tui`, which is on the app's icon and in its menu. `ephemeral.app.enable = false;` leaves it out. [docs/appearance.md](docs/appearance.md#the-ephemeral-app) has more.
+- The Kept tab of the Ephemeral panel checks a path: whether it survives a reboot, whether the scheduled backup covers it, and why. The Wiped tab's files can be checked the same way. [Keeping things across reboots](docs/persistence.md#checking-a-path-in-the-app-or-the-panel) has more.
 - The panel searches what's kept and what's wiped, and the Apps tab shows installed apps, all of them or only what's waiting for a rebuild, with a list of what Apply will change.
 - `ephemeral apps list --json` has each app's `state`, the desktop the list is for, and whether a change needs sudo. `ephemeral doctor --json` marks what only needs time as `waiting`, and `ephemeral doctor lost --json` counts what it found and takes `--limit`. A path in `ephemeral persistence export` has `keep`, its entry for `keep.nix` or why there's none.
 

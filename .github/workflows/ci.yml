@@ -243,7 +243,7 @@ jobs:
           done
           nix build --no-link -L "${attrs[@]}"
 
-  # Beside boot-test, so the PR doesn't wait longer: the desktops GNOME's test doesn't cover,
+  # Beside boot-test, so the PR doesn't wait longer: logging in on each desktop,
   # updating from older releases, and the tests that need a second machine or a TPM. These three
   # and boot-test are about the same length, some 20 minutes; each test keeps its own limit.
   more-boot-tests:
@@ -260,7 +260,7 @@ jobs:
             # name:minutes; each test's limit is about three times what it usually takes
             # niri builds Luciole from source until NixOS's cache has it, about 10 minutes,
             # and Umbriel reuses that build; both also log in, a few minutes with software rendering
-            tests: desktop-boot-plasma:15 desktop-boot-niri:35 desktop-boot-umbriel:30
+            tests: desktop-boot-gnome:15 desktop-boot-plasma:15 desktop-boot-niri:35 desktop-boot-umbriel:30
           - group: unlocking
             # secure-boot turns it on after updating from the previous release
             tests: tpm-unlock:15 remote-unlock:20 remote-unlock-sealed:20 network-filter:15 secure-boot:20
@@ -268,7 +268,7 @@ jobs:
             # the four upgrade tests share the older releases' systems
             tests: upgrade:10 upgrade-major:10 upgrade-boot:10 upgrade-boot-major:10 profile-switch:15 backups:20
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

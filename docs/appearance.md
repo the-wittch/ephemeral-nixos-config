@@ -48,6 +48,27 @@ On the full system, Plasma is set up with [plasma-manager](https://github.com/ni
 
 Settings plasma-manager doesn't set stay yours to change in System Settings.
 
+## The Ephemeral app
+
+On the full system, GNOME and Plasma have an app for what the [panel](#niri-and-umbriel) does on niri and Umbriel. Open Ephemeral from the app menu. It has four pages:
+
+- **System** has the checks `ephemeral doctor` can run without your password, the last snapshot and the last scheduled backup. It brings a file back from a snapshot, updates the machine and opens the other commands.
+- **Kept** checks any path you type or choose, and lists what the config keeps by the module that says so ([Checking a path](persistence.md#checking-a-path-in-the-app-or-the-panel)).
+- **Wiped** lists what the next reboot removes. It only looks when you press **Look Now**. A file you pick there shows the `keep.nix` entry for it, to copy.
+- **Apps** adds and removes your apps ([Apps](features.md#apps)). **Review…** lists everything a rebuild will change, and Apply is in there. If the list changed since you looked, it shows the new one first.
+
+`Ctrl+1` to `Ctrl+4` switch pages, `Ctrl+F` searches the page, `Ctrl+K` finds an app and `Ctrl+R` reads the page again. The menu has the rest. Right-click the app's icon for `ephemeral tui` in a terminal, which it takes the place of in the app menu.
+
+The app never asks for your password. What needs it opens in a terminal, in the one `$TERMINAL` names or else one it finds, and the command asks there. The app doesn't know when that command is done, so it reads the picks, files and backups again each time you come back to its window; **Refresh** does the rest. It does nothing while it's closed, except finish saving a pick.
+
+To leave it out and have `ephemeral tui` in the app menu again:
+
+```nix
+{
+  flake.modules.nixos.pc.ephemeral.app.enable = false;
+}
+```
+
 ## niri and Umbriel
 
 Windows open and close the way the boot splash's snowflake does: a closing window turns into small squares, which shrink and fade in a random order within a fifth of a second, and an opening one gathers out of them. Both compositors run the same shader, from `modules/desktop/dissolve/`.
@@ -93,7 +114,7 @@ default_extent_fraction = 0.5
 On the full system, the wallpaper's snowflake in Noctalia's bar, with a couple of bands knocked sideways and a few pixels breaking off, opens the Ephemeral panel. The control centre is the button next to it. The panel has four tabs:
 
 - **System** sums up what `ephemeral doctor` finds, with the hint for each warning a click away, and shows the last snapshot and the last scheduled backup. A box brings a file back from a snapshot ([Snapshots](features.md#snapshots)).
-- **Kept** lists what survives a reboot. Type a path at the top to check any file: whether it's still there after a reboot, and whether the scheduled backup has it ([Checking a path in the panel](persistence.md#checking-a-path-in-the-panel)).
+- **Kept** lists what survives a reboot. Type a path at the top to check any file: whether it's still there after a reboot, and whether the scheduled backup has it ([Checking a path](persistence.md#checking-a-path-in-the-app-or-the-panel)).
 - **Wiped** lists what the next reboot removes, with the `keep.nix` entry for keeping any of it. It looks when you open the tab, and without your password it can't look everywhere; **Full scan** can. While the previous boot's files are still on the disk, **View previous boot** shows them ([After a reboot](persistence.md#after-a-reboot)).
 - **Apps** adds and removes your apps ([Apps](features.md#apps)).
 

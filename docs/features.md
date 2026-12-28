@@ -12,7 +12,7 @@ ephemeral snapshot restore ~/path/to/file
 
 It lists the snapshots that have it, with their dates, and puts back the one you pick. What's there now is moved aside first, to `<name>.before-restore-<time>`, so the restore can be undone. It works for your home folder and anything on `/persist`; for another kept path, give where it's kept, such as `/persist/var/lib/bluetooth`, and reboot afterwards, since the system keeps using the old one until then. `sudo snapper -c persist list` shows every snapshot.
 
-On the full system with niri or Umbriel, right-click a file or folder in the file manager and choose **Scripts → Restore from a snapshot**, or right-click a folder's empty space to restore that folder; the restore opens in a terminal. The System tab of the [Ephemeral panel](appearance.md#niri-and-umbriel) also has a box for the path, shows when the last snapshot was taken, and warns when they've stopped.
+On the full system with niri or Umbriel, right-click a file or folder in the file manager and choose **Scripts → Restore from a snapshot**, or right-click a folder's empty space to restore that folder; the restore opens in a terminal. The System page of the [Ephemeral app](appearance.md#the-ephemeral-app) on GNOME and Plasma, or of the [Ephemeral panel](appearance.md#niri-and-umbriel) on the other two, has a box for the path, shows when the last snapshot was taken, and warns when they've stopped.
 
 Only root can read them, because old snapshots still contain old password hashes and keys. Exclude `/persist/.snapshots` from Borg or any other backup of `/persist`, or every snapshot is backed up again. The small install has no snapshots.
 
@@ -213,7 +213,7 @@ ephemeral apps remove vlc
 ephemeral apps apply           # rebuild, so the changes are installed
 ```
 
-On niri and Umbriel, the Apps tab of the [Ephemeral panel](appearance.md#niri-and-umbriel) does the same with buttons. Add and Remove only change your picks in `apps.json`, and an app with a warning shows it and asks first. What the next rebuild will do with them is listed above the apps, each can be undone, and Apply opens the rebuild in a terminal. In Noctalia's launcher, `/app` and part of a name finds an app, and Enter adds or removes it.
+The Apps page of the [Ephemeral app](appearance.md#the-ephemeral-app) on GNOME and Plasma, and of the [Ephemeral panel](appearance.md#niri-and-umbriel) on niri and Umbriel, does the same with buttons. Add and Remove only change your picks in `apps.json`, and an app with a warning shows it and asks first. What the next rebuild will do with them is listed above the apps, each can be undone, and Apply opens the rebuild in a terminal. In Noctalia's launcher, `/app` and part of a name finds an app, and Enter adds or removes it.
 
 `ephemeral apps list --json` prints the list for scripts: each app's `id`, `label`, `category`, `description`, `unfree`, `flatpak`, `warn`, `default`, `picked` (in `apps.json`), `installed` (in the system that's running now), `flatpak_installed` (whether the Flatpak itself is there: true, false, or null when that isn't known or the app isn't one), and `state`, what those come to: `installed`, `available`, `add` or `remove` at the next rebuild, `download` for a Flatpak that's in the system but didn't download, which a rebuild tries again, or `unknown`. Next to `apps` it has `desktop`, the one the list is for, `running_desktop`, the one running now, and `needs_sudo`, whether changing the picks takes your password.
 

@@ -1,6 +1,7 @@
-# The boot test runs GNOME; these boot the other desktops and log in, through the display manager's
+# The boot test runs GNOME and doesn't log in; these boot each desktop and do, through the display manager's
 # autologin rather than typing into the greeter. On niri and Umbriel the test checks that the shell
-# comes up with the Ephemeral plugin loaded, on Plasma that the colours follow the wallpaper.
+# comes up with the Ephemeral plugin loaded, on GNOME and Plasma that the Ephemeral app works, and on
+# Plasma also that the colours follow the wallpaper.
 { config, lib, ... }:
 let
   nixos = config.ephemeral.aspects.nixos;
@@ -22,7 +23,7 @@ let
       name = "desktop-boot-${desktop}";
       # it usually takes a minute, and the login a few more with software rendering
       globalTimeout = 1200;
-      enableOCR = desktop == "umbriel";
+      enableOCR = desktop != "niri";
       node.pkgsReadOnly = false;
 
       nodes.machine =
@@ -53,7 +54,7 @@ let
               }
               .${desktop};
           };
-          services.displayManager.autoLogin = lib.mkIf (desktop == "plasma") {
+          services.displayManager.autoLogin = lib.mkIf (!hasNoctalia) {
             enable = true;
             user = "alice";
           };
@@ -71,6 +72,7 @@ let
 
       testScript = ''
         from datetime import timedelta
+        desktop = "${desktop}"
 
         def boot_is_clean(boot):
             machine.wait_for_unit("multi-user.target")
@@ -131,6 +133,13 @@ let
             no_user_unit_failed()
             machine.screenshot("session")
       ''
+      + lib.optionalString (desktop == "gnome") ''
+
+        with subtest("the session starts"):
+            machine.wait_until_succeeds(user("systemctl --user is-active --quiet graphical-session.target"), timeout=timedelta(seconds=300))
+            no_user_unit_failed()
+      ''
+      + lib.optionalString (!hasNoctalia) (builtins.readFile ./_app-session.py)
       + lib.optionalString hasNoctalia ''
 
         with subtest("the session starts, with Noctalia and its Ephemeral plugin"):
@@ -250,7 +259,7 @@ in
   perSystem =
     { pkgs, ... }:
     {
-      checks = lib.genAttrs' [ "plasma" "niri" "umbriel" ] (
+      checks = lib.genAttrs' [ "gnome" "plasma" "niri" "umbriel" ] (
         desktop: lib.nameValuePair "desktop-boot-${desktop}" (test pkgs desktop)
       );
     };
