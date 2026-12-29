@@ -96,7 +96,7 @@ func (r Review) Footer(width int) string {
 // Button is a line that does something when enter is pressed on it.
 func Button(on bool, text, help string) string {
 	if on {
-		return "  " + style.Selected.Render(Mark(true)+text) + style.MutedS.Render("  "+help)
+		return "  " + style.Select(Mark(true)+text) + style.MutedS.Render("  "+help)
 	}
 	return "    " + text
 }

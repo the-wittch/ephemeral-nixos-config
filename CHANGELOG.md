@@ -2,6 +2,28 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 7.4.0
+
+### Added
+
+- Five more wallpapers on the full system: Minimal, Ambient, Dissolve, Monochrome and Light. The one you have stays. [Appearance](docs/appearance.md#wallpaper) says how to pick one on each desktop.
+- The Ephemeral app and panel have the snowflake as their icon.
+- [Palette](docs/palette.md), with the colours for a theme or picture of your own.
+- On a light terminal, `EPHEMERAL_THEME=light` gives the `ephemeral` commands colours that read there. They also go by `COLORFGBG`.
+
+### Changed
+
+- The System page of the Ephemeral app and panel starts with what needs attention, and shows what to run about it.
+- On niri and Umbriel, the focused window's border is lavender. [Appearance](docs/appearance.md) has the lines for another colour.
+- `ephemeral doctor` colours its marks on a terminal.
+
+### Fixed
+
+- On niri, `Mod+T` opens Ghostty. It started Alacritty, which isn't installed.
+- On niri and Umbriel, GTK apps have all their icons.
+- On a light terminal, the answer that isn't selected can be read.
+- On GNOME, the welcome notice no longer shows on the login screen too.
+
 ## 7.3.3
 
 ### Fixed

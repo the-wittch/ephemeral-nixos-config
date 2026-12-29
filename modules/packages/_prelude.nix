@@ -60,8 +60,7 @@ in
   let
     t = (lib.importJSON ../branding/tokens.json).terminal;
     ink = (lib.importJSON ../branding/tokens.json).surfaces.ink.ansi256;
-    c = name: t.${name}.ansi256;
-    vars = {
+    vars = c: onAccent: onLine: {
       colour_accent = c "brandPrimary";
       colour_muted = c "muted";
       colour_line = c "line";
@@ -73,8 +72,9 @@ in
       GUM_CHOOSE_HEADER_FOREGROUND = c "muted";
       GUM_CONFIRM_PROMPT_FOREGROUND = c "brandPrimary";
       GUM_CONFIRM_SELECTED_BACKGROUND = c "brandPrimary";
-      GUM_CONFIRM_SELECTED_FOREGROUND = ink;
+      GUM_CONFIRM_SELECTED_FOREGROUND = onAccent;
       GUM_CONFIRM_UNSELECTED_BACKGROUND = c "line";
+      GUM_CONFIRM_UNSELECTED_FOREGROUND = onLine;
       GUM_INPUT_CURSOR_FOREGROUND = c "brandPrimary";
       GUM_INPUT_PROMPT_FOREGROUND = c "brandPrimary";
       GUM_INPUT_HEADER_FOREGROUND = c "muted";
@@ -86,14 +86,17 @@ in
       GUM_FILTER_HEADER_FOREGROUND = c "muted";
       GUM_SPIN_SPINNER_FOREGROUND = c "brandPrimary";
     };
+    set = lib.flip lib.pipe [
+      (lib.mapAttrsToList (k: v: if lib.hasPrefix "GUM_" k then "export ${k}=${v}\n" else "${k}=${v}\n"))
+      lib.concatStrings
+    ];
   in
-  "# shellcheck disable=SC2034\n{\n"
-  + lib.concatStrings (
-    lib.mapAttrsToList (
-      k: v: if lib.hasPrefix "GUM_" k then "export ${k}=${v}\n" else "${k}=${v}\n"
-    ) vars
-  )
-  + "}\n"
+  # light or dark as the ephemeral command decides it (dark in style.go)
+  "# shellcheck disable=SC2034\nif [[ \${EPHEMERAL_THEME-} == light || \${EPHEMERAL_THEME-} != dark && \${COLORFGBG-} =~ (^|\\;)(7|9|1[0-5])$ ]]; then\n"
+  + set (vars (name: t.${name}.ansi256Light) "231" "236")
+  + "else\n"
+  + set (vars (name: t.${name}.ansi256) ink "254")
+  + "fi\n"
 )
 + lib.concatMapStrings (name: builtins.readFile (libDir + "/${name}")) (
   lib.filter (lib.hasSuffix ".sh") (lib.attrNames (builtins.readDir libDir))

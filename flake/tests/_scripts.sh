@@ -335,6 +335,26 @@ if bash -c "set -euo pipefail; $(cat "$PRELUDE"); [[ \$(display_manager '$dms/gd
   pass "lib: display_manager reads gdm through its start script, greetd, none and an unknown one"
 else fail "lib: display_manager: $(cat "$work/out")"; fi
 
+# the shell commands go by the same light or dark as style.go, whose test has these cases too
+shades=ok
+while IFS='|' read -r theme fgbg want; do
+  accent=$(EPHEMERAL_THEME=$theme COLORFGBG=$fgbg bash -c "$(cat "$PRELUDE"); printf %s \"\$colour_accent\"" 2>/dev/null)
+  [[ $accent == "$want" ]] || shades="EPHEMERAL_THEME='$theme' COLORFGBG='$fgbg': accent $accent, not $want"
+done <<'CASES'
+||183
+|15;0|183
+|0;15|61
+|0;7|61
+|7;8|183
+|7|61
+|12;default;0|183
+|nonsense|183
+light|15;0|61
+dark|0;15|183
+auto|0;15|61
+CASES
+if [[ $shades == ok ]]; then pass "lib: light or dark from EPHEMERAL_THEME and COLORFGBG"; else fail "lib: $shades"; fi
+
 # update from GNOME: to Umbriel's greetd it boots, to GNOME again it switches live
 rm -rf "$work/live" && system_at "$work/live/run/current-system" gdm gnome
 flake_at v4.0.0

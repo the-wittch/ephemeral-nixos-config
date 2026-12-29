@@ -38,24 +38,7 @@ in
             name = "Ephemeral";
             author = "Ephemeral Nix, from https://ephemeral-nix.sh";
             variant = "dark";
-            palette = {
-              base00 = c "background";
-              base01 = c "surface";
-              base02 = c "surfaceSelected";
-              base03 = c "faint";
-              base04 = c "muted";
-              base05 = c "text";
-              base06 = c "textStrong";
-              base07 = c "textStrong";
-              base08 = c "critical";
-              base09 = c "pink";
-              base0A = c "warning";
-              base0B = c "success";
-              base0C = c "brandSecondary";
-              base0D = c "brandPrimary";
-              base0E = c "brandHighlight";
-              base0F = c "line";
-            };
+            palette = lib.mapAttrs (_: c) (import ./branding/_base16.nix);
           };
         image = "${config.ephemeral.wallpaper}/share/backgrounds/ephemeral/wallpaper.png";
 

@@ -349,7 +349,7 @@ func (m Model) screen() string {
 			if i == m.cursor {
 				cursorLine = len(body)
 				// the mark carries the selection without colour
-				line = "  " + style.Selected.Render(style.KeyS.Render(style.G.Cursor)+" "+r.it.title)
+				line = "  " + style.Select(style.KeyS.Render(style.G.Cursor)+" "+r.it.title)
 			}
 			body = append(body, line)
 		}

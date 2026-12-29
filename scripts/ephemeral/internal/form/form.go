@@ -485,12 +485,14 @@ func (m model) row(i, labels int) []string {
 				continue
 			}
 			text := o.Label
+			help := ""
 			if o.Help != "" {
-				text += style.MutedS.Render("  " + o.Help)
+				help = "  " + o.Help
 			}
 			if j == m.option {
-				text = style.Selected.Render(screen.Mark(true) + text)
+				text = style.Select(screen.Mark(true) + text + help)
 			} else {
+				text += style.MutedS.Render(help)
 				text = "  " + text
 			}
 			below = append(below, strings.Repeat(" ", 8)+text)

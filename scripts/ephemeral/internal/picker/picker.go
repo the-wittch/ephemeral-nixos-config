@@ -350,7 +350,7 @@ func (m model) menuLines() []string {
 		case i != m.menu:
 			rows[i] = "  " + r
 		case m.step == browsing || m.step == leaving:
-			rows[i] = style.Selected.Render(screen.Mark(true) + r)
+			rows[i] = style.Select(screen.Mark(true) + r)
 		default:
 			rows[i] = "  " + style.Bold.Render(r)
 		}

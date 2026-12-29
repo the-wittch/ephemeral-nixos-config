@@ -3,8 +3,8 @@
 from . import model
 from .widgets import Group, Gtk, button, copy, label, row
 
-SURVIVES = {"persistent": "good", "ephemeral": "bad", "mixed": "unclear", "unverified": "warning", "unknown": "unclear"}
-BACKUP = {"included": "good", "partial": "unclear", "excluded": "bad", "not-configured": "bad", "unknown": "unclear"}
+SURVIVES = {"persistent": "good", "ephemeral": "bad", "mixed": "unclear", "unverified": "bad", "unknown": "unclear"}
+BACKUP = {"included": "good", "partial": "unclear", "excluded": "warning", "not-configured": "warning", "unknown": "unclear"}
 
 
 def _survives(tr, facts, asked):

@@ -124,8 +124,9 @@ let
             seen = []
             for source, name in [("${picture "red" "#d01010"}", "red.png"), ("${picture "blue" "#1030d0"}", "deep blue.png")]:
                 machine.succeed(f"runuser -u alice -- install -D -m 644 {source} '/home/alice/Pictures/{name}'")
+                # Plasma can be too busy to answer the first time; --collect forgets that try
                 machine.wait_until_succeeds(
-                    user(f"systemd-run --user --wait --quiet plasma-apply-wallpaperimage '/home/alice/Pictures/{name}'"),
+                    user(f"systemd-run --user --wait --collect --quiet plasma-apply-wallpaperimage '/home/alice/Pictures/{name}'"),
                     timeout=timedelta(seconds=60),
                 )
                 machine.wait_until_succeeds(f"grep -qxF '/home/alice/Pictures/{name}' {state}", timeout=timedelta(seconds=60))

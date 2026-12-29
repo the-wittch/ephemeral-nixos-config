@@ -245,14 +245,16 @@ local function muted(text, props)
 end
 
 local function heading(text)
-  return ui.label({ text = text, fontSize = 12, color = "primary", flexGrow = 1 })
+  return ui.label({ text = text, fontWeight = "bold", color = "on_surface", flexGrow = 1 })
 end
 
--- Noctalia's theme has no role for a warning, so its colour is tokens.json's; the noctalia-plugin
--- check compares them
+-- Noctalia's theme has no role for a warning or for something that's right, so their colours are
+-- tokens.json's; the noctalia-plugin check compares them
 local function glyph(name, color, size)
   if color == "warning" then
     color = noctalia.isDarkMode() and "#f0c27a" or "#8a5d0f"
+  elseif color == "success" then
+    color = noctalia.isDarkMode() and "#a6e3a1" or "#2e7d32"
   end
   return ui.glyph({ name = name, size = size or 14, color = color or "on_surface_variant" })
 end
@@ -370,7 +372,7 @@ local function snapshotStatus()
   elseif data.last == 0 then
     return note("clock", nil, tr("snapshots.first"))
   end
-  return note("camera", "primary", tr("snapshots.last", { when = when, count = tonumber(data.count) or "?" }))
+  return note("camera", nil, tr("snapshots.last", { when = when, count = tonumber(data.count) or "?" }))
 end
 
 local function backupStatus()
@@ -391,7 +393,7 @@ local function backupStatus()
     end
     return note("alert-triangle", "error", text, { color = "error" })
   elseif backup.last_success then
-    return note("database", "primary", tr("backup.last", { when = lib.when(backup.last_success) }))
+    return note("database", nil, tr("backup.last", { when = lib.when(backup.last_success) }))
   end
   return note("database", nil, tr("backup.never"))
 end
@@ -439,7 +441,7 @@ local looks = {
   unknown = { "help-circle", "tertiary" },
 }
 
--- one check that isn't right; its details and hint are a click away
+-- one check that isn't right, with what to do about it; the rest of it is a click away
 local function issueRow(check, kind, key)
   local text = kind == "unknown" and tr("health.unknown_status", { message = check.message, status = lib.clean(check.status) }) or check.message
   local extra = {}
@@ -450,7 +452,11 @@ local function issueRow(check, kind, key)
     table.insert(extra, muted(check.hint, { fontSize = 12, maxLines = 8 }))
   end
   local open = openIssues[check.message]
-  local cells = { glyph(looks[kind][1], looks[kind][2]), label(text, { flexGrow = 1, maxLines = open and 8 or 2 }) }
+  local said = { label(text, { maxLines = open and 8 or 2 }) }
+  if not open and type(check.hint) == "string" then
+    table.insert(said, muted(check.hint, { fontSize = 12, maxLines = 3 }))
+  end
+  local cells = { glyph(looks[kind][1], looks[kind][2]), ui.column({ gap = 2, flexGrow = 1 }, said) }
   if #extra == 0 then
     return ui.row({ key = key, gap = 8, align = "start", paddingV = 2 }, cells)
   end
@@ -499,7 +505,7 @@ local function healthSection()
   if data.complete ~= true then
     table.insert(words, tr("health.limited"))
   end
-  local look = #sorted.failure > 0 and looks.failure or good and { "circle-check", "primary" } or looks.warning
+  local look = #sorted.failure > 0 and looks.failure or good and { "circle-check", "success" } or looks.warning
   local parts = {
     ui.row({ gap = 8, align = "center" }, {
       glyph(look[1], look[2], 18),
@@ -547,7 +553,7 @@ local function tabLine(id, name, text)
   return ui.row({ key = "go:" .. id, gap = 8, align = "center", paddingV = 2, onClick = function()
     select(id)
   end }, {
-    ui.glyph({ name = name, size = 14, color = "primary" }),
+    glyph(name),
     label(tr("system." .. id), { maxLines = 1, flexGrow = 1 }),
     muted(text, { maxLines = 1 }),
     glyph("chevron-right"),
@@ -602,15 +608,15 @@ end
 ---- Check a path
 
 local answers = {
-  persistent = { "circle-check", "primary" },
+  persistent = { "circle-check", "success" },
   ephemeral = { "circle-x", "error" },
   mixed = { "circle-dashed", "tertiary" },
   unverified = { "alert-triangle", "error" },
   unknown = { "help-circle", "tertiary" },
-  included = { "circle-check", "primary" },
+  included = { "circle-check", "success" },
   partial = { "circle-dashed", "tertiary" },
-  excluded = { "circle-x", "error" },
-  ["not-configured"] = { "circle-x", "error" },
+  excluded = { "circle-x", "warning" },
+  ["not-configured"] = { "circle-x", "warning" },
 }
 
 -- a question, the answer in a few words, and why
@@ -789,7 +795,7 @@ local function keptTab()
     end))
     return ui.column({ gap = 12 }, children)
   end
-  table.insert(children, note("home", "primary", tr(kept.home and "kept.home" or "kept.no_home")))
+  table.insert(children, note("home", nil, tr(kept.home and "kept.home" or "kept.no_home")))
   table.insert(children, muted(tr("kept.explain")))
   table.insert(children, search("kept-search", keptQuery, tr("kept.search"), function(text)
     keptQuery = text
@@ -946,6 +952,13 @@ local function lostTab()
     table.insert(children, note(permission and "lock" or "alert-triangle", "tertiary", tr(permission and "lost.incomplete" or "lost.incomplete_error")))
   end
 
+  -- another boot's files, apart from the list of this one's
+  local health = got.health and got.health.data
+  if health and type(health.previous_root_until) == "string" then
+    table.insert(children, note("history", nil, tr("lost.previous", { ["until"] = lib.when(health.previous_root_until) }), { fontSize = 12, maxLines = 6 }))
+    table.insert(children, ui.separator({}))
+  end
+
   local words = string.lower(lib.trim(lostQuery))
   local unlisted = lost.unlisted or 0
   if unlisted > 0 then
@@ -1013,11 +1026,6 @@ local function lostTab()
       end, { variant = "ghost" }) or nil,
     }))
   end
-
-  local health = got.health and got.health.data
-  if health and type(health.previous_root_until) == "string" then
-    table.insert(children, note("history", "primary", tr("lost.previous", { ["until"] = lib.when(health.previous_root_until) }), { maxLines = 6 }))
-  end
   return ui.column({ gap = 10 }, children)
 end
 
@@ -1045,7 +1053,15 @@ local function choice(app)
   return "apps.add", "plus"
 end
 
-local appGlyphs = { installed = "circle-check", add = "plus", remove = "minus", download = "refresh", unknown = "help-circle", available = "package" }
+-- by the app's state: what's there, what a rebuild will change, and what isn't known look different
+local appLooks = {
+  installed = { "circle-check", "success" },
+  add = { "clock-plus", "tertiary" },
+  remove = { "clock-minus", "tertiary" },
+  download = { "alert-triangle", "warning" },
+  unknown = { "help-circle", "tertiary" },
+  available = { "package" },
+}
 
 local function appRow(app)
   local state = lib.appState(app)
@@ -1082,7 +1098,7 @@ local function appRow(app)
     end, { variant = "ghost" })
   end
   local cells = {
-    ui.glyph({ name = appGlyphs[state], size = 16, color = (state == "available" or state == "unknown") and "on_surface_variant" or "primary" }),
+    glyph(appLooks[state][1], appLooks[state][2], 16),
     ui.column({ gap = 2, flexGrow = 1 }, about),
   }
   if right then
@@ -1165,8 +1181,8 @@ local function appsTop()
     table.insert(filters, ui.button({
       key = "filter:" .. id,
       text = tr("apps.filter_" .. id, { count = pending }),
-      variant = appFilter == id and "secondary" or "ghost",
-      selected = appFilter == id,
+      -- outlined: Apply is the only filled one here, and `selected` would fill this too
+      variant = appFilter == id and "outline" or "ghost",
       controlSize = "sm",
       flexGrow = 1,
       onClick = function()
@@ -1336,7 +1352,7 @@ render = function()
   local parts = {
     ui.row({ key = "title", gap = 10, align = "center" }, {
       ui.image({ path = "snowflake-panel.png", width = 20, height = 20 }),
-      ui.label({ text = tr("title"), fontSize = 16, fontWeight = "bold", color = "on_surface" }),
+      ui.label({ text = tr("title"), fontSize = 18, fontWeight = "bold", color = "on_surface" }),
       muted(release .. " · " .. desktop, { fontSize = 12, maxLines = 1, flexGrow = 1 }),
       ui.button({ glyph = "x", variant = "ghost", controlSize = "sm", tooltip = tr("close"), onClick = function()
         panel.close()
@@ -1354,7 +1370,7 @@ render = function()
   table.insert(parts, ui.column({ key = "actions:" .. tab, gap = 6 }, {
     ui.separator({}),
     ui.row({ gap = 8, align = "center" }, current.actions()),
-    muted(tr("terminal.actions"), { fontSize = 11, maxLines = 2 }),
+    muted(tr("terminal.actions"), { fontSize = 12, maxLines = 2 }),
   }))
   panel.render(ui.column({ flexGrow = 1, gap = 10 }, parts))
 end

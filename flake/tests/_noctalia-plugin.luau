@@ -441,7 +441,7 @@ test("health: a warning is amber, in the shade that reads on a dark theme or a l
   same(host.colors("alert-triangle"), "#8a5d0f #8a5d0f", "on a light theme")
 end)
 
-test("health: the first snapshot's wait isn't a warning, and hints open on a click", function()
+test("health: the first snapshot's wait isn't a warning, and details open on a click", function()
   local host = health({
     { status = "warning", waiting = true, message = "no snapshot yet" },
     { status = "warning", message = "Secure Boot is off", hint = "turn it on", details = { "a detail" } },
@@ -449,7 +449,8 @@ test("health: the first snapshot's wait isn't a warning, and hints open on a cli
   }, true)
   host.must("1 problem · 1 warning")
   host.must("Only needs time: no snapshot yet")
-  host.mustNot("turn it on")
+  host.must("turn it on")
+  host.mustNot("a detail")
   host.click("Secure Boot is off")
   host.must("turn it on")
   host.must("a detail")
@@ -700,7 +701,7 @@ test("Apply: what was changed elsewhere since is reviewed first, and an unchange
     host.answer(list, now)
     same(#host.terminal, 0, "terminals with " .. what)
     host.must("This changed since you looked")
-    same(host.find("Pending (" .. (what == "one more, from a terminal" and 2 or 1) .. ")").props.selected, true, "Pending")
+    same(host.find("Pending (" .. (what == "one more, from a terminal" and 2 or 1) .. ")").props.variant, "outline", "Pending")
     old.props.onClick()
     same(#host.terminal, 0, "terminals from the button of the old review")
     -- read, and pressed again
@@ -1133,6 +1134,8 @@ test("check: both answers, for every class the command has and one it doesn't", 
   host.must("leaves it out")
   ask("/var/lib/x", { classification = "unverified", declared_in = { "modules/x.nix" } })
   host.must("No, though it should")
+  -- what's lost against expectation doesn't look milder than what's lost anyway
+  same(host.colors("alert-triangle"), "error", "the colour of a path that should be kept and isn't")
   host.must("sudo ephemeral persistence audit")
   ask("/etc", { classification = "mixed", type = "directory", kept_inside = { "/etc/machine-id" }, backup_coverage = "partial" })
   host.must("Kept inside it: /etc/machine-id")

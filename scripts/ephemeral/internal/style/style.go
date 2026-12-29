@@ -55,26 +55,26 @@ func (t Token) Color() color.Color {
 	return t.Light.pick()
 }
 
-// a token: the site's value in true colour, the installer's 256- and 16-colour slots for the
-// same hue, and a darker one for light terminals
-func token(dark, light, c256, c16 string) Token {
+// a token: the site's value in true colour and a darker one for light terminals, the 256-colour
+// slots for both, and the 16-colour one for the same hue, which the terminal picks the shade of
+func token(dark, light, c256, light256, c16 string) Token {
 	return Token{
 		Dark:  Shades{TrueColor: dark, ANSI256: c256, ANSI: c16},
-		Light: Shades{TrueColor: light, ANSI256: c256, ANSI: c16},
+		Light: Shades{TrueColor: light, ANSI256: light256, ANSI: c16},
 	}
 }
 
 var (
-	Muted           = token("#9a97b3", "#625e7a", "103", "8")
-	Faint           = token("#817e9e", "#76738c", "60", "8")
-	Line            = token("#363349", "#d4d1e2", "237", "8")
-	SurfaceSelected = token("#24213a", "#e9e5f7", "236", "0")
-	BrandPrimary    = token("#c4a0fb", "#6f4bc0", "183", "5")
-	BrandSecondary  = token("#8cc8f2", "#2f6f9e", "117", "4")
-	BrandHighlight  = token("#7a7cf0", "#4d50c4", "105", "4")
-	Success         = token("#a6e3a1", "#2e7d32", "151", "2")
-	Warning         = token("#f0c27a", "#8a5d0f", "222", "3")
-	Critical        = token("#f0919b", "#b4323f", "210", "1")
+	Muted           = token("#9a97b3", "#625e7a", "103", "60", "8")
+	Faint           = token("#817e9e", "#76738c", "244", "243", "8")
+	Line            = token("#363349", "#d4d1e2", "237", "188", "8")
+	SurfaceSelected = token("#24213a", "#e9e5f7", "236", "255", "0")
+	BrandPrimary    = token("#c4a0fb", "#6f4bc0", "183", "61", "5")
+	BrandSecondary  = token("#8cc8f2", "#2f6f9e", "117", "25", "4")
+	BrandHighlight  = token("#7a7cf0", "#4d50c4", "105", "62", "4")
+	Success         = token("#a6e3a1", "#2e7d32", "151", "28", "2")
+	Warning         = token("#f0c27a", "#8a5d0f", "222", "94", "3")
+	Critical        = token("#f0919b", "#b4323f", "210", "131", "1")
 	Unknown         = Faint
 )
 
@@ -127,6 +127,13 @@ func Classes() map[string]Class {
 		"unknown":    {G.Unknown, "UNKNOWN", lipgloss.NewStyle().Foreground(Unknown.Color())},
 		"unverified": {G.Unverified, "UNVERIFIED", lipgloss.NewStyle().Foreground(Critical.Color())},
 	}
+}
+
+// Select is a line with the cursor on it. Lip Gloss ends every style in the line with a reset,
+// which would end the background too, so it starts again after each.
+func Select(line string) string {
+	start, _, _ := strings.Cut(Selected.Render("x"), "x")
+	return Selected.Render(strings.ReplaceAll(line, "\x1b[m", "\x1b[m"+start))
 }
 
 // Fit cuts a line, styled or not, to a width.

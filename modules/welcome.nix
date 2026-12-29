@@ -14,7 +14,11 @@
         description = "Say where to start, once";
         wantedBy = [ "graphical-session.target" ];
         after = [ "graphical-session.target" ];
-        unitConfig.ConditionPathExists = "!%S/ephemeral/welcomed";
+        unitConfig = {
+          # GDM's login screen is a session too
+          ConditionUser = config.ephemeral.settings.username;
+          ConditionPathExists = "!%S/ephemeral/welcomed";
+        };
         serviceConfig.Type = "oneshot";
         path = [
           pkgs.glib

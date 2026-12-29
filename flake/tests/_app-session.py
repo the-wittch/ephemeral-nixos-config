@@ -71,7 +71,8 @@ with subtest("the Ephemeral app opens from the menu, shows this machine, and sav
     had = states()
     assert had["keepassxc"] == "available", f"before: {had}"
     machine.send_chars("keepassxc")
-    see("offline password manager", "app-apps")
+    # its row; the search has it in small letters
+    see("KeePassXC", "app-apps")
     # over Refresh, the filters and Review
     press("tab", 4)
     press("ret")

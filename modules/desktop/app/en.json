@@ -29,14 +29,13 @@
     },
     "system": {
       "machine": "This machine",
-      "release": "Config release",
-      "desktop": "Desktop",
+      "running": "Ephemeral config {release}, {desktop}",
+      "reboot": "What stays and what goes",
       "kept_about": "What the config lists, not whether each is set up now",
       "lost_about": "Files outside those written since the last boot",
       "apps_about": "Apps from the list that are installed"
     },
     "health": {
-      "title": "Health",
       "failure": "Problem",
       "warning": "Warning",
       "unknown": "Unclear",

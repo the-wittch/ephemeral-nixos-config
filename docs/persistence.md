@@ -137,7 +137,9 @@ A field that can't be known is null, never left out. File contents are never rea
 
 A reinstall erases the whole disk, `/persist` included. Make a [backup](backup.md) before one.
 
-To keep more, save this as `/persist/etc/nixos/modules/keep.nix`, with your own paths, and run `ephemeral update`:
+### Keeping more
+
+Save this as `/persist/etc/nixos/modules/keep.nix`, with your own paths, and run `ephemeral update`:
 
 ```nix
 {

@@ -4,8 +4,10 @@
     let
       user = config.ephemeral.settings.username;
       avatar = pkgs.runCommand "ephemeral-avatar" { nativeBuildInputs = [ pkgs.librsvg ]; } ''
-        sed '1s|width="3840" height="2160" viewBox="0 0 3840 2160"|width="512" height="512" viewBox="1350 330 1140 1140"|' \
+        sed '1s|width="3840" height="2160" viewBox="0 0 3840 2160"|width="512" height="512" viewBox="1300 280 1240 1240"|' \
           ${../assets/wallpaper.svg} > avatar.svg
+        # the crop goes by the svg's first line; a changed one fails here
+        grep -q 'viewBox="1300 280' avatar.svg
         rsvg-convert -w 512 -h 512 avatar.svg -o $out
       '';
     in

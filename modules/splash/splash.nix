@@ -7,6 +7,7 @@
       secret = import ../branding/_snowflake.nix {
         inherit pkgs;
         fill = (lib.importJSON ../branding/tokens.json).terminal.brandPrimary.dark;
+        small = true;
       };
       theme =
         pkgs.runCommand "ephemeral-plymouth"

@@ -81,8 +81,10 @@ stdenvNoCC.mkDerivation {
   buildPhase = ''
     runHook preBuild
     jq -s '.[0] * .[1]' ${../noctalia-plugin/translations/en.json} en.json >words.json
-    # the theme's own colour for a warning is another one, blue
-    jq -r '.terminal.warning | "image.warning { color: \(.light); }\n.on-dark image.warning { color: \(.dark); }"' \
+    # the theme's own colour for a warning is another one, blue, and it has none for what isn't
+    # known; it draws the others for a light window on Plasma, whatever this one is
+    jq -r '.terminal | {warning, unclear: .brandSecondary, success, error: .critical} | to_entries[] |
+      "image.\(.key) { color: \(.value.light); }\n.on-dark image.\(.key) { color: \(.value.dark); }"' \
       ${../../branding/tokens.json} >style.css
     # Breeze doesn't have all of them; the desktop's own theme still goes first
     mkdir -p icons/hicolor/scalable/actions

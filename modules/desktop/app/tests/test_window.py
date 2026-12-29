@@ -282,13 +282,19 @@ class SystemPage(Case):
             fakes.check("warning", "no snapshot yet", waiting=True),
             complete=False,
         )
-        for text in ("1 problem · 1 unclear · limited checks", "x <b>failed", "journalctl", "a detail", "something (status: skipped)"):
+        for text in ("1 problem · 1 unclear · limited checks", "x <b>failed", "Problem: journalctl", "something (status: skipped)"):
             self.shows(text)
+        self.hides("a detail")
+        self.row("x <b>failed").set_expanded(True)
+        self.shows("a detail")
         self.shows("Only needs time: no snapshot yet")
         self.shows("1 check passed")
         self.shows("Checks that need your password were left out")
         self.click("Check again")
         self.shows("x <b>failed")
+        self.health(fakes.check("failure", "x <b>failed", details=["another detail"]))
+        self.shows("another detail")
+        self.click("Check again")
         self.health()
         self.shows("Nothing was checked")
 

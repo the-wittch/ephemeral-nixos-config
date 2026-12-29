@@ -2,6 +2,7 @@ package style
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
@@ -34,24 +36,62 @@ func contrast(a, b string) float64 {
 	return (math.Max(la, lb) + 0.05) / (math.Min(la, lb) + 0.05)
 }
 
+// a 256-colour slot as terminals draw it: 6 steps of each colour, then 24 greys
+func slot(t *testing.T, name string) string {
+	n, err := strconv.Atoi(name)
+	if err != nil || n < 16 || n > 255 {
+		t.Fatalf("%q isn't a slot every terminal draws the same", name)
+	}
+	if n >= 232 {
+		v := 8 + (n-232)*10
+		return fmt.Sprintf("#%02x%02x%02x", v, v, v)
+	}
+	step := func(k int) int {
+		if k == 0 {
+			return 0
+		}
+		return 55 + 40*k
+	}
+	n -= 16
+	return fmt.Sprintf("#%02x%02x%02x", step(n/36), step(n/6%6), step(n%6))
+}
+
 // text in these colours has to be readable: 4.5:1, WCAG's for ordinary text, on the site's
-// background and on white; faint and unknown are for what's secondary, so 3:1
+// background and on white
 func TestEveryColourThatCarriesTextCanBeRead(t *testing.T) {
 	for name, c := range map[string]Token{
 		"muted": Muted, "brand-primary": BrandPrimary, "brand-secondary": BrandSecondary,
 		"brand-highlight": BrandHighlight, "success": Success, "warning": Warning, "critical": Critical,
 		"faint": Faint,
 	} {
-		need := 4.5
-		if name == "faint" || name == "brand-highlight" {
-			need = 3
-		}
+		const need = 4.5
 		if r := contrast(c.Dark.TrueColor, "#0e0d16"); r < need {
 			t.Errorf("%s %s on the site's background: %.2f, needs %.1f", name, c.Dark.TrueColor, r, need)
 		}
 		if r := contrast(c.Light.TrueColor, "#ffffff"); r < need {
 			t.Errorf("%s %s on white: %.2f, needs %.1f", name, c.Light.TrueColor, r, need)
 		}
+		if r := contrast(slot(t, c.Dark.ANSI256), "#0e0d16"); r < need {
+			t.Errorf("%s, slot %s on the site's background: %.2f, needs %.1f", name, c.Dark.ANSI256, r, need)
+		}
+		if r := contrast(slot(t, c.Light.ANSI256), "#ffffff"); r < need {
+			t.Errorf("%s, slot %s on white: %.2f, needs %.1f", name, c.Light.ANSI256, r, need)
+		}
+	}
+}
+
+func TestTheCursorsRowKeepsItsBackground(t *testing.T) {
+	was := Selected
+	defer func() { Selected = was }()
+	Selected = lipgloss.NewStyle().Background(lipgloss.Color("#24213a"))
+	key := lipgloss.NewStyle().Foreground(lipgloss.Color("#c4a0fb")).Render("›")
+	got := Select(key + " a title")
+	i := strings.Index(got, " a title")
+	if before := got[:i]; strings.LastIndex(before, "48;2;36;33;58") < strings.LastIndex(before, "\x1b[m") {
+		t.Errorf("the title has no background: %q", got)
+	}
+	if ansi.Strip(got) != "› a title" {
+		t.Errorf("the words changed: %q", ansi.Strip(got))
 	}
 }
 
@@ -112,7 +152,7 @@ func TestLightOrDarkComesFromTheEnvironmentNotAQuery(t *testing.T) {
 	for _, c := range []struct {
 		theme, fgbg string
 		dark        bool
-	}{{"", "", true}, {"", "15;0", true}, {"", "0;15", false}, {"", "0;7", false}, {"", "7;8", true},
+	}{{"", "", true}, {"", "15;0", true}, {"", "0;15", false}, {"", "0;7", false}, {"", "7", false}, {"auto", "0;15", false}, {"", "7;8", true},
 		{"", "12;default;0", true}, {"", "nonsense", true}, {"light", "15;0", false}, {"dark", "0;15", true}} {
 		if got := dark(c.theme, c.fgbg); got != c.dark {
 			t.Errorf("EPHEMERAL_THEME=%q COLORFGBG=%q: dark %v, want %v", c.theme, c.fgbg, got, c.dark)
@@ -156,7 +196,7 @@ func TestTheColoursAreTheTokenFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tokens struct {
-		Terminal map[string]struct{ Dark, Light, ANSI256, ANSI16 string }
+		Terminal map[string]struct{ Dark, Light, ANSI256, ANSI256Light, ANSI16 string }
 		Gradient []string
 	}
 	if err := json.Unmarshal(raw, &tokens); err != nil {
@@ -177,7 +217,7 @@ func TestTheColoursAreTheTokenFiles(t *testing.T) {
 			continue
 		}
 		if got.Dark.TrueColor != want.Dark || got.Light.TrueColor != want.Light ||
-			got.Dark.ANSI256 != want.ANSI256 || got.Dark.ANSI != want.ANSI16 {
+			got.Dark.ANSI256 != want.ANSI256 || got.Light.ANSI256 != want.ANSI256Light || got.Dark.ANSI != want.ANSI16 {
 			t.Errorf("%s: style.go has %v, the token file %+v", name, got, want)
 		}
 	}
