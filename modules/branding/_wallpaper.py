@@ -198,12 +198,12 @@ def draw(edition, w, h, art, tokens):
             field(w, h, night, [(0.32, 0.3, 1.0, violet, 0.2), (0.86, 0.92, 0.85, blue, 0.075)])
         )
     if edition == "minimal":
-        at = (0.5, 0.46)
+        at = (0.5, 0.5)
         ink = (tokens["gradient"], (0.16, 0.3), accents)
         layer = mark(art, w, h, at=at, width=0.25 * short, trail=0.55, crumble=0.6, ink=ink, line=6, glow=0.28)
         return finish(field(w, h, night, [(*at, 0.55, violet, 0.12)]), layer)
     if edition == "dissolve":
-        at, along = ((0.5, 0.36), 90) if tall else ((0.6, 0.5), 0)
+        at, along = ((0.5, 0.36), 90) if tall else ((0.5, 0.5), 0)
         width = 0.5 * short if tall else 0.42 * short
         trail = 1.6 if tall else min(1.9, 0.36 * w / width)
         ink = (tokens["gradient"], (0.2, 0.42), accents)
@@ -211,11 +211,11 @@ def draw(edition, w, h, art, tokens):
         return finish(field(w, h, night, [(*at, 0.8, violet, 0.12)]), layer)
     if edition == "monochrome":
         ink = (["#2c2c30", "#2c2c30"], (0.8, 1), ["#2c2c30"] * 3)
-        layer = mark(art, w, h, at=(0.5, 0.48), width=0.34 * short, trail=0.45, crumble=0.5, ink=ink)
+        layer = mark(art, w, h, at=(0.5, 0.5), width=0.34 * short, trail=0.45, crumble=0.5, ink=ink)
         return finish(field(w, h, "#17171a", []), layer)
     lavender, indigo = terminal["brandPrimary"]["light"], terminal["brandHighlight"]["dark"]
     ink = ([lavender, indigo], (0.38, 0.55), [lavender, indigo, terminal["brandSecondary"]["light"]])
-    layer = mark(art, w, h, at=(0.5, 0.46), width=0.25 * short, trail=0.5, crumble=0.55, ink=ink)
+    layer = mark(art, w, h, at=(0.5, 0.5), width=0.25 * short, trail=0.5, crumble=0.55, ink=ink)
     paper = field(w, h, "#f5f3fa", [(0.3, 0.2, 0.9, "#ffffff", 0.6), (0.85, 0.95, 0.9, "#e4e2f3", 0.7)])
     return finish(paper, layer)
 

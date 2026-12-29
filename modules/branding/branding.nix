@@ -66,8 +66,8 @@
                 ]
                 ++ [
                   {
-                    name = "dissolve-1280x640.png";
-                    path = wallpaper "dissolve" (size 1280 640);
+                    name = "dissolve-1536x640.png";
+                    path = wallpaper "dissolve" (size 1536 640);
                   }
                 ]
               );

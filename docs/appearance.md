@@ -191,7 +191,7 @@ Signature is the default on GNOME (desktop, lock screen and login screen), on ni
 | Ephemeral Signature | the default, with the name on it |
 | Ephemeral Minimal | a small snowflake on near-black, quiet behind windows |
 | Ephemeral Ambient | the colours alone |
-| Ephemeral Dissolve | the snowflake to one side, coming apart |
+| Ephemeral Dissolve | a larger snowflake, coming apart |
 | Ephemeral Monochrome | greys only |
 | Ephemeral Light | a light desktop |
 

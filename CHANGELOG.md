@@ -2,6 +2,12 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 7.4.1
+
+### Changed
+
+- The Minimal, Dissolve, Monochrome and Light wallpapers have their snowflake in the middle of the screen.
+
 ## 7.4.0
 
 ### Added

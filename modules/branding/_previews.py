@@ -20,7 +20,7 @@ EDITIONS = [
     ("signature", "Signature", "The name and the circuitry, as at boot. The default."),
     ("minimal", "Minimal", "The snowflake, small, and nothing else."),
     ("ambient", "Ambient", "Colour only, for a screen full of windows."),
-    ("dissolve", "Dissolve", "The snowflake to one side, with room for icons."),
+    ("dissolve", "Dissolve", "The snowflake, larger and coming apart."),
     ("monochrome", "Monochrome", "Charcoal, without colour or glow."),
     ("light", "Light", "For a light desktop."),
 ]
@@ -116,7 +116,8 @@ def lockup(sheet, x, y, size):
 
 
 def social(name, title, line):
-    sheet = Image.open(f"{walls}/dissolve-1280x640.png").convert("RGB")
+    # cut from the right, so the snowflake leaves room for the words
+    sheet = Image.open(f"{walls}/dissolve-1536x640.png").convert("RGB").crop((0, 0, 1280, 640))
     lockup(sheet, 72, 72, 54)
     d = ImageDraw.Draw(sheet)
     for i, words in enumerate(title):
