@@ -145,7 +145,7 @@ It rebuilds from `/persist/etc/nixos` and switches to the result, with readable 
 
 ```nix
 {
-  inputs.ephemeral.url = "github:the-wittch/ephemeral-nixos-config/v7.4.0";
+  inputs.ephemeral.url = "github:the-wittch/ephemeral-nixos-config/v7.4.1";
   outputs = inputs: inputs.ephemeral.lib.mkFlake { inherit inputs; root = ./.; };
 }
 ```
