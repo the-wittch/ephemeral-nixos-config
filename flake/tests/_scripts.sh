@@ -1948,6 +1948,7 @@ if [[ -z $wrong ]]; then
 else fail "doctor lost --json --limit with odd names, at$wrong"; fi
 # in text one line is one file: a name that wouldn't be is written as bash reads it
 EPHEMERAL_ROOT=$oroot bash "$doctor" lost >"$work/out" 2>/dev/null
+back=()
 eval "back=($(grep -F "\$'" "$work/out"))"
 printf '%s\0' "${back[@]}" | sort -z >"$work/back"
 printf '%s\0' $'/etc/foo\nbar' '/etc/end ' $'/etc/end\n' $'/etc/a\tb' $'/etc/\x1b[31mred' $'/etc/\nfiles' $'/etc/caf\xe9' $'/var/cache/\xff' $'/var/cache/a\nb' | sort -z >"$work/want"
