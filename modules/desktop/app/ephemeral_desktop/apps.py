@@ -1,9 +1,10 @@
 """The Apps page: what's offered here, what's picked, and the rebuild that makes it so."""
 
 from . import model
-from .widgets import Adw, Group, Gtk, announce, button, confirm, label, opens_terminal, row, search
+from .widgets import Adw, Group, Gtk, announce, button, confirm, icon, label, opens_terminal, row, search, show_icon
 
 FILTERS = ("installed", "all", "pending")
+LOOKS = {"installed": "good", "available": "offered", "add": "add", "remove": "remove", "download": "warning", "unknown": "unclear"}
 
 
 class _AppRow(Adw.ActionRow):
@@ -15,6 +16,8 @@ class _AppRow(Adw.ActionRow):
         self.set_title(app.label)
         self.page, self.app = page, app
         self.told = None
+        self.look = icon("offered")
+        self.add_prefix(self.look)
         self.failed = button(page.tr("apps.in_terminal"), self._in_terminal, "flat", visible=False)
         self.spinner = Adw.Spinner(visible=False, valign=Gtk.Align.CENTER, tooltip_text=page.tr("apps.saving"))
         self.act = button("", self._act)
@@ -29,6 +32,7 @@ class _AppRow(Adw.ActionRow):
             return
         self.told = now
         state = "by_hand" if app.state == "available" and app.flatpak_installed else app.state
+        show_icon(self.look, LOOKS[app.state])
         tags = [tr("apps.state_" + state)]
         tags += [tr("apps.tag_" + tag) for tag, on in (("flathub", app.flatpak), ("unfree", app.unfree), ("warning", app.warn and not app.picked)) if on]
         lines = [app.description, " · ".join(tags)]

@@ -41,11 +41,13 @@
             fi
             echo "plugin_api $ours, Noctalia loads $oldest to $current"
 
-            warning=$(jq -r '.terminal.warning | "\"\(.dark)\" or \"\(.light)\""' "$tokens")
-            if ! grep -qF "isDarkMode() and $warning" "$plugin/panel.luau"; then
-              echo "the panel's colour for a warning isn't $warning, as in tokens.json" >&2
-              exit 1
-            fi
+            for name in warning success; do
+              colours=$(jq -r --arg name "$name" '.terminal[$name] | "\"\(.dark)\" or \"\(.light)\""' "$tokens")
+              if ! grep -A1 -F "color == \"$name\"" "$plugin/panel.luau" | grep -qF "isDarkMode() and $colours"; then
+                echo "the panel's colour for $name isn't $colours, as in tokens.json" >&2
+                exit 1
+              fi
+            done
 
             mkdir plugins
             cp -r "$plugin" plugins/ephemeral

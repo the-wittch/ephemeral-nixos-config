@@ -26,6 +26,8 @@ Before 6.7.0 the theme was [Catppuccin Mocha](https://catppuccin.com) with Noto 
 }
 ```
 
+[Palette](palette.md) lists every colour, and how to change one.
+
 Any other [base16 scheme](https://github.com/tinted-theming/schemes) works the same way.
 
 That works, but Nix has to build `base16-schemes` before it can evaluate the rest of the system. This repo avoids that by building its scheme from the token file, in `modules/stylix.nix`; you can copy a scheme's colours inline the same way.
@@ -39,12 +41,22 @@ Some Stylix features are switched off:
 - The browser target sets a Chromium/Brave policy, which locks the theme colour and shows "managed by your organization".
 - Setting the wallpaper on every login, so that one you pick yourself sticks.
 
+### On a light terminal
+
+The commands use darker colours when the terminal is light. They can't ask every terminal, so they go by `COLORFGBG`, which some terminals set. Where they guess wrong, say so in your shell's environment:
+
+```bash
+export EPHEMERAL_THEME=light   # or dark
+```
+
+`NO_COLOR=1` turns colour off, for these commands and most others. Nothing needs it to be read: every state has a symbol or a word too.
+
 ## Plasma
 
 On the full system, Plasma is set up with [plasma-manager](https://github.com/nix-community/plasma-manager) in `modules/desktop/plasma-home.nix`:
 
 - [Krohnkite](https://codeberg.org/anametologin/Krohnkite) tiles windows, starting in three columns. `Meta+F` floats or tiles a window, `Meta+\` cycles the layouts, and Steam always floats. `Meta+H`, `J` and `K` move the focus, but `Meta+L` locks the screen, as it does elsewhere in Plasma; KWin's own `Meta+Alt+Right` moves the focus right. Turn it off in System Settings, Window Management, KWin Scripts.
-- The colours come from the desktop wallpaper. [matugen](https://github.com/InioX/matugen) makes a dark colour scheme from it at login and again whenever you pick a new wallpaper. With several, it's the one on the current activity's first screen. A plain colour or a slideshow leaves the colours as they are. Fonts and the cursor are the same as everywhere else.
+- The colours come from the desktop wallpaper. [matugen](https://github.com/InioX/matugen) makes a dark colour scheme from it at login and again whenever you pick a new wallpaper. With several, it's the one on the current activity's first screen. A plain colour or a slideshow leaves the colours as they are. For Ephemeral's own violet, pick one of the [Ephemeral wallpapers](#wallpaper): the colours are made from it, so they're close to the other desktops' rather than the same. Pick another picture to change them again. Fonts and the cursor are the same as everywhere else.
 
 Settings plasma-manager doesn't set stay yours to change in System Settings.
 
@@ -52,7 +64,7 @@ Settings plasma-manager doesn't set stay yours to change in System Settings.
 
 On the full system, GNOME and Plasma have an app for what the [panel](#niri-and-umbriel) does on niri and Umbriel. Open Ephemeral from the app menu. It has four pages:
 
-- **System** has the checks `ephemeral doctor` can run without your password, the last snapshot and the last scheduled backup. It brings a file back from a snapshot, updates the machine and opens the other commands.
+- **System** starts with what needs attention: the checks `ephemeral doctor` can run without your password, and what to do about each problem. Below are what's kept, wiped and waiting for a rebuild, the last snapshot and the last scheduled backup. It brings a file back from a snapshot, updates the machine and opens the other commands.
 - **Kept** checks any path you type or choose, and lists what the config keeps by the module that says so ([Checking a path](persistence.md#checking-a-path-in-the-app-or-the-panel)).
 - **Wiped** lists what the next reboot removes. It only looks when you press **Look Now**. A file you pick there shows the `keep.nix` entry for it, to copy.
 - **Apps** adds and removes your apps ([Apps](features.md#apps)). **Review…** lists everything a rebuild will change, and Apply is in there. If the list changed since you looked, it shows the new one first.
@@ -94,6 +106,21 @@ effect = ""
 effect = ""
 ```
 
+The border of the focused window is lavender, in place of the compositors' blue. For another colour, on niri:
+
+```kdl
+layout {
+    focus-ring { active-color "#7fc8ff"; }
+}
+```
+
+and on Umbriel:
+
+```toml
+[colors.border]
+focused = "#7aa2f7"
+```
+
 Both files are read after Ephemeral's settings, so anything in them wins.
 
 Windows open at the screen's full width, with the bar and the gaps around them still showing, and Mod+R cycles one through a third, a half and two thirds. Fullscreen is Mod+Shift+F on niri and Mod+F on Umbriel. To have them open at half the width, as both do by themselves, put this in `~/.config/niri/local.kdl`:
@@ -111,9 +138,9 @@ or this in `~/.config/umbriel/local.toml`:
 default_extent_fraction = 0.5
 ```
 
-On the full system, the wallpaper's snowflake in Noctalia's bar, with a couple of bands knocked sideways and a few pixels breaking off, opens the Ephemeral panel. The control centre is the button next to it. The panel has four tabs:
+On the full system, the wallpaper's snowflake in Noctalia's bar opens the Ephemeral panel. The control centre is the button next to it. The panel has four tabs:
 
-- **System** sums up what `ephemeral doctor` finds, with the hint for each warning a click away, and shows the last snapshot and the last scheduled backup. A box brings a file back from a snapshot ([Snapshots](features.md#snapshots)).
+- **System** sums up what `ephemeral doctor` finds, with what to run about each problem, and shows the last snapshot and the last scheduled backup. A box brings a file back from a snapshot ([Snapshots](features.md#snapshots)).
 - **Kept** lists what survives a reboot. Type a path at the top to check any file: whether it's still there after a reboot, and whether the scheduled backup has it ([Checking a path](persistence.md#checking-a-path-in-the-app-or-the-panel)).
 - **Wiped** lists what the next reboot removes, with the `keep.nix` entry for keeping any of it. It looks when you open the tab, and without your password it can't look everywhere; **Full scan** can. While the previous boot's files are still on the disk, **View previous boot** shows them ([After a reboot](persistence.md#after-a-reboot)).
 - **Apps** adds and removes your apps ([Apps](features.md#apps)).
@@ -155,6 +182,35 @@ The snowflake from the wallpaper is the default user picture on the login screen
 
 ## Wallpaper
 
-`assets/wallpaper.svg` is rendered to a 4K PNG at build time and installed at `/run/current-system/sw/share/backgrounds/ephemeral/wallpaper.png`. It's the default on GNOME (desktop, lock screen and login screen), on niri and Umbriel, and on the Plasma login screen. On the Plasma desktop, pick that file in the wallpaper settings. GNOME's own wallpapers are still there to choose from.
+![The six wallpapers, by name: Signature, Minimal, Ambient, Dissolve, Monochrome and Light](images/wallpapers.png)
 
-The snowflake is the "NixOS Logo" by [Simon Frankau](https://github.com/simon-frankau), [Tim Cuthbertson](https://github.com/timbertson) and [Daniel Baker](https://github.com/djacu) (maintained by the [NixOS Marketing Team](https://nixos.org/community/teams/marketing/)), from [NixOS/branding](https://github.com/NixOS/branding), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It has been recoloured.
+Signature is the default on GNOME (desktop, lock screen and login screen), on niri and Umbriel, and on the Plasma login screen. An update never changes the one you've picked. On the full system the other five are installed next to it:
+
+| | for |
+|---|---|
+| Ephemeral Signature | the default, with the name on it |
+| Ephemeral Minimal | a small snowflake on near-black, quiet behind windows |
+| Ephemeral Ambient | the colours alone |
+| Ephemeral Dissolve | the snowflake to one side, coming apart |
+| Ephemeral Monochrome | greys only |
+| Ephemeral Light | a light desktop |
+
+To pick one:
+
+- **GNOME:** Settings, Appearance, Background.
+- **Plasma:** System Settings, Wallpaper. Plasma's desktop starts with its own.
+- **niri and Umbriel:** the picture button in the bar shows your Pictures folder. For these, set the folder in Noctalia's wallpaper settings to `/run/current-system/sw/share/backgrounds/ephemeral`.
+
+They're 3840×2160. For an ultrawide or an upright screen, `nix build github:the-wittch/ephemeral-nixos-config#wallpapers` makes each at 1920×1080, 3840×2160, 3440×1440 and 1440×2560, and leaves them in `result`. Signature is cut to fit those shapes; the others are laid out again for each.
+
+`assets/wallpaper.svg` is Signature, and the others are drawn from its snowflake when the system is built, by `modules/branding/_wallpaper.py`. Signature is at `/run/current-system/sw/share/backgrounds/ephemeral/wallpaper.png`, and the others are beside it by name, such as `minimal.png`.
+
+## Icon
+
+![The app icon, the user picture and the symbolic icon, at each size, on dark and light](images/icons.png)
+
+The app menu, the dock and the Ephemeral app have the snowflake on a dark tile, without its loose pixels at 48 px and below so it stays clear. The panel's button is the same shape in the bar's own colour, and icon themes that recolour symbolic icons can use `ephemeral-symbolic`.
+
+## Credits
+
+The snowflake is the "NixOS Logo" by [Simon Frankau](https://github.com/simon-frankau), [Tim Cuthbertson](https://github.com/timbertson) and [Daniel Baker](https://github.com/djacu) (maintained by the [NixOS Marketing Team](https://nixos.org/community/teams/marketing/)), from [NixOS/branding](https://github.com/NixOS/branding), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It has been recoloured, and drawn coming apart into squares.

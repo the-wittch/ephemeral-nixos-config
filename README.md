@@ -2,16 +2,52 @@
 
 [![CI](https://github.com/the-wittch/ephemeral-nixos-config/actions/workflows/ci.yml/badge.svg)](https://github.com/the-wittch/ephemeral-nixos-config/actions/workflows/ci.yml)
 
-<img width="1920" height="1080" alt="The Ephemeral Nix wallpaper: a neon NixOS snowflake breaking up into pixels above EPHEMERAL NIX" src="docs/images/wallpaper.png" />
+**Rebuilt from nothing.** Each boot starts with a fresh `/`; your home folder and a short list of system paths are kept.
 
-The NixOS config for machines installed with [ephemeral-nixos](https://github.com/the-wittch/ephemeral-nixos). Each boot starts with a fresh `/`; `/home` and a short list of system paths live on `/persist`. By default the previous `/` [can still be got back](docs/persistence.md#after-a-reboot) until the next boot, or for about a day.
+![The Ephemeral panel on its Kept tab. For ~/Documents it says: survives a reboot, yes; in the scheduled backup, no scheduled backup is set up](docs/images/panel-kept.png)
 
-More at [ephemeral-nix.sh](https://ephemeral-nix.sh/).
+This is the NixOS config of a machine installed with [ephemeral-nixos](https://github.com/the-wittch/ephemeral-nixos), and where its updates come from. To install one, start there; this page is for afterwards.
+
+[Website](https://ephemeral-nix.sh/) · [The first hour](docs/first-hour.md) · [All the docs](#documentation) · [When something breaks](docs/troubleshooting.md)
 
 > [!NOTE]
 > Ephemeral Nix is a solo passion project. I read every issue and get to each one as quickly as I can, but there's one of me, so there's no set response time.
 
-The installer sets up the full system by default. Next to a plain desktop, it adds:
+## What stays and what goes
+
+| | reboot | scheduled backup, once set up |
+|---|---|---|
+| your home folder | kept | yes, less caches and what you leave out |
+| the config in `/persist/etc/nixos` | kept | yes |
+| the paths the config lists, such as Wi-Fi networks and Bluetooth pairings | kept | only those under `/etc`, and Secure Boot's keys |
+| installed programs, logs and `/boot` | kept | no; a rebuild brings the programs back |
+| everything else on `/` | wiped | no |
+| `/tmp` and `/run`, which are in memory | wiped | no |
+
+What a boot wipes [can still be got back](docs/persistence.md#after-a-reboot) until the next boot, or for about a day, apart from what was in memory. To keep another path, [list it](docs/persistence.md#keeping-more). Kept isn't backed up: a kept file survives a reboot, not a broken disk, so set up [backups](docs/backup.md) too.
+
+## Four desktops
+
+| GNOME | Plasma |
+|---|---|
+| ![GNOME with the Ephemeral app on its System page](docs/images/desktop-gnome.png) | ![Plasma with the Ephemeral app saying a path in /var/lib doesn't survive a reboot](docs/images/desktop-plasma.png) |
+| **niri** | **Umbriel** |
+| ![niri with ephemeral persistence in a terminal, saying /home is persistent](docs/images/desktop-niri.png) | ![Umbriel with the Ephemeral panel on its System tab, with one warning](docs/images/desktop-umbriel.png) |
+
+GNOME and Plasma stay the desktops you know, with the Ephemeral app added. niri and Umbriel are scrolling window managers with [Noctalia](https://github.com/noctalia-dev/noctalia-shell) as their shell, and the Ephemeral panel in its bar. `ephemeral setup` changes from one to another. There's also `none`, for a [server](docs/servers.md).
+
+## Full or minimal
+
+| | full, the default | minimal |
+|---|---|---|
+| the fresh `/`, encryption, backups, the firewall | yes | yes |
+| the desktop | with the theme, dotfiles, and the Ephemeral app or panel | plain, with a browser and a media player |
+| apps | from `ephemeral apps` | from modules of your own |
+| hourly snapshots, OpenSnitch, Syncthing, extras | yes, or turned off | no |
+
+`ephemeral setup` switches between them, and your files stay.
+
+On the full system you get:
 
 - Home Manager dotfiles: zsh, git, starship, zoxide, neovim and ghostty.
 - Its own dark violet theme and fonts, the same as the website's, everywhere, through [Stylix](https://github.com/nix-community/stylix), with the snowflake as the default user picture.
@@ -70,6 +106,22 @@ git commit -m "my machine"
 ```
 
 Push it to a private repo. `settings.json` and `hardware-configuration.nix` are gitignored, so they stay on the machine; `ephemeral update` still sees them, and [`ephemeral backup save`](docs/backup.md) saves them, with the rest of the folder.
+
+### Where do I change this?
+
+Everything about the machine is in `/persist/etc/nixos`:
+
+| file | whose | what it's for | how to change it |
+|---|---|---|---|
+| `settings.json` | written by the installer | name, desktop, language, options ([every key](docs/settings.md)) | `ephemeral setup`, or an editor |
+| `apps.json` | optional | the apps you picked | `ephemeral apps`, or the app or panel |
+| `smb-shares.json` | optional | network shares | `ephemeral shares` |
+| `modules/keep.nix` | optional, yours | more paths to keep across reboots | write it, as [shown here](docs/persistence.md#keeping-more) |
+| any other `modules/*.nix` | optional, yours | anything NixOS or Home Manager can do | write it, as in [Customizing](docs/customizing.md#your-own-modules) |
+| `hardware-configuration.nix` | made by the installer | drivers and disks this machine needs | leave it, unless the hardware changes |
+| `flake.nix` | written by the installer | which release of this repo the machine runs | `ephemeral update` moves it |
+
+A change does nothing until `ephemeral update`; `ephemeral update --check` tries it without switching. To undo one, change the file back and update, or go straight back to the last system with `ephemeral update --previous`, which leaves the files as they are.
 
 ## Rebuild and update
 
@@ -150,6 +202,7 @@ Each runs the command on the right, with its own options, questions and exit cod
 - [settings.json](docs/settings.md): every setting
 - [Customizing](docs/customizing.md): your own modules, and how this repo is organized
 - [Dotfiles and appearance](docs/appearance.md): dotfiles, theme, wallpaper
+- [Palette](docs/palette.md): the colours, for a theme or a picture of your own
 - [Servers](docs/servers.md): SSH with keys and no sleep, with a desktop or none
 - [Keeping things across reboots](docs/persistence.md)
 - [Backups](docs/backup.md): what to copy off the machine, scheduled backups, and restoring after a reinstall

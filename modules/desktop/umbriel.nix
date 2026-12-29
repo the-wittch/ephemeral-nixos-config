@@ -3,10 +3,17 @@ let
   nixos = config.ephemeral.aspects.nixos;
 
   umbriel =
-    { config, pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
       settings = config.ephemeral.settings;
       package = config.programs.umbriel.package;
+      # the accent, in place of the compositor's blue
+      accent = (lib.importJSON ../branding/tokens.json).terminal.brandPrimary.dark;
 
       # Umbriel's own show_cheatsheet opens it at every start; this opens it at the first login only
       cheatsheetOnce = pkgs.writeShellScript "umbriel-cheatsheet-once" ''
@@ -41,6 +48,12 @@ let
         [general]
         show_cheatsheet = false
         autostart = ["${cheatsheetOnce}"]
+
+        [colors]
+        accent_primary = "${accent}"
+
+        [colors.border]
+        focused = "${accent}"
 
         # Umbriel opens windows at half the screen; full width is what people expect on a laptop,
         # and Mod+R still cycles through the narrower presets

@@ -39,6 +39,12 @@ details=()
 # set before a warning that only needs time, such as the first snapshot, so the panel can tell it
 # from something to fix
 waiting=
+# mark COLOUR SYMBOL: in colour only on a terminal, so a log or a pipe gets the plain symbol
+colour=
+[[ ! -t 1 || -n ${NO_COLOR:-} || ${TERM:-dumb} == dumb ]] || colour=1
+mark() {
+  if [[ -n $colour ]]; then printf '\e[1;38;5;%sm%s\e[0m' "$1" "$2"; else printf %s "$2"; fi
+}
 report() {
   if [[ -n $json ]]; then
     findings+=("$(jq -cn --arg s "$1" --arg m "$2" --arg h "${3:-}" --arg w "$waiting" '$ARGS.positional as $d |
@@ -48,7 +54,8 @@ report() {
     if [[ ${TERM:-} == linux ]]; then
       printf '%-4s %s\n' "$(case $1 in ok) echo ok ;; warning) echo ! ;; *) echo FAIL ;; esac)" "$2"
     else
-      printf '%s %s\n' "$(case $1 in ok) echo ✓ ;; warning) echo ! ;; *) echo ✗ ;; esac)" "$2"
+      # shellcheck disable=SC2154 # the colours come from the prelude
+      printf '%s %s\n' "$(case $1 in ok) mark "$colour_success" ✓ ;; warning) mark "$colour_warning" ! ;; *) mark "$colour_critical" ✗ ;; esac)" "$2"
     fi
     [[ ${#details[@]} -eq 0 ]] || printf '      %s\n' "${details[@]}"
     [[ -z ${3:-} ]] || while IFS= read -r line; do printf '    %s\n' "$line"; done <<<"$3"

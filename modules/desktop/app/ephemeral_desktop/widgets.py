@@ -10,18 +10,26 @@ ICONS = {
     "good": ("object-select-symbolic", "success"),
     "bad": ("dialog-error-symbolic", "error"),
     "warning": ("dialog-warning-symbolic", "warning"),
-    "unclear": ("dialog-question-symbolic", "accent"),
+    "unclear": ("dialog-question-symbolic", "unclear"),
     "waiting": ("document-open-recent-symbolic", None),
     "about": ("dialog-information-symbolic", None),
+    # an app the next rebuild adds or removes, and one that's only on offer
+    "add": ("list-add-symbolic", "unclear"),
+    "remove": ("list-remove-symbolic", "unclear"),
+    "offered": ("package-x-generic-symbolic", "dim-label"),
 }
 
 
 def icon(kind):
-    name, style = ICONS[kind]
-    image = Gtk.Image(icon_name=name, valign=Gtk.Align.CENTER, accessible_role=Gtk.AccessibleRole.PRESENTATION)
-    if style:
-        image.add_css_class(style)
+    image = Gtk.Image(valign=Gtk.Align.CENTER, accessible_role=Gtk.AccessibleRole.PRESENTATION)
+    show_icon(image, kind)
     return image
+
+
+def show_icon(image, kind):
+    name, style = ICONS[kind]
+    image.set_from_icon_name(name)
+    image.set_css_classes([style] if style else [])
 
 
 def label(text, *styles, selectable=False, xalign=0, **more):

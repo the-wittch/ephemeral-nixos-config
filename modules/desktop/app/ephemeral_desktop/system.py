@@ -3,9 +3,10 @@
 import time
 
 from . import model
-from .widgets import Adw, Group, Gtk, button, choose, confirm, expander, opens_terminal, row
+from .widgets import Adw, GLib, Group, Gtk, button, choose, confirm, expander, label, opens_terminal, row
 
 DESKTOPS = {"gnome": "GNOME", "plasma": "Plasma", "niri": "niri", "umbriel": "Umbriel"}
+_AROUND = {"margin_top": 12, "margin_bottom": 12, "margin_start": 12, "margin_end": 12}
 
 
 class SystemPage(Adw.PreferencesPage):
@@ -13,11 +14,11 @@ class SystemPage(Adw.PreferencesPage):
         super().__init__()
         self.store, self.tr, self._go = store, store.tr, go
         tr = self.tr
-        self.machine = Group(tr("app.system.machine"))
-        self.health = Group(tr("app.health.title"))
+        self.health = Group(tr("app.system.machine"))
         self.again = button("", self._again, "flat", icon_name="view-refresh-symbolic", tooltip=tr("health.refresh"))
         self.health.set_header_suffix(self.again)
-        self.passed_open = False
+        self.open_checks = set()
+        self.machine = Group(tr("app.system.reboot"))
         self.saved = Group(tr("snapshots.title"))
         self.restore = Group(tr("app.restore.title"), tr("snapshots.explain"))
         self.path = Adw.EntryRow(title=tr("app.restore.path"), use_markup=False)
@@ -47,7 +48,7 @@ class SystemPage(Adw.PreferencesPage):
                 opens_terminal(tr("app.terminal.menu"), tr("app.terminal.menu_about"), lambda: store.open("menu")),
             ]
         )
-        for group in (self.machine, self.health, self.saved, self.restore, self.terminal):
+        for group in (self.health, self.machine, self.saved, self.restore, self.terminal):
             self.add(group)
         for name in ("files", "lost", "apps"):
             store.on(name, self._show_machine)
@@ -122,10 +123,13 @@ class SystemPage(Adw.PreferencesPage):
             wiped = tr("system.lost_value" if lost.data.complete else "system.lost_partial", count=count)
         else:
             wiped = tr("system.lost_unread")
+        self.health.set_description(
+            GLib.markup_escape_text(
+                tr("app.system.running", release=store.release or unread, desktop=DESKTOPS.get(store.desktop, store.desktop) or unread)
+            )
+        )
         self.machine.fill(
             [
-                self._fact(tr("app.system.release"), store.release or unread),
-                self._fact(tr("app.system.desktop"), DESKTOPS.get(store.desktop, store.desktop) or unread),
                 self._fact(tr("system.kept"), places, "kept", tr("app.system.kept_about")),
                 self._fact(tr("system.lost"), wiped, "lost", tr("app.system.lost_about")),
                 self._fact(tr("system.apps"), self._apps(picks, unread), "apps", tr("app.system.apps_about")),
@@ -173,22 +177,27 @@ class SystemPage(Adw.PreferencesPage):
         for check in checks["waiting"]:
             rows.append(row(tr("health.waiting", message=check.message), kind="waiting", selectable=True))
         if checks["ok"]:
-            passed = expander(
-                tr("app.health.passed", count=len(checks["ok"])),
-                kind="good",
-                rows=[self._check("", check.message, check, None) for check in checks["ok"]],
-            )
-            passed.set_expanded(self.passed_open)
-            passed.connect("notify::expanded", lambda made, _spec: setattr(self, "passed_open", made.get_expanded()))
-            rows.append(passed)
+            count = tr("app.health.passed", count=len(checks["ok"]))
+            rows.append(self._folds("passed", count, "", "good", [self._check("", check.message, check, None) for check in checks["ok"]]))
         if not health.data.complete:
             skipped = row(tr("app.health.skipped"), tr("health.incomplete"), "about")
             rows.append(skipped)
         self.health.fill(rows)
 
     def _check(self, kind, text, check, look):
-        more = [*check.details, *([check.hint] if check.hint else [])]
-        return row(text, "\n".join([*([kind] if kind else []), *more]), look, selectable=True)
+        """What's wrong and what to do about it. Its details are under it, for the ones that have any."""
+        brief = ": ".join(part for part in (kind, check.hint) if part)
+        if not check.details:
+            return row(text, brief, look, selectable=True)
+        details = "\n".join([*check.details, *([check.hint] if check.hint else [])])
+        return self._folds(check.message, text, brief, look, [Gtk.ListBoxRow(child=label(details, selectable=True, **_AROUND), activatable=False)])
+
+    def _folds(self, key, title, subtitle, look, rows):
+        """An expander that stays open while its page is filled in again."""
+        made = expander(title, subtitle, look, rows)
+        made.set_expanded(key in self.open_checks)
+        made.connect("notify::expanded", lambda made, _spec: (self.open_checks.add if made.get_expanded() else self.open_checks.discard)(key))
+        return made
 
     def _show_saved(self):
         tr = self.tr

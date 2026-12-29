@@ -3,9 +3,16 @@ let
   nixos = config.ephemeral.aspects.nixos;
 
   niri =
-    { config, pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
       package = config.programs.niri.package;
+      # the accent, in place of the compositor's blue
+      accent = (lib.importJSON ../branding/tokens.json).terminal.brandPrimary.dark;
 
       # only that file, so the system doesn't keep the rest of niri's source
       defaults = pkgs.runCommand "niri-default-config.kdl" { } ''
@@ -21,6 +28,8 @@ let
         include "${defaults}"
 
         binds {
+            // niri's own starts Alacritty
+            Mod+T hotkey-overlay-title="Open a Terminal" { spawn "ghostty"; }
             Super+Alt+L hotkey-overlay-title="Lock the Screen" { spawn "noctalia" "msg" "session" "lock"; }
         }
 
@@ -28,6 +37,7 @@ let
         // cycles through the narrower presets
         layout {
             default-column-width { proportion 1.0; }
+            focus-ring { active-color "${accent}"; }
         }
 
         animations {

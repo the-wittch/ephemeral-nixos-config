@@ -165,7 +165,11 @@ func (m model) treeView(w, h int) []string {
 			name += "/"
 		}
 		if n.entry.Link != nil {
-			name += sFaint.Render(" " + style.G.Arrow + " " + shown(*n.entry.Link))
+			link := " " + style.G.Arrow + " " + shown(*n.entry.Link)
+			if i != m.cursor {
+				link = sFaint.Render(link) // hard to read on the cursor's row
+			}
+			name += link
 		}
 		// the cursor has a mark of its own, so it shows without colour too
 		gutter := "  "
@@ -174,7 +178,7 @@ func (m model) treeView(w, h int) []string {
 		}
 		line := gutter + strings.Repeat("  ", depth) + mark + badge(n.entry.Classification) + " " + name
 		if i == m.cursor {
-			line = style.Selected.Render(fit(line, w))
+			line = style.Select(fit(line, w))
 		}
 		out = append(out, line)
 		if n.expanded {

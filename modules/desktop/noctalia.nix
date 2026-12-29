@@ -117,6 +117,8 @@ in
           brightnessctl
           playerctl
           gst-thumbnailers
+          # the icons GTK apps expect to find; GNOME has it anyway
+          adwaita-icon-theme
         ]);
 
       # VS Code and browsers claim folders, text and images too, and with no default either could open them
@@ -159,12 +161,17 @@ in
     { lib, pkgs, ... }:
     let
       # A plugin's image isn't tinted the way the bar's glyphs are, so the bar's snowflake is drawn
-      # in the bar's text colour, and the panel's in the accent its glyphs use.
+      # in the bar's text colour, and the panel's in the accent.
       tokens = lib.importJSON ../branding/tokens.json;
       snowflake =
         name: fill:
         pkgs.runCommand "ephemeral-${name}.png" { nativeBuildInputs = [ pkgs.librsvg ]; } ''
-          rsvg-convert -w 128 -h 128 ${import ../branding/_snowflake.nix { inherit pkgs fill; }} -o $out
+          rsvg-convert -w 128 -h 128 ${
+            import ../branding/_snowflake.nix {
+              inherit pkgs fill;
+              small = true;
+            }
+          } -o $out
         '';
 
       # Noctalia reads a path source as a folder of plugins, so the plugin sits one level down
