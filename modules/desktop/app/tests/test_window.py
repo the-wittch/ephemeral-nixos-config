@@ -478,6 +478,46 @@ class KeptPage(Case):
         self.export("/a", classification="persistent")
         self.shows("Survives a reboot: Yes")
 
+    def test_coming_back_asks_again_even_while_its_asked(self):
+        export = ["ephemeral", "persistence", "export", "/a"]
+        self.ask("/a")
+        old = self.runner.last(export)
+        self.app.store.handed_off = True
+        scans = self.runner.count(fakes.LOST)
+        for times in (2, 3):
+            # quickly out of the window and in again
+            self.app.store.returned()
+            self.assertEqual(self.runner.count(export), times)
+            self.assertTrue(old.cancelled)
+            old.say(fakes.path("/a", classification="persistent"))
+            self.hides("Survives a reboot")
+            old = self.runner.last(export)
+        for _ in range(30):
+            self.window.activate_action("win.refresh", None)
+        self.assertEqual(self.runner.count(export), 3)
+        self.export("/a")
+        self.shows("Survives a reboot: No")
+        self.assertEqual(self.runner.count(fakes.LOST), scans)
+        # typing drops the question, and coming back doesn't bring it up again
+        self.window.activate_action("win.refresh", None)
+        asked = self.runner.count(export)
+        self.pages["kept"].path.set_text("/ab")
+        self.app.store.returned()
+        self.assertTrue(self.runner.last(export).cancelled)
+        self.assertEqual(self.runner.count(export), asked)
+        self.hides("Survives a reboot")
+
+    def test_a_question_goes_with_the_window(self):
+        self.ask("/a")
+        asked = self.runner.last(["ephemeral", "persistence", "export", "/a"])
+        self.app.store.handed_off = True
+        self.window.close()
+        settle()
+        self.assertTrue(asked.cancelled)
+        before = len(self.runner.calls)
+        self.app.store.returned()
+        self.assertNotIn(asked.argv, [call.argv for call in self.runner.calls[before:]])
+
 
 class WipedPage(Case):
     def look(self, *paths, **more):
@@ -536,6 +576,23 @@ class WipedPage(Case):
         self.shows("8000 to look at")
         self.shows("Only 1 of the 9000 files found are listed")
         self.assertFalse(page.toggle.get_visible())
+
+    def test_names_and_what_couldnt_be_read(self):
+        page = self.look("/etc/foo", "/etc/foo\nbar", "/etc/end ", total=5, unlisted=2, complete=False, incomplete="error")
+        self.shows("5 to look at, from a partial scan")
+        self.shows("2 files have a name that isn't text")
+        self.shows("Something couldn't be read")
+        self.hides("weren't searched")
+        self.hides("files found are listed")
+        self.assertEqual(self.listed(page), ["/etc", "/etc/end ", "/etc/foo", "/etc/foo\nbar"])
+        self.shows("/etc/foo␊bar")
+        self.press(page, "/etc/foo\nbar")
+        self.assertEqual(self.runner.calls[-1].argv[3], "/etc/foo\nbar")
+        before = len(self.runner.calls)
+        self.click("Show in Kept", self.dialog())
+        settle(0.3)
+        self.shows("line break")
+        self.assertEqual(len(self.runner.calls), before)
 
     def test_thousands_dont_hold_it_up(self):
         paths = [f"/var/lib/many/{i:04}/{'x' * 200}" for i in range(2000)]
@@ -766,6 +823,60 @@ class AppsPage(Case):
         self.assertFalse(dialog.changed.get_revealed())
         self.assertEqual(self.runner.spawned, [])
         self.assertTrue(self.button("Apply", dialog).is_sensitive())
+
+    def test_nothing_left_to_apply(self):
+        one = fakes.app("one", picked=True, state="add")
+        done = fakes.app("one", picked=True, state="installed")
+        self.show_all(one)
+        self.click("Review…")
+        dialog = self.dialog()
+        self.click("Apply", dialog)
+        self.list(done)
+        settle(0.5)
+        self.assertFalse(dialog.apply.is_sensitive())
+        for _ in range(2):
+            self.app.store.load_apps()
+            self.assertFalse(dialog.apply.is_sensitive())
+            self.list(done)
+            self.assertFalse(dialog.apply.is_sensitive())
+            dialog.apply.emit("clicked")
+        self.app.store.load_apps()
+        self.runner.last(fakes.APPS).say(why="it broke")
+        self.click("Try again", dialog)
+        self.list(done)
+        self.assertFalse(dialog.apply.is_sensitive())
+        self.assertEqual(self.runner.spawned, [])
+        # only the desktop changes, which is something to apply
+        self.app.store.load_apps()
+        self.list(done, desktop="plasma")
+        self.assertTrue(dialog.apply.is_sensitive())
+        self.click("Apply", dialog)
+        self.list(done, desktop="plasma")
+        self.assertEqual(self.runner.spawned, [["/bin/ghostty", "-e", "/run", "apply"]])
+
+    def test_one_review_opens_one_terminal(self):
+        one = fakes.app("one", picked=True, state="add")
+        self.show_all(one)
+        self.click("Review…")
+        dialog = self.dialog()
+        apply = self.button("Apply", dialog)
+        # still there, as it is while the closing is animated
+        dialog.close = lambda: None
+        apply.emit("clicked")
+        apply.emit("clicked")
+        self.list(one)
+        self.app.store.load_apps()
+        self.list(one)
+        self.assertFalse(apply.is_sensitive())
+        apply.emit("clicked")
+        self.list_again(one)
+        self.assertEqual(self.runner.spawned, [["/bin/ghostty", "-e", "/run", "apply"]])
+        del dialog.close
+
+    def list_again(self, *apps):
+        """Answers a reading that's still open, if there is one."""
+        if not self.runner.last(fakes.APPS).answered:
+            self.list(*apps)
 
     def test_every_change_is_in_the_review(self):
         self.show_all(*(fakes.app(f"app{i:03}", picked=True, state="add") for i in range(300)))

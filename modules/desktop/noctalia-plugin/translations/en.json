@@ -123,6 +123,11 @@
     "count_partial": "{count} to look at, from a partial scan",
     "explain": "Written outside your home since the boot at {since}. The next reboot removes these unless you keep them.",
     "incomplete": "Folders only root can read weren't searched. A full scan asks for your password and searches those too.",
+    "incomplete_error": "Something couldn't be read, so there may be more than this. A full scan says what went wrong.",
+    "unlisted": {
+      "one": "{count} file has a name that isn't text, so it isn't listed here. A full scan lists it.",
+      "other": "{count} files have a name that isn't text, so they aren't listed here. A full scan lists them."
+    },
     "too_many": "Only {count} of the {total} files found are listed here. A full scan lists them all.",
     "none": "Nothing to look at.",
     "no_match": "No path matches that.",
@@ -201,6 +206,8 @@
     "review_desktop": "Change the desktop from {from} to {to}; these are the apps for {to}",
     "review_more": "{apps} and {count} more. Pending lists them all.",
     "review_saved": "Saved as picks. Nothing changes until you apply.",
+    "review_changed": "This changed since you looked. Read it again before you apply.",
+    "review_empty": "Nothing is waiting for a rebuild any more.",
     "review_wait": "You can apply once this list has what's saved.",
     "refresh": "Refresh",
     "refreshing": "Reading…",

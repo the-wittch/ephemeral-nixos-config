@@ -232,9 +232,13 @@ class ReviewDialog(Adw.Dialog):
         self.changed.set_revealed(True)
         announce(self, text)
 
+    def _ready(self):
+        """Whether what's shown is something to apply, and is what's saved."""
+        return self.store.picks.current and not self.asking and self.plan not in (None, (None, ()))
+
     def show_plan(self):
         tr, picks = self.tr, self.store.picks
-        self.apply.set_sensitive(picks.current and not self.asking and self.plan is not None)
+        self.apply.set_sensitive(self._ready())
         if picks.error and not picks.loading:
             self._say(tr("error.prefix", error=picks.error), tr("error.again"))
         if not picks.current:
@@ -245,7 +249,7 @@ class ReviewDialog(Adw.Dialog):
                 self.changed.set_revealed(False)
             return
         if self.plan is not None:
-            self._say(tr("app.review.changed"))
+            self._say(tr("apps.review_changed"))
         self.plan = plan
         for group in self.groups:
             self.page.remove(group)
@@ -259,7 +263,7 @@ class ReviewDialog(Adw.Dialog):
                 self._group(tr("app.review." + state, count=len(apps)), apps)
         if not self.groups:
             self._group("", [tr("apps.none_pending")])
-        self.apply.set_sensitive(self.store.picks.current and not self.asking and plan != (None, ()))
+        self.apply.set_sensitive(self._ready())
 
     def _group(self, title, lines):
         group = Group(title)
@@ -268,15 +272,12 @@ class ReviewDialog(Adw.Dialog):
         self.groups.append(group)
 
     def _apply(self):
-        if self.asking or not self.store.picks.current or self.plan in (None, (None, ())):
+        if not self._ready():
             return
         self.asking = True
         self.apply.set_sensitive(False)
-        self.store.apply(self.plan, self._went, self._other)
-
-    def _went(self):
-        self.asking = False
-        self.close()
+        # still asking when it closes, which takes a moment, so another click opens nothing
+        self.store.apply(self.plan, self.close, self._other)
 
     def _other(self):
         self.asking = False

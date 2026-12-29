@@ -1888,10 +1888,124 @@ if ((code == 2)); then
   pass "doctor lost --json --limit: not a number of paths is refused"
 else fail "doctor lost --json --limit 0 exited $code"; fi
 
+# without the list of what's kept, a kept file would look like one the next boot removes
+oroot=$work/oroot
+rm -rf "$oroot" && mkdir -p "$oroot/etc/ephemeral" "$oroot/home/alice" "$oroot/tmp"
+: >"$oroot/home/alice/kept"
+kept=$oroot/etc/ephemeral/kept.json
+echo '{"entries": [{"kind": "directory", "path": "/home/"}, {"kind": "directory", "path": "/etc/ephemeral"}]}' >"$kept"
+: >"$oroot/etc/new.conf"
+if [[ $(EPHEMERAL_ROOT=$oroot bash "$doctor" lost 2>/dev/null) == /etc/new.conf ]] &&
+  EPHEMERAL_ROOT=$oroot bash "$doctor" lost --json 2>/dev/null | jq -e '.paths == ["/etc/new.conf"]' >/dev/null; then
+  pass "doctor lost: a file in the kept home folder isn't in it"
+else fail "doctor lost lists a kept file: $(EPHEMERAL_ROOT=$oroot bash "$doctor" lost 2>&1 | head -c 300)"; fi
+cp "$kept" "$work/kept.good"
+wrong=
+for bad in gone '' '{"entries": [' '{}' '{"entries": null}' '{"entries": {}}' '{"entries": ["/home"]}' '{"entries": [{"kind": "directory"}]}' \
+  '{"entries": [{"kind": "directory", "path": "home"}]}' '{"entries": [{"path": "/home"}]}' '{"entries": []} {"entries": []}'; do
+  if [[ $bad == gone ]]; then rm "$kept"; else printf '%s' "$bad" >"$kept"; fi
+  for args in "lost" "lost --json" "lost --json --limit 5" "kept" "persistence --audit" "persistence --audit --json" "persistence --json --path /home"; do
+    code=0
+    # shellcheck disable=SC2086 # the words of a command
+    EPHEMERAL_ROOT=$oroot bash "$doctor" $args >"$work/out" 2>"$work/err" </dev/null || code=$?
+    ((code != 0)) && [[ ! -s $work/out ]] && grep -q "kept.json" "$work/err" || wrong+="$args with <$bad>: $code $(head -c 80 "$work/out") $(head -c 120 "$work/err")"$'\n'
+  done
+done
+if [[ -z $wrong ]]; then
+  pass "doctor: a kept.json that's missing or not as expected is an error, not a list of what's kept as lost"
+else fail "doctor with a bad kept.json: $(head -c 900 <<<"$wrong")"; fi
+echo '{"entries": []}' >"$kept"
+code=0
+EPHEMERAL_ROOT=$oroot bash "$doctor" kept >"$work/out" 2>&1 || code=$?
+if ((code == 0)) && [[ ! -s $work/out ]] &&
+  EPHEMERAL_ROOT=$oroot bash "$doctor" lost --json 2>/dev/null | jq -e '.paths | index("/home/alice/kept") and index("/etc/new.conf")' >/dev/null; then
+  pass "doctor lost: a config that keeps nothing is one, not an error"
+else fail "doctor lost with no kept paths ($code)"; fi
+cp "$work/kept.good" "$kept"
+
+# names with anything in them but /: each file is listed once, by its own name or as one that can't be
+rm "$oroot/etc/new.conf"
+odd=($'/etc/foo\nbar' /etc/foo '/etc/end ' $'/etc/end\n' $'/etc/a\tb' $'/etc/\x1b[31mred' '/etc/ünï' '/etc/back\slash"quote' $'/etc/\nfiles' '/etc/$(x)')
+for name in "${odd[@]}"; do : >"$oroot$name"; done
+mkdir -p "$oroot/var/cache"
+: >"$oroot"$'/etc/caf\xe9' && : >"$oroot"$'/etc/caf\xef\xbf\xbd' && : >"$oroot"$'/var/cache/\xff' && : >"$oroot"$'/var/cache/a\nb'
+printf '%s\0' "${odd[@]}" $'/etc/caf\xef\xbf\xbd' $'/var/cache/a\nb' | jq -Rsc 'split("\u0000")[:-1] | sort' >"$work/names"
+if EPHEMERAL_ROOT=$oroot bash "$doctor" lost --json --limit 2000 >"$work/out" 2>&1 &&
+  jq -e --slurpfile names "$work/names" '(.paths | sort) == $names[0] and .rebuilt == ["/var/cache/a\nb"]
+    and .total == ($names[0] | length) + 2 and .rebuilt_total == 2 and .unlisted == 2 and .version == 1' "$work/out" >/dev/null; then
+  pass "doctor lost --json: a name with a line break, a space at its end or a quote stays one name, and one that isn't text is only counted"
+else fail "doctor lost --json with odd names: $(head -c 900 "$work/out")"; fi
+wrong=
+n=${#odd[@]}
+for limit in 1 $((n)) $((n + 1)) $((n + 2)) $((n + 3)); do
+  EPHEMERAL_ROOT=$oroot bash "$doctor" lost --json --limit "$limit" 2>&1 | jq -e --slurpfile names "$work/names" --argjson limit "$limit" '
+    (.paths | length) == ([$limit, ($names[0] | length)] | min) and .total == ($names[0] | length) + 2 and .unlisted == 2 and .rebuilt_total == 2
+    and (.paths - $names[0]) == [] and .rebuilt == (.paths | map(select(startswith("/var/cache"))))
+    and (.rebuilt == [] or $limit == ($names[0] | length) or $limit > ($names[0] | length))' >/dev/null || wrong+=" $limit"
+done
+if [[ -z $wrong ]]; then
+  pass "doctor lost --json --limit: counts files rather than lines, with the ones made again last"
+else fail "doctor lost --json --limit with odd names, at$wrong"; fi
+# in text one line is one file: a name that wouldn't be is written as bash reads it
+EPHEMERAL_ROOT=$oroot bash "$doctor" lost >"$work/out" 2>/dev/null
+eval "back=($(grep -F "\$'" "$work/out"))"
+printf '%s\0' "${back[@]}" | sort -z >"$work/back"
+printf '%s\0' $'/etc/foo\nbar' '/etc/end ' $'/etc/end\n' $'/etc/a\tb' $'/etc/\x1b[31mred' $'/etc/\nfiles' $'/etc/caf\xe9' $'/var/cache/\xff' $'/var/cache/a\nb' | sort -z >"$work/want"
+if cmp -s "$work/back" "$work/want" && [[ $(wc -l <"$work/out") == 14 ]] && grep -qx /etc/foo "$work/out" && grep -qx '/etc/ünï' "$work/out" &&
+  grep -qxF '/etc/back\slash"quote' "$work/out" && grep -qxF '/etc/$(x)' "$work/out"; then
+  pass "doctor lost: a name that isn't plain on one line is written the way bash reads it back"
+else fail "doctor lost with odd names: $(cat -v "$work/out" | head -c 900)"; fi
+
+# what couldn't be looked through is said, whoever runs it, and what was found stays
+rm -rf "$oroot/etc/"foo* "$oroot/etc/"end* "$oroot/var/cache" && find "$oroot/etc" -maxdepth 1 -type f -delete
+: >"$oroot/etc/new.conf"
+real_find=$(PATH=${PATH#*:} command -v find)
+look() { # <what find says after it's done> <how it ends>
+  printf '#!%s\n%q "$@"\n%s\n%s\n' "$(command -v bash)" "$real_find" "$1" "$2" >"$fakes/find" && chmod +x "$fakes/find"
+  code=0
+  EPHEMERAL_ROOT=$oroot bash "$doctor" lost --json >"$work/out" 2>"$work/err" || code=$?
+  code2=0
+  EPHEMERAL_ROOT=$oroot bash "$doctor" lost >"$work/out2" 2>"$work/err2" || code2=$?
+  rm "$fakes/find"
+}
+look : 'exit 0'
+if ((code == 0 && code2 == 0)) && jq -e '.complete and .incomplete == null and .paths == ["/etc/new.conf"]' "$work/out" >/dev/null; then
+  pass "doctor lost --json: complete when everything was read, whoever runs it"
+else fail "doctor lost --json complete: $code $(cat "$work/out" "$work/err")"; fi
+look "echo \"find: '/x/root': Permission denied\" >&2" 'exit 1'
+if ((code == 0 && code2 == 0)) && jq -e '(.complete | not) and .incomplete == "permission" and .paths == ["/etc/new.conf"]' "$work/out" >/dev/null &&
+  [[ $(<"$work/out2") == /etc/new.conf ]] && grep -q "couldn't be read" "$work/err2"; then
+  pass "doctor lost: folders it may not read leave the rest listed, and it says so, root or not"
+else fail "doctor lost with an unreadable folder: $code $code2 $(cat "$work/out" "$work/err" "$work/err2")"; fi
+look "echo \"find: '/proc': Host is down\" >&2" 'exit 1'
+if ((code == 0 && code2 == 0)) && jq -e '.complete and .paths == ["/etc/new.conf"]' "$work/out" >/dev/null && [[ ! -s $work/err2 ]]; then
+  pass "doctor lost: a share that's away isn't part of /, so the scan is still complete"
+else fail "doctor lost with a mount that's away: $code $code2 $(cat "$work/out" "$work/err2")"; fi
+wrong=
+for end in "echo \"find: '/x/var': Input/output error\" >&2|exit 1" "printf %s '$oroot/etc/hal'|exit 1" ":|kill -9 \$\$" "echo \"find: '/x/root': Permission denied\" >&2; echo \"find: '/x/var': Input/output error\" >&2|exit 1"; do
+  look "${end%|*}" "${end##*|}"
+  ((code == 0 && code2 == 1)) && jq -e '(.complete | not) and .incomplete == "error" and .paths == ["/etc/new.conf"] and .total == 1' "$work/out" >/dev/null &&
+    [[ $(<"$work/out2") == /etc/new.conf ]] && grep -q "there may be more" "$work/err2" || wrong+="$end: $code $code2 $(cat "$work/out" "$work/err2") "
+done
+if [[ -z $wrong ]]; then
+  pass "doctor lost: a scan that fails halfway keeps what it found and says it isn't all"
+else fail "doctor lost failing halfway: $(head -c 900 <<<"$wrong")"; fi
+printf '#!%s\necho "find: broken" >&2\nexit 1\n' "$(command -v bash)" >"$fakes/find" && chmod +x "$fakes/find"
+code=0
+EPHEMERAL_ROOT=$oroot bash "$doctor" lost --json >"$work/out" 2>"$work/err" || code=$?
+rm "$fakes/find"
+if ((code != 0)) && [[ ! -s $work/out ]] && grep -q "find: broken" "$work/err"; then
+  pass "doctor lost --json: a scan that found nothing because it failed is an error, not nothing"
+else fail "doctor lost --json with a broken find: $code $(cat "$work/out" "$work/err")"; fi
+
 # previous: the reset's kept root, mounted by a fake mount that copies $FAKE_PREV in; only what that
 # boot wrote outside the kept folders is listed, and copy won't overwrite or leave the root
 rm -rf "$work/prev" && mkdir -p "$work/prev/etc/ephemeral" "$work/prev/var/lib/kept" "$work/prev/var/lib/app"
-cp "$work/lroot/etc/ephemeral/kept.json" "$work/prev/etc/ephemeral/"
+# as on a real one: a link that leads to the running system's list, which keeps other folders
+ln -s /etc/static/ephemeral/kept.json "$work/prev/etc/ephemeral/kept.json"
+ln -s "$PREV_STATIC" "$work/prev/etc/static"
+mkdir -p "$work/unused/etc/ephemeral"
+echo '{"entries": [{"kind": "directory", "path": "/var/lib/app/"}]}' >"$work/unused/etc/ephemeral/kept.json"
 echo lost-state >"$work/prev/var/lib/app/state"
 : >"$work/prev/var/lib/kept/db"
 : >"$work/prev/.root-reset"
@@ -1905,6 +2019,20 @@ else fail "doctor kept"; fi
 if EPHEMERAL_ROOT=$work/unused FAKE_PREV=$work/prev "$work/doctor-x" previous >"$work/out" 2>&1 && [[ $(<"$work/out") == /var/lib/app/state ]]; then
   pass "doctor previous: lists every file the previous boot wrote outside the kept folders, however old"
 else fail "doctor previous: $(head -c 300 "$work/out")"; fi
+rm -rf "$work/prev-bad" && cp -a "$work/prev" "$work/prev-bad" && rm -r "$work/prev-bad/etc"
+: >"$work/prev/var/lib/app/two"$'\n'"lines"
+code=0
+EPHEMERAL_ROOT=$work/unused FAKE_PREV=$work/prev-bad "$work/doctor-x" previous >"$work/out" 2>"$work/err" || code=$?
+if ((code == 0)) && [[ $(<"$work/out") == /var/lib/kept/db ]] && grep -q "isn't known" "$work/err"; then
+  pass "doctor previous: a / without a list of what it kept goes by the running system's, and says so"
+else fail "doctor previous without a list ($code): $(cat "$work/out" "$work/err")"; fi
+code=0
+EPHEMERAL_ROOT=$work/nothing FAKE_PREV=$work/prev-bad "$work/doctor-x" previous >"$work/out" 2>"$work/err" || code=$?
+if ((code != 0)) && [[ ! -s $work/out ]] && grep -q "kept.json is missing" "$work/err" &&
+  EPHEMERAL_ROOT=$work/unused FAKE_PREV=$work/prev "$work/doctor-x" previous 2>&1 | grep -qxF "\$'/var/lib/app/two\\012lines'"; then
+  pass "doctor previous: with neither list it's an error, and a line break in a name stays in it"
+else fail "doctor previous with no list at all or an odd name ($code): $(cat "$work/out" "$work/err")"; fi
+rm "$work/prev/var/lib/app/two"*
 rm -f "$work/got"
 if EPHEMERAL_ROOT=$work/unused FAKE_PREV=$work/prev "$work/doctor-x" previous copy /var/lib/app/state "$work/got" >"$work/out" 2>&1 &&
   [[ $(<"$work/got") == lost-state ]]; then

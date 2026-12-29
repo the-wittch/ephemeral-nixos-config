@@ -91,7 +91,8 @@ M.valid = {
       and M.isList(data.rebuilt, isString)
       and type(data.total) == "number"
       and type(data.rebuilt_total) == "number"
-      and are("string", data, { "since" })
+      and are("string", data, { "since", "incomplete" })
+      and are("number", data, { "unlisted" })
       and are("boolean", data, { "complete" })
   end,
   health = function(data)
@@ -222,6 +223,18 @@ function M.path(text)
   return path
 end
 
+-- A file's name on one line, with what can't be seen in it made visible.
+function M.shown(name)
+  name = string.gsub(name, "%c", function(c)
+    return c == "\127" and "\u{2421}" or utf8.char(0x2400 + string.byte(c))
+  end)
+  -- more of those, and the marks that turn the text around them
+  name = string.gsub(name, "\194[\128-\159]", "\u{FFFD}")
+  name = string.gsub(name, "\216\156", "\u{FFFD}")
+  name = string.gsub(name, "\226\128[\142\143\168-\174]", "\u{FFFD}")
+  return (string.gsub(name, "\226\129[\166-\169]", "\u{FFFD}"))
+end
+
 -- whether an answer is for another path than the one asked, by a link on the way or a ..
 function M.leadsElsewhere(asked, path)
   return path ~= asked and path ~= string.match(asked, "^(.-)/*$")
@@ -270,6 +283,27 @@ end
 function M.isPending(app)
   local state = M.appState(app)
   return state == "add" or state == "remove" or state == "download"
+end
+
+-- whether the next rebuild changes the desktop
+function M.isMoving(data)
+  return type(data.desktop) == "string" and type(data.running_desktop) == "string" and data.desktop ~= data.running_desktop
+end
+
+-- What a rebuild would change, to tell whether that's still what was reviewed: the same whatever
+-- order the apps are in, and "" for nothing.
+function M.plan(data)
+  local parts = {}
+  for _, app in ipairs(data.apps) do
+    if M.isPending(app) then
+      table.insert(parts, M.appState(app) .. " " .. M.quote(app.id))
+    end
+  end
+  table.sort(parts)
+  if M.isMoving(data) then
+    table.insert(parts, "desktop " .. M.quote(data.running_desktop) .. " " .. M.quote(data.desktop))
+  end
+  return table.concat(parts, "\n")
 end
 
 -- on this machine now, or as good as: a pick nobody can check is listed with them, marked unknown

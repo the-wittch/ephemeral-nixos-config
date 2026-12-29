@@ -63,6 +63,38 @@ class Real(Window):
         self.until(lambda: dialog.check.source.data)
         self.shows('file = "/var/lib/app/data"', dialog)
 
+    def test_names_and_a_machine_that_cant_say_whats_kept(self):
+        page = self.go("lost")
+        self.click("Look Now")
+        lost = self.app.store.lost
+        self.until(lambda: lost.data)
+        settle(0.3)
+        self.assertIn("/etc/foo", lost.data.paths)
+        self.assertIn("/etc/foo\nbar", lost.data.paths)
+        self.assertNotIn("/home/alice/note", lost.data.paths)
+        self.assertEqual((lost.data.unlisted, lost.data.total), (1, len(lost.data.paths) + 1))
+        self.shows("a name that isn't text")
+        for i in range(page.tree.get_n_items()):
+            if getattr(page.tree.get_row(i).get_item(), "path", None) == "/etc/foo\nbar":
+                page.list.emit("activate", i)
+        dialog = self.dialog()
+        self.until(lambda: dialog.check.source.data)
+        self.assertEqual(dialog.check.source.data.facts.path, "/etc/foo\nbar")
+        self.shows("/etc/foo␊bar", dialog)
+        self.hides("Copy", dialog)
+        self.click("Show in Kept", dialog)
+        self.shows("line break")
+        self.hides("Survives a reboot")
+        kept = self.root + "/etc/ephemeral/kept.json"
+        os.rename(kept, kept + ".away")
+        self.addCleanup(os.rename, kept + ".away", kept)
+        self.go("lost")
+        self.click("Refresh")
+        self.until(lambda: not lost.loading)
+        self.assertIsNone(lost.data)
+        self.shows("kept.json is missing")
+        self.hides("to look at")
+
     def test_an_app_is_added_and_taken_back(self):
         with open(FLAKE + "/apps.json") as file:
             before = file.read()

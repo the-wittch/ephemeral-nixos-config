@@ -31,6 +31,8 @@ ln -s /tmp/lab "$root/home/alice/jump"
 ln -s ../home/alice/deep "$root/tmp/back"
 ln -s loop "$root/home/alice/loop"
 touch "$root/tmp/note" "$root/home/alice/note" "$root/var/lib/app/data"
+# next to a file with half its name, and one whose name isn't text
+touch "$root/etc/foo" "$root/etc/foo"$'\n'"bar" "$root/etc/caf"$'\xe9'
 
 command() { # <name>: the script as it's packaged
   { echo "#!$(type -P bash)" && cat "$PRELUDE" "$SCRIPTS/$1.sh"; } >"$work/bin/$1"
@@ -57,7 +59,7 @@ fi
 
 out=$work/out
 mkdir "$out"
-for path in /home/alice/jump/../note /tmp/back/../note /home/alice/loop/note /home/alice/none/../note /home/alice/jump /var/lib/app /var/lib/app/data; do
+for path in /home/alice/jump/../note /tmp/back/../note /home/alice/loop/note /home/alice/none/../note /home/alice/jump /var/lib/app /var/lib/app/data $'/etc/foo\nbar'; do
   ephemeral-doctor persistence --json --path "$path" >"$out/$(jq -rn --arg p "$path" '$p | @uri')"
 done
 ephemeral-doctor lost --json >"$out/lost"

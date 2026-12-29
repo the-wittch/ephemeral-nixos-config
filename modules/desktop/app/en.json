@@ -109,7 +109,6 @@
     "review": {
       "title": "What a rebuild changes",
       "about": "Apply opens a terminal and rebuilds the system, which asks for your password. It also takes any other change saved in your config.",
-      "changed": "This changed since you looked. Read it again before you apply.",
       "desktop": "Desktop",
       "add": { "one": "Add {count} app", "other": "Add {count} apps" },
       "remove": { "one": "Remove {count} app", "other": "Remove {count} apps" },

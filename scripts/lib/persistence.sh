@@ -439,12 +439,28 @@ def rebuilt: . as $p
 JQ
 }
 
+# [file]: the config's list of what's kept, on one line. One that's missing or isn't as expected ends the
+# command: read as an empty one, it would call every kept file one the next boot removes.
+# shellcheck disable=SC2329 # only ephemeral-doctor calls it
+kept_json() {
+  local kept=${1:-${EPHEMERAL_ROOT:-}/etc/ephemeral/kept.json}
+  [[ -r $kept ]] || die "$kept is missing or can't be read; it comes with config 5.1.0 and later"
+  jq -ces 'if length == 1 and (.[0].entries | type) == "array" and all(.[0].entries[];
+      (.path | type) == "string" and (.path | startswith("/") and (contains("\u0000") | not)) and (.kind == "directory" or .kind == "file"))
+    then .[0] | .entries |= map(.path |= sub("(?<=.)/+$"; "")) else error end' "$kept" 2>/dev/null ||
+    die "$kept isn't as expected, so what's kept isn't known. ephemeral update writes it again."
+}
+
+# kept_json's paths, each ending in a NUL, a folder's with a / at the end
+# shellcheck disable=SC2329 # only ephemeral-doctor calls it
+kept_records() { jq -j '.entries[] | .path + (if .kind == "directory" then "/" else "" end) + "\u0000"'; }
+
 # The /etc files NixOS copies there rather than links, as a JSON array: environment.etc entries with
 # a mode of their own, which /etc/static has a .mode file for.
 # shellcheck disable=SC2329 # only ephemeral-doctor calls it
 etc_copied() {
   local static=${EPHEMERAL_ROOT:-}/etc/static
-  { [[ ! -d $static ]] || find "$static/" -name "*.mode" -printf "/etc/%P\n"; } | jq -Rn '[inputs | sub("\\.mode$"; "")]'
+  { [[ ! -d $static ]] || find "$static/" -name "*.mode" -printf "/etc/%P\0"; } | jq -Rs 'split("\u0000")[:-1] | map(sub("\\.mode$"; ""))'
 }
 
 # Finds where PATH really is, one part at a time as the kernel does: a link on the way is followed
@@ -591,10 +607,8 @@ persist_run() {
 # <folder>: reads the config's list and the mounts once, into it
 # shellcheck disable=SC2329 # only ephemeral-doctor calls it
 persist_open() {
-  local root=${EPHEMERAL_ROOT:-} work=$1 kept
-  kept=$root/etc/ephemeral/kept.json
-  [[ -r $kept ]] || die "$kept is missing; it comes with config 5.1.0 and later"
-  cp "$kept" "$work/kept.json"
+  local root=${EPHEMERAL_ROOT:-} work=$1
+  kept_json >"$work/kept.json"
   findmnt -J --list -o TARGET,SOURCE,FSROOT,FSTYPE | jq '.filesystems' >"$work/mounts.json" ||
     die "findmnt couldn't list the mounts"
   persist_jq >"$work/program.jq"

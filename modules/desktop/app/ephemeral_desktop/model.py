@@ -150,8 +150,8 @@ def clean(text):
 
 
 _HIDDEN = {code: 0x2400 + code for code in range(0x20)} | {0x7F: 0x2421}
-# the marks that turn the text after them around, which could make one name look like another
-_HIDDEN |= dict.fromkeys([0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)], 0xFFFD)
+# more of those, and the marks that turn the text after them around, which could make one name look like another
+_HIDDEN |= dict.fromkeys([*range(0x80, 0xA0), 0x061C, 0x200E, 0x200F, *range(0x2028, 0x202F), *range(0x2066, 0x206A)], 0xFFFD)
 
 
 def shown(name):

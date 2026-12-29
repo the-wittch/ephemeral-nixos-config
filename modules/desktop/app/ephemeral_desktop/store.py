@@ -27,7 +27,7 @@ class Store:
         self._listeners = {}
 
     # listeners, by what changed: files, health, lost, backup, apps, kept for what the Kept page
-    # asked, and terminal for one that failed
+    # asked and whether an answer that's on its way is too old, and terminal for one that failed
     def on(self, name, tell):
         self._listeners.setdefault(name, []).append(tell)
         return tell
@@ -83,7 +83,7 @@ class Store:
         of it. When that ends isn't known, so Refresh is still there for later."""
         if self.handed_off:
             self.read_files()
-            self._tell("kept")
+            self._tell("kept", True)
             self.load_backup()
             if not self.picks.saving:
                 self.load_apps()
@@ -133,7 +133,7 @@ class Store:
             if not self.backup.loading:
                 self.load_backup()
         elif view == "kept":
-            self._tell("kept")
+            self._tell("kept", False)
         elif view == "lost":
             self.load_lost()
         elif view == "apps" and not self.picks.loading:
@@ -229,6 +229,8 @@ class PathCheck:
         self._job = self._store.runner.read(["ephemeral", "persistence", "export", path], contracts.parse_path, done)
         self._changed()
 
-    def again(self):
-        if self.asked and not self.source.loading:
+    def again(self, anew=False):
+        """Asks the same once more. One that's still being answered is only asked anew when that
+        answer could be from before a change."""
+        if self.asked and (anew or not self.source.loading):
             self.ask(self.asked)
