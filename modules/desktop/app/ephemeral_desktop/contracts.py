@@ -136,6 +136,8 @@ class Lost:
     rebuilt_total: int
     paths: tuple
     rebuilt: frozenset
+    incomplete: str | None
+    unlisted: int
 
 
 def parse_lost(text):
@@ -147,8 +149,10 @@ def parse_lost(text):
         _need(data, "rebuilt_total", "number"),
         tuple(_each(_need(data, "paths", "list"), "text", "paths")),
         frozenset(_each(_need(data, "rebuilt", "list"), "text", "rebuilt")),
+        _may(data, "incomplete", "text"),
+        _may(data, "unlisted", "number", 0),
     )
-    if not 0 <= lost.rebuilt_total <= lost.total or lost.total < len(lost.paths):
+    if not 0 <= lost.rebuilt_total <= lost.total or lost.unlisted < 0 or lost.total < len(lost.paths) + lost.unlisted:
         raise Unexpected("total")
     return lost
 

@@ -2,6 +2,19 @@
 
 Breaking changes are listed first in each release, with what to do about them. Releases before 6.0.0 are in [HISTORY.md](HISTORY.md).
 
+## 7.3.3
+
+### Fixed
+
+- `ephemeral doctor lost`, `previous` and `kept` stop with an error when the list of what's kept is missing or broken. `lost` and `previous`, and the Wiped page and tab, listed kept files as ones the next reboot removes.
+- `ephemeral doctor previous` leaves out what that boot kept. It went by the running system's list, so a file you lost and then started keeping wasn't listed.
+- A file with a line break in its name stays one entry in `ephemeral doctor lost`. It was listed as two paths, which could be another file's. Names that can't be shown on one line are written the way a shell reads them.
+- A scan for wiped files that fails partway keeps what it found and says there may be more, and one that fails before it finds anything is an error. Both looked like a normal result, and with sudo like a complete one. `ephemeral doctor lost --json` has the reason in `incomplete`, and in `unlisted` how many files have a name that isn't valid text.
+- Coming back to the Ephemeral app from a terminal asks about the path on the Kept page again even while an answer is on its way. The answer from before the change could stay.
+- Apply in the Ephemeral app's **Review…** stays grey once nothing is left to apply.
+- Apply in the Ephemeral panel reads the app list once more, as the app does. When it changed since, the panel shows the new list and waits for another click.
+- Editing the path on the panel's Kept tab clears the answer for the one before it, and **Check** on a kept path puts that path in the box. The box kept the old one.
+
 ## 7.3.2
 
 ### Fixed

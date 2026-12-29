@@ -24,6 +24,7 @@ local restorePath = "" -- what to bring back from a snapshot
 local restoreError = nil
 
 local pathText = "" -- the path to check, as typed
+local pathBoxes = 0 -- Noctalia gives a box its text once, when it's made, so another path takes another box
 local pathError = nil
 local checked = nil -- the path the answer is for
 local keptQuery = ""
@@ -45,6 +46,8 @@ local confirming = nil -- the app whose warning is showing, before it's added
 local appsError = nil -- the last change that failed: { id, add, why }
 local changes = 0 -- how many changes to the picks were started here
 local listed = 0 -- how many of them the app list has: ones it was asked for after they ended
+local applying = nil -- the plan Apply was pressed for, while the app list is read once more
+local planChanged = false -- that list had another plan, which has to be looked at first
 local terminalError = false
 
 -- more rows than this slow the shell for nothing; a search or the terminal shows the rest
@@ -105,18 +108,22 @@ local function loadLost()
   end)
 end
 
-local function loadApps()
+local function loadApps(after)
+  planChanged = false
   -- a list that's read while a change is being saved can be from before it
   local has = next(busy) == nil and changes or nil
   load("apps", { "ephemeral", "apps", "list", "--json" }, lib.valid.apps, function(data)
     if data and has then
       listed = has
     end
+    if after then
+      after(data)
+    end
   end)
 end
 
 -- whether data, the app list a button was drawn from, is still what's saved, as far as this panel
--- knows. What's changed elsewhere it can't see; Refresh reads that.
+-- knows. What's changed elsewhere it can't see; Refresh reads that, and Apply before it opens.
 local function isCurrent(data)
   local answer = got.apps
   return answer ~= nil and answer.data == data and not answer.loading and next(busy) == nil and listed == changes
@@ -164,6 +171,30 @@ local function inTerminal(argv)
   end
 end
 
+-- Reads the list once more, and opens the rebuild only when it's still what was reviewed. What another
+-- program saves after that reading is in the rebuild too: it takes apps.json as it is by then.
+local function apply(data)
+  local plan = lib.plan(data)
+  -- a click can come from before the last change was drawn
+  if applying or plan == "" or not isCurrent(data) then
+    render()
+    return
+  end
+  applying = plan
+  loadApps(function(now)
+    local reviewed = applying
+    applying = nil
+    if not reviewed or not now then
+      return
+    elseif isCurrent(now) and lib.plan(now) == reviewed then
+      inTerminal({ "ephemeral", "apps", "apply" })
+    else
+      planChanged = true
+    end
+  end)
+  render()
+end
+
 -- Edits apps.json and nothing else; Apply does the rebuild. Where apps.json belongs to root the
 -- change needs a password, and with no terminal here to type it in, it opens in one.
 local function change(app, add, yes)
@@ -173,6 +204,7 @@ local function change(app, add, yes)
   end
   confirming = nil
   appsError = nil
+  applying = nil
   local argv = { "ephemeral", "apps", add and "add" or "remove" }
   if yes then
     table.insert(argv, "--yes")
@@ -301,8 +333,13 @@ end
 local select
 
 local function checkPath(text)
-  pathText = text
   local path, why = lib.path(text)
+  -- a line break wouldn't stay in the box, and what's left would be another file's name
+  text = why == "path.control" and "" or text
+  if text ~= pathText then
+    pathText = text
+    pathBoxes += 1
+  end
   pathError = why
   checked = path
   if path then
@@ -606,19 +643,20 @@ local function modules(names)
 end
 
 local function pathAnswer()
-  local answer = got["path:" .. checked]
+  local path = checked
+  local answer = got["path:" .. path]
   if not answer or answer.loading then
     return waiting(tr("check.loading"))
   elseif answer.error then
     return failed(answer.error, function()
-      loadPath(checked)
+      loadPath(path)
     end)
   end
   local facts, backup = answer.data.paths[1], answer.data.backup
 
   local survives = {}
   if lib.leadsElsewhere(checked, facts.path) then
-    table.insert(survives, tr("check.leads", { path = checked }))
+    table.insert(survives, tr("check.leads", { path = lib.shown(checked) }))
   end
   if facts.exists == "no" then
     table.insert(survives, tr("check.missing"))
@@ -626,21 +664,21 @@ local function pathAnswer()
     table.insert(survives, tr("check.unreadable"))
   end
   if type(facts.link) == "string" then
-    table.insert(survives, tr("check.link", { target = facts.link }))
+    table.insert(survives, tr("check.link", { target = lib.shown(facts.link) }))
   end
   table.insert(survives, tr("check.why_" .. (answers[facts.classification] and facts.classification or "unknown")))
   if type(facts.mechanism) == "string" then
     table.insert(survives, tr("check.how", { how = facts.mechanism }))
   end
   if facts.classification == "mixed" and lib.isList(facts.kept_inside) and #facts.kept_inside > 0 then
-    table.insert(survives, tr("check.inside", { paths = table.concat(facts.kept_inside, ", ", 1, math.min(6, #facts.kept_inside)) .. (#facts.kept_inside > 6 and ", …" or "") }))
+    table.insert(survives, tr("check.inside", { paths = lib.shown(table.concat(facts.kept_inside, ", ", 1, math.min(6, #facts.kept_inside))) .. (#facts.kept_inside > 6 and ", …" or "") }))
   end
   if facts.unknown_inside == true then
     table.insert(survives, tr("check.unknown_inside"))
   end
   local from = modules(facts.declared_in)
   if from then
-    table.insert(survives, facts.inside_declared and tr("check.part_of", { path = facts.inside_declared, modules = from }) or tr("check.from", { modules = from }))
+    table.insert(survives, facts.inside_declared and tr("check.part_of", { path = lib.shown(facts.inside_declared), modules = from }) or tr("check.from", { modules = from }))
   end
 
   local covered = {}
@@ -657,7 +695,7 @@ local function pathAnswer()
   end
 
   return ui.column({ key = "answer", gap = 10 }, {
-    label(facts.path, { fontFamily = "JetBrains Mono", fontSize = 12 }),
+    label(lib.shown(facts.path), { fontFamily = "JetBrains Mono", fontSize = 12 }),
     answerRow(tr("check.survives"), "check.survives_", facts.classification, survives),
     answerRow(tr("check.backed_up"), "check.backup_", facts.backup_coverage, covered),
   })
@@ -667,7 +705,7 @@ local function pathBox()
   local function check()
     checkPath(pathText)
   end
-  return ui.row({ key = "check", gap = 8, align = "center" }, {
+  return ui.row({ key = "check" .. pathBoxes, gap = 8, align = "center" }, {
     ui.input({
       key = "path",
       value = pathText,
@@ -676,7 +714,15 @@ local function pathBox()
       submitOnEnter = true,
       flexGrow = 1,
       onChange = function(text)
+        if text == pathText then
+          return
+        end
         pathText = text
+        -- an answer to what was typed before would look like one to this
+        if checked or pathError then
+          checked, pathError = nil, nil
+          render()
+        end
       end,
       onSubmit = check,
     }),
@@ -811,7 +857,7 @@ local function keepBody(target)
   local entry = facts.keep.entry
   local parts = { muted(tr("keep.where", { list = facts.keep.list })) }
   if facts.keep.list == "directories" then
-    table.insert(parts, note("alert-triangle", "warning", tr("keep.whole_folder", { folder = target })))
+    table.insert(parts, note("alert-triangle", "warning", tr("keep.whole_folder", { folder = lib.shown(target) })))
   end
   table.insert(parts, ui.column({ fill = "surface_variant", radius = 6, padding = 8 }, {
     label(entry, { maxLines = 12, fontFamily = "JetBrains Mono", fontSize = 12 }),
@@ -843,7 +889,7 @@ local function lostRow(path)
       render()
     end, { variant = "ghost" })
   end
-  local row = ui.row({ gap = 8, align = "center" }, { glyph("file"), label(path, { maxLines = 3, flexGrow = 1 }), right })
+  local row = ui.row({ gap = 8, align = "center" }, { glyph("file"), label(lib.shown(path), { maxLines = 3, flexGrow = 1 }), right })
   if not open then
     return ui.column({ key = "l:" .. path, paddingH = 16 }, { row })
   end
@@ -896,11 +942,16 @@ local function lostTab()
     muted(tr("lost.explain", { since = lib.when(lost.since) })),
   }
   if lost.complete ~= true then
-    table.insert(children, note("lock", "tertiary", tr("lost.incomplete")))
+    local permission = lost.incomplete == nil or lost.incomplete == "permission"
+    table.insert(children, note(permission and "lock" or "alert-triangle", "tertiary", tr(permission and "lost.incomplete" or "lost.incomplete_error")))
   end
 
   local words = string.lower(lib.trim(lostQuery))
-  if #lost.paths < lost.total then
+  local unlisted = lost.unlisted or 0
+  if unlisted > 0 then
+    table.insert(children, note("list-details", "tertiary", trp("lost.unlisted", unlisted)))
+  end
+  if #lost.paths + unlisted < lost.total then
     table.insert(children, note("list-details", "tertiary", tr("lost.too_many", { count = #lost.paths, total = lost.total })))
   end
   local groups = showRebuilt and lostAll or lostGroups
@@ -937,7 +988,7 @@ local function lostTab()
       table.insert(rows, lostRow(row.item))
     else
       local folder, open = row.group.name, row.open
-      table.insert(rows, fold("g:" .. folder, tr("list.group", { name = folder, count = #row.group.items }), open, function()
+      table.insert(rows, fold("g:" .. folder, tr("list.group", { name = lib.shown(folder), count = #row.group.items }), open, function()
         lostOpen[folder] = not open
         render()
       end))
@@ -1080,24 +1131,21 @@ local function review(data)
       table.insert(lines, label(tr("apps.review_" .. state, { apps = someOf(names[state]) }), { maxLines = 5 }))
     end
   end
-  local moves = type(data.desktop) == "string" and type(data.running_desktop) == "string" and data.desktop ~= data.running_desktop
-  if moves then
+  if lib.isMoving(data) then
     table.insert(lines, label(tr("apps.review_desktop", { to = data.desktop, from = data.running_desktop }), { maxLines = 3 }))
   end
   if #lines == 0 then
-    return nil
+    return planChanged and muted(tr("apps.review_empty")) or nil
+  end
+  if planChanged then
+    table.insert(lines, 1, note("alert-triangle", "warning", tr("apps.review_changed"), { color = "on_surface" }))
   end
   local current = isCurrent(data)
   table.insert(lines, muted(tr(current and "apps.review_saved" or "apps.review_wait"), { fontSize = 12 }))
   return ui.row({ key = "review", gap = 10, align = "center" }, {
     ui.column({ gap = 2, flexGrow = 1 }, lines),
     button(tr("apps.apply"), "player-play", function()
-      -- a click can come from before the last change was drawn
-      if isCurrent(data) then
-        inTerminal({ "ephemeral", "apps", "apply" })
-      else
-        render()
-      end
+      apply(data)
     end, { variant = "primary", enabled = current }),
   })
 end
@@ -1257,6 +1305,9 @@ end
 
 select = function(id)
   tab = id
+  if id ~= "apps" then
+    applying = nil
+  end
   -- it walks the whole of /, so only when someone looks
   if id == "lost" and not got.lost then
     loadLost()
@@ -1322,6 +1373,7 @@ function onOpen(context)
   got = {}
   rebuilt = {}
   keeping, confirming, appsError, terminalError = nil, nil, nil, false
+  applying = nil
   pathText, pathError, checked = "", nil, nil
   restorePath, restoreError = "", nil
   release = firstLine("/etc/ephemeral/release")
@@ -1339,4 +1391,5 @@ end
 
 function onClose()
   isOpen = false
+  applying = nil
 end

@@ -79,27 +79,84 @@ has_route() {
       "$root/proc/net/ipv6_route" 2>/dev/null
 }
 
-# the kept paths, one per line, a folder's with a / at the end
-kept_paths() {
-  jq -r '.entries[] | .path + (if .kind == "directory" then "/" else "" end)' "${EPHEMERAL_ROOT:-}/etc/ephemeral/kept.json"
-}
-
 names_resolve() { timeout 6 getent ahosts api.github.com >/dev/null 2>&1; }
 
-# files written on / since boot that the config doesn't keep, one per line. With "all", every
-# one, for the previous boot's /, which only holds what that boot wrote.
+# <text or json>: files written on / since boot that the config doesn't keep. With "all" and a list of
+# what's kept, every one, for the previous boot's /, which only holds what that boot wrote. Text has one per line; a name that
+# wouldn't be is written as $'...', which the shell reads back. For jq it's a string each, or
+# {"lossy": ...} for a name that isn't UTF-8, and then {"end": ...}: null when everything was read,
+# "permission" when some folders couldn't be, and "error" when it failed and there may be more. Without
+# that last one it failed before it found anything, which stderr says.
 lost() {
-  local root=${EPHEMERAL_ROOT:-} since=(-newermt "@$(boot_time)")
-  [[ ${1:-} != all ]] || since=()
-  [[ $EUID -eq 0 || -n ${1:-} ]] || echo "Run it with sudo to see files only root can read." >&2
-  # kept files are mounted onto / one by one, so -xdev doesn't leave them out by itself
-  # /.root-reset is the reset's own marker, written at every boot
-  find "$root/" -xdev -type f "${since[@]}" -not -path "$root/tmp/*" -not -path "$root/.root-reset" 2>/dev/null |
-    awk -v root="$root" -v list="$(kept_paths 2>/dev/null)" '
-      BEGIN { n = split(list, kept, "\n") }
-      { p = substr($0, length(root) + 1)
-        for (i = 1; i <= n; i++) if (p == kept[i] || (kept[i] ~ /\/$/ && index(p, kept[i]) == 1)) next
-        print p }' || true
+  local root=${EPHEMERAL_ROOT:-} kept rc=0 why since=(-newermt "@$(boot_time)")
+  [[ ${2:-} != all ]] || since=()
+  kept=$(kept_json "${3:-}") || exit 1
+  # Three parts, NUL-separated: what's kept, up to an empty record; what find lists, up to one that
+  # ends in //, which no file's does, and that holds a name find was stopped in; and how find ended.
+  {
+    kept_records <<<"$kept"
+    printf '\0'
+    # kept files are mounted onto / one by one, so -xdev doesn't leave them out by itself
+    # /.root-reset is the reset's own marker, written at every boot
+    {
+      why=$(LC_ALL=C find "$root/" -ignore_readdir_race -xdev -type f "${since[@]}" -not -path "$root/tmp/*" -not -path "$root/.root-reset" -print0 2>&1 >&3 |
+        # find looks at what's mounted on / but not into it, so a share that's away hides nothing here
+        LC_ALL=C awk 'FILENAME != "-" { mounted["find: \047" $5 "\047"]; next }
+          { at = $0; sub(/: [^:]*$/, "", at) }
+          at in mounted || /: No such file or directory$/ { next }
+          /: Permission denied$/ { some = 1; next }
+          !why { why = $0 }
+          END { print why ? why : some ? "permission" : "" }' /proc/self/mountinfo -) || rc=$?
+    } 3>&1
+    ((rc <= 1)) || [[ -n $why && $why != permission ]] || why="find ended early ($rc)"
+    printf '//\0%s\0' "$why"
+  } | LC_ALL=C awk -v as="$1" -v root="${#root}" -v sudo="$((EUID != 0))" '
+    # each byte that matches unsafe, written as format says
+    function escaped(name, unsafe, format, out, i) {
+      while (match(name, unsafe)) {
+        out = out substr(name, 1, RSTART - 1)
+        for (i = 0; i < RLENGTH; i++) out = out sprintf(format, byte[substr(name, RSTART + i, 1)])
+        name = substr(name, RSTART + RLENGTH)
+      }
+      return out name
+    }
+    BEGIN {
+      RS = "\0"
+      for (i = 1; i < 256; i++) byte[sprintf("%c", i)] = i
+      many = "[\200-\277]"
+      utf8 = "^([\001-\177]|[\302-\337]" many "|\340[\240-\277]" many "|[\341-\354\356\357]" many many "|\355[\200-\237]" many \
+        "|\360[\220-\277]" many many "|[\361-\363]" many many many "|\364[\200-\217]" many many ")*$"
+      # control characters, and the marks that turn the text around them
+      hidden = "[\001-\037\177]|\302[\200-\237]|\330\234|\342\200[\216\217\250-\256]|\342\201[\246-\251]"
+    }
+    part == 0 { if ($0 == "") part = 1; else kept[n++] = $0; next }
+    part == 1 && /\/\/$/ { part = 2; cut = $0 != "//"; next }
+    part == 2 { why = cut && ($0 == "" || $0 == "permission") ? "find ended in the middle of a name" : $0; part = 3; next }
+    {
+      seen = 1
+      name = substr($0, root + 1)
+      for (i = 0; i < n; i++) if (name == kept[i] || (kept[i] ~ /\/$/ && index(name, kept[i]) == 1)) next
+      text = name !~ /[\200-\377]/ || name ~ utf8
+      if (as == "json") {
+        if (!text) gsub(/[\200-\377]/, "?", name)
+        gsub(/["\\]/, "\\\\&", name)
+        name = "\"" escaped(name, "[\001-\037]", "\\u%04x") "\""
+        print text ? name : "{\"lossy\": " name "}"
+      } else if (!text || name ~ hidden || name ~ / $/) {
+        gsub(/[\\\047]/, "\\\\&", name)
+        print "$\047" escaped(name, text ? hidden : "[\001-\037\177-\377]", "\\%03o") "\047"
+      } else print name
+    }
+    END {
+      if (part != 3) exit 1
+      failed = why != "" && why != "permission"
+      if (failed && (as != "json" || !seen))
+        print "error: looking through the files failed, so there may be more: " why >"/dev/stderr"
+      if (why == "permission" && as != "json")
+        print "Some folders couldn\047t be read, so what\047s in them isn\047t listed." (sudo ? " Run it with sudo to see files only root can read." : "") >"/dev/stderr"
+      if (as == "json" && (seen || !failed)) print "{\"end\": " (failed ? "\"error\"" : why ? "\"permission\"" : "null") "}"
+      exit failed && (as != "json" || !seen)
+    }'
 }
 
 # the attributes and a list header, but not one entry; or no variable at all
@@ -128,7 +185,15 @@ previous() {
   # shellcheck disable=SC2064
   trap "umount $(printf %q "$top"); rmdir $(printf %q "$top")" EXIT
   if [[ -z ${1:-} ]]; then
-    EPHEMERAL_ROOT=$top lost all
+    # What that boot kept. Its /etc/ephemeral/kept.json can't be opened from here: that's a link
+    # through /etc/static, which would lead to the running system's.
+    local kept
+    kept=$(readlink "$top/etc/static" || true)/ephemeral/kept.json
+    if [[ $kept != /nix/store/* || ! -r $kept ]]; then
+      kept=${EPHEMERAL_ROOT:-}/etc/ephemeral/kept.json
+      echo "What that boot kept isn't known, so this leaves out what the running system keeps." >&2
+    fi
+    EPHEMERAL_ROOT=$top lost text all "$kept"
     return
   fi
   local from=$2 to=$3
@@ -169,10 +234,11 @@ fix_root_reset() {
 # /var/lib, and what's left on /persist that nothing keeps. Prints findings as a JSON array.
 # EPHEMERAL_ROOT is for the tests.
 service_findings() {
-  local root=${EPHEMERAL_ROOT:-} p unit dyn rest dir dirs entry owner group mode d
+  local root=${EPHEMERAL_ROOT:-} p unit dyn rest dir dirs entry owner group mode d keeps
   local -a kept
   local -A seen=()
-  mapfile -t kept < <(kept_paths)
+  keeps=$(kept_json) || exit 1
+  mapfile -d '' -t kept < <(kept_records <<<"$keeps")
 
   is_kept() {
     local k
@@ -414,13 +480,14 @@ case ${1:-} in
     exit 0
     ;;
   kept)
-    kept_paths
+    keeps=$(kept_json) || exit 1
+    kept_records <<<"$keeps" | tr '\0' '\n'
     exit 0
     ;;
   lost)
     shift
     case ${1:-} in
-      "") lost ;;
+      "") lost text ;;
       --json)
         limit=null
         if (($# > 1)); then
@@ -428,11 +495,13 @@ case ${1:-} in
           limit=$3
         fi
         # with a limit, the ones worth a look come first
-        lost quiet | jq -Rn --argjson complete "$((EUID == 0))" --arg since "$(date -Is -d "@$(boot_time)")" --argjson limit "$limit" \
-          --argjson copied "$(etc_copied)" \
-          "$(rebuilt_jq)"' [inputs] as $all | ($all | map(select(rebuilt))) as $rebuilt
-          | (if $limit then (($all | map(select(rebuilt | not))) + $rebuilt)[:$limit] else $all end) as $paths
-          | {version: 1, since: $since, complete: ($complete == 1), total: ($all | length), rebuilt_total: ($rebuilt | length),
+        lost json | jq -n --arg since "$(date -Is -d "@$(boot_time)")" --argjson limit "$limit" --argjson copied "$(etc_copied)" \
+          "$(rebuilt_jq)"' def made: (.lossy? // .) | rebuilt;
+          [inputs] | select(.[-1] | type == "object" and has("end")) | .[-1].end as $end | .[:-1] as $all
+          | ($all | map(strings)) as $named | ($named | map(select(rebuilt))) as $rebuilt
+          | (if $limit then (($named | map(select(rebuilt | not))) + $rebuilt)[:$limit] else $named end) as $paths
+          | {version: 1, since: $since, complete: ($end == null), incomplete: $end, total: ($all | length),
+             rebuilt_total: ($all | map(select(made)) | length), unlisted: (($all | length) - ($named | length)),
              $paths, rebuilt: ($paths | map(select(rebuilt)))}'
         ;;
       *) usage_error ;;

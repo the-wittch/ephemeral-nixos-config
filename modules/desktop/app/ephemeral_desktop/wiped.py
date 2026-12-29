@@ -110,8 +110,11 @@ class WipedPage(Gtk.Box):
         while self.notes.get_first_child():
             self.notes.remove(self.notes.get_first_child())
         if not found.complete:
-            self.notes.append(label(tr("lost.incomplete"), "caption"))
-        if len(found.paths) < found.total:
+            why = "lost.incomplete" if found.incomplete in (None, "permission") else "lost.incomplete_error"
+            self.notes.append(label(tr(why), "caption"))
+        if found.unlisted:
+            self.notes.append(label(tr("lost.unlisted", count=found.unlisted), "caption"))
+        if len(found.paths) + found.unlisted < found.total:
             self.notes.append(label(tr("lost.too_many", count=len(found.paths), total=found.total), "caption"))
         if found.rebuilt_total:
             self.toggle.set_label(tr("app.wiped.rebuilt", count=found.rebuilt_total))

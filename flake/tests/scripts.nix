@@ -30,6 +30,17 @@
             PLASMA_WALLPAPER = ../../modules/desktop/_plasma-wallpaper.sh;
             # the real one, for the screens; the rest of the tests have a fake
             EPHEMERAL_PROGRAM = lib.getExe' config.packages.ephemeral "ephemeral";
+            # what the previous boot's /etc/static leads to
+            PREV_STATIC = pkgs.writeTextDir "ephemeral/kept.json" (
+              builtins.toJSON {
+                entries = [
+                  {
+                    kind = "directory";
+                    path = "/var/lib/kept";
+                  }
+                ];
+              }
+            );
             # what packages.nix puts in front of every command
             PRELUDE = pkgs.writeText "prelude.sh" (import ../../modules/packages/_prelude.nix { inherit lib; });
           }

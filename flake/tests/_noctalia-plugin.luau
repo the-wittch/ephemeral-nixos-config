@@ -28,7 +28,7 @@ end
 
 -- A host, and the script running in it. A command waits in host.calls until a test answers it.
 local function start(which, files)
-  local host = { calls = {}, terminal = {}, copied = {}, notes = {}, files = files or {}, closed = 0, starts = true, terminals = true }
+  local host = { calls = {}, terminal = {}, copied = {}, notes = {}, files = files or {}, boxes = {}, closed = 0, starts = true, terminals = true }
   local noctalia = {
     tr = function(key, values)
       return put(english[key] or error("no English for " .. tostring(key)), values)
@@ -83,6 +83,20 @@ local function start(which, files)
   local panel = {
     render = function(tree)
       host.tree = tree
+      -- value is only what a box starts with; after that it has what was typed
+      local boxes = {}
+      local function look(node, at)
+        at = at .. "/" .. node.kind .. tostring(node.props.key)
+        if node.kind == "input" then
+          boxes[at] = host.boxes[at] or { text = node.props.value }
+          node.box = boxes[at]
+        end
+        for _, child in ipairs(node.children) do
+          look(child, at)
+        end
+      end
+      look(tree, "")
+      host.boxes = boxes
     end,
     close = function()
       host.closed += 1
@@ -199,9 +213,19 @@ local function start(which, files)
   function host.type(key, text)
     walk(host.tree, function(node)
       if node.kind == "input" and node.props.key == key then
+        node.box.text = text
         node.props.onChange(text)
       end
     end)
+  end
+  function host.box(key)
+    local text
+    walk(host.tree, function(node)
+      if node.kind == "input" and node.props.key == key then
+        text = node.box.text
+      end
+    end)
+    return text
   end
   return host
 end
@@ -552,6 +576,8 @@ test("Apply waits for the change, and for the list that has it", function()
   same(#host.terminal, 0, "terminals from the old button")
   same(applies(host), "on", "with the new list")
   host.click("Apply")
+  same(#host.terminal, 0, "terminals before the list is read again")
+  host.answer(list, appList(both))
   same(#host.terminal, 1, "terminals")
   assert(string.find(host.terminal[1], "'ephemeral' 'apps' 'apply';", 1, true), host.terminal[1])
 end)
@@ -645,6 +671,105 @@ test("Refresh reads what was changed elsewhere, and Apply waits for it", functio
   same(host.count(list), 2, "reads after a second click")
   host.answer(list, appList(both))
   host.must("Add: ONE, TWO")
+  same(applies(host), "on")
+end)
+
+local apply = "'ephemeral' 'apps' 'apply';"
+
+test("Apply: what was changed elsewhere since is reviewed first, and an unchanged list opens one terminal", function()
+  local one, other = app("one", { picked = true, state = "add" }), app("two", { state = "available" })
+  local changed = {
+    -- as many changes, but another app
+    ["another app"] = appList({ app("one", { state = "available" }), app("two", { picked = true, state = "add" }) }),
+    ["another change to the same app"] = appList({ app("one", { state = "remove" }), other }),
+    ["one more, from a terminal"] = appList({ one, app("two", { picked = true, state = "add" }) }),
+    ["the desktop"] = appList({ one, other }, { desktop = "umbriel" }),
+  }
+  for what, now in pairs(changed) do
+    local host = opened("apps")
+    host.answer(list, appList({ one, other }))
+    host.click("Pending (1)")
+    local reads = host.count(list)
+    local old = host.find("Apply")
+    host.click("Apply")
+    same(host.count(list), reads + 1, "reads for " .. what)
+    same(applies(host), "off", "while it's read again")
+    host.click("Apply")
+    old.props.onClick()
+    same(host.count(list), reads + 1, "reads after more clicks")
+    host.answer(list, now)
+    same(#host.terminal, 0, "terminals with " .. what)
+    host.must("This changed since you looked")
+    same(host.find("Pending (" .. (what == "one more, from a terminal" and 2 or 1) .. ")").props.selected, true, "Pending")
+    old.props.onClick()
+    same(#host.terminal, 0, "terminals from the button of the old review")
+    -- read, and pressed again
+    host.click("Apply")
+    host.mustNot("This changed since you looked")
+    -- in another order it's the same
+    local turned = table.clone(now)
+    turned.apps = { now.apps[2], now.apps[1] }
+    host.answer(list, turned)
+    same(#host.terminal, 1, "terminals with " .. what)
+    assert(string.find(host.terminal[1], apply, 1, true), host.terminal[1])
+    same(host.closed, 1, "closed")
+  end
+end)
+
+test("Apply: nothing opens after an error, an answer that's late, or once there's nothing left", function()
+  local now = appList({ app("one", { picked = true, state = "add" }) })
+  local host = opened("apps")
+  host.answer(list, now)
+  host.click("Apply")
+  host.answer(list, nil, 1, "broken")
+  host.must("broken")
+  host.click("Try again")
+  host.answer(list, now)
+  same(#host.terminal, 0, "terminals after an error and a retry")
+  host.click("Apply")
+  host.answer(list, appList({ app("one", { picked = true, state = "installed" }) }))
+  same(applies(host), "none")
+  host.must("Nothing is waiting for a rebuild any more")
+  same(#host.terminal, 0, "terminals with nothing to apply")
+  host.starts = false
+  host.click("Refresh")
+  host.starts = true
+  same(#host.terminal, 0, "terminals")
+
+  -- closed, and opened again
+  host = opened("apps")
+  host.answer(list, now)
+  host.click("Apply")
+  local late = host.call(list)
+  host.onClose()
+  host.answer(late, now)
+  same(#host.terminal, 0, "terminals once it's closed")
+  host.onOpen("apps")
+  host.answer(list, now)
+  same(#host.terminal, 0, "terminals at the next opening")
+
+  -- another tab
+  host.click("Apply")
+  host.click("System")
+  host.answer(list, now)
+  same(#host.terminal, 0, "terminals from another tab")
+  host.click("Apps")
+  same(applies(host), "on")
+end)
+
+test("Apply: a change that's started while the list is read again stops it", function()
+  local one = app("one", { picked = true, state = "add" })
+  local host = opened("apps")
+  host.answer(list, appList({ one, app("two", { state = "available" }) }))
+  host.click("All")
+  host.click("Apply")
+  local read = host.call(list)
+  host.click("Add")
+  host.answer(read, appList({ one, app("two", { state = "available" }) }))
+  same(#host.terminal, 0, "terminals")
+  host.answer("ephemeral apps add two", "")
+  host.answer(list, appList({ one, app("two", { state = "available" }) }))
+  same(#host.terminal, 0, "terminals once it's saved")
   same(applies(host), "on")
 end)
 
@@ -800,6 +925,24 @@ test("a list of exactly 250 rows is whole; one more says what's missing", functi
   host.mustNot("more row")
 end)
 
+test("wiped: a name is shown on one line and asked about whole, and what isn't listed is said", function()
+  local host = opened("lost")
+  host.answer(walkRoot, lost({ "/etc/foo", "/etc/foo\nbar" }, { total = 4, unlisted = 2, complete = false, incomplete = "error" }))
+  host.must("4 to look at, from a partial scan")
+  host.must("2 files have a name that isn't text")
+  host.must("Something couldn't be read")
+  host.mustNot("weren't searched")
+  host.mustNot("files found are listed")
+  host.must("/etc/foo␊bar")
+  host.type("lost-search", "bar")
+  host.click("Keep…")
+  same(host.calls[#host.calls].argv[4], "/etc/foo\nbar")
+  local before = #host.calls
+  host.click("Check")
+  host.must("line break")
+  same(#host.calls, before, "reads")
+end)
+
 test("wiped: more files than the panel reads are counted, and it says they aren't all listed", function()
   local host = opened("lost")
   assert(string.find(host.call(walkRoot).line, "--limit 2000", 1, true))
@@ -895,6 +1038,68 @@ test("check: a path is read once, on Check and not on typing, and ~ is home", fu
   same(#host.calls, before + 1, "reads")
   -- the space at the end is part of the name
   same(host.calls[#host.calls].argv[4], "/home/alice/Documents/a b's ")
+end)
+
+test("check: an answer never stands next to another path, and typing asks nothing", function()
+  for class, says in pairs({ ephemeral = "The next boot removes it.", persistent = "part of the disk that's kept" }) do
+    local host = opened("kept")
+    host.type("path", "/etc/a")
+    host.click("Check")
+    host.answer(export .. "/etc/a", facts("/etc/a", { classification = class }))
+    host.must(says)
+    -- as Noctalia may tell of the text it was given
+    host.type("path", "/etc/a")
+    host.must(says)
+    local before = #host.calls
+    host.type("path", "/home/new")
+    host.mustNot(says)
+    host.mustNot("Survives a reboot")
+    host.must("Type its path above")
+    host.type("path", "/etc/a")
+    host.mustNot(says)
+    same(#host.calls, before, "reads while typing")
+
+    -- and one that comes after the typing
+    host.click("Check")
+    local late = host.call(export .. "/etc/a")
+    host.type("path", "/etc/ab")
+    host.answer(late, facts("/etc/a", { classification = class }))
+    host.mustNot(says)
+    host.type("path", "/etc/a")
+    host.mustNot(says)
+    host.click("Check")
+    host.must("Checking the path")
+    host.answer(export .. "/etc/a", facts("/etc/b", { classification = class }))
+    host.must("/etc/a leads here")
+  end
+  local host = opened("kept")
+  host.click("Check")
+  host.must("Type a path")
+  host.type("path", "/")
+  host.mustNot("Type a path")
+end)
+
+test("check: the box has the path the answer is for, whichever Check was pressed", function()
+  local host = opened("kept")
+  host.type("path", "/home/foo")
+  host.click("Check")
+  host.click("/etc/machine-id")
+  host.click("Check", 2)
+  same(host.call(export).line, export .. "/etc/machine-id")
+  same(host.box("path"), "/etc/machine-id", "the box")
+  host.type("path", "/etc/machine-idx")
+  same(host.box("path"), "/etc/machine-idx", "the box after typing")
+  host.click("Check")
+  same(host.call(export).line, export .. "/etc/machine-idx")
+  same(host.box("path"), "/etc/machine-idx", "the box after Check")
+
+  host.click("Wiped")
+  host.answer(walkRoot, lost({ "/etc/foo\nbar", "/etc/a\u{202E}b\u{85}c\u{61C}d\u{2028}e" }))
+  host.must("/etc/a\u{FFFD}b\u{FFFD}c\u{FFFD}d\u{FFFD}e")
+  host.type("lost-search", "foo")
+  host.click("Keep…")
+  host.click("Check")
+  same(host.box("path"), "", "the box, for a name it can't hold")
 end)
 
 test("check: a path that can't be one is refused, and says why", function()
@@ -1051,6 +1256,16 @@ test("real answers: a .. after a link is judged where it leads, both ways", func
     same(yes(), 0, "answers of Yes for " .. path)
     host.mustNot("The next boot removes it.")
   end
+end)
+
+test("real answers: a line break in a name", function()
+  local host = opened("lost")
+  host.answer(walkRoot, real.lost)
+  host.must("/etc/foo␊bar")
+  host.must("1 file has a name that isn't text")
+  host.mustNot("/home/alice/note")
+  same(real["/etc/foo\nbar"].paths[1].path, "/etc/foo\nbar")
+  same(host.lib.keepRefusal(real["/etc/foo\nbar"].paths[1]), "keep.name")
 end)
 
 test("real answers: keep.nix entries only for what's there and wiped", function()
